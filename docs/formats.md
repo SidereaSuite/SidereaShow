@@ -18,15 +18,15 @@ Die Leser stehen in `crates/io`; das Bildmodell in `crates/core/src/image.rs`.
 
 ## FITS
 
-Eigener Leser in reinem Rust (`crates/io/src/fits/`). Dieser Stand liest **unkomprimierte** Dateien; kachelkomprimierte Bilder (`.fz`,
-`ZIMAGE`) folgen in SIDSHOW-4 — bis dahin erscheint eine solche HDU als Tabelle.
+Eigener Leser in reinem Rust (`crates/io/src/fits/`). Er liest unkomprimierte und **kachelkomprimierte** Bilder (`.fz`, siehe
+[FITS kachelkomprimiert](#fits-kachelkomprimiert)).
 
 ### Aufbau
 
 - `open` geht alle HDUs durch (Header lesen, Daten überspringen) und liefert je HDU `kind`, `name`, `info` und alle Header-Karten in
   Dateireihenfolge. Pixel werden erst von `read_image` gelesen, und zwar Ebene für Ebene mit einem einzigen Lesezugriff.
-- **HDU-Arten:** primäre HDU und `XTENSION = 'IMAGE'` mit Daten → `Image`; `BINTABLE`/`TABLE` → `Table { rows }` (nur Info, nicht
-  anzeigbar); alles ohne Pixel (NAXIS 0, unbekannte Extension) → `Empty`.
+- **HDU-Arten:** primäre HDU und `XTENSION = 'IMAGE'` mit Daten → `Image`; `BINTABLE` mit `ZIMAGE = T` → `Image` (komprimiert);
+  sonst `BINTABLE`/`TABLE` → `Table { rows }` (nur Info, nicht anzeigbar); alles ohne Pixel (NAXIS 0, unbekannte Extension) → `Empty`.
 - **Namen:** primäre HDU `PRIMARY`, Extensions `EXTNAME` oder `HDU n` (n = Index).
 - Nach der letzten HDU folgende Bytes, die nicht mit `XTENSION` beginnen, werden ignoriert; ein fehlendes Block-Padding am
   Dateiende ist erlaubt.
@@ -91,6 +91,80 @@ Fehlerfälle mit eigener Meldung: kein `SIMPLE` am Anfang, Header ohne `END`, un
 oder negatives `NAXISn`, Größen, die 64 Bit überlaufen, und Daten, die länger sind als der Rest der Datei (abgeschnitten). Wird eine
 Datei zwischen `open` und `read_image` verändert (andere Größe oder Art der HDU), gibt `read_image` einen Fehler zurück. Ein fehlender
 HDU- oder Ebenenindex wird ebenfalls als `Malformed` gemeldet.
+
+## FITS kachelkomprimiert
+
+Ein kachelkomprimiertes Bild (von `fpack`, auch `.fits.fz`) steckt in einer `BINTABLE`-HDU mit `ZIMAGE = T`. Show zeigt diese HDU wie ein
+normales Bild: `kind = Image`, Größe und Typ aus `ZNAXISn`/`ZBITPIX`, `ImageInfo.compression` nennt das Verfahren (`RICE_1`, `GZIP_1`, …).
+Üblich ist eine leere primäre HDU und das Bild in HDU 1. Der Leser steht in `crates/io/src/fits/compressed.rs`; ein `BINTABLE` ohne
+`ZIMAGE` bleibt eine Tabelle.
+
+### Verfahren
+
+| `ZCMPTYPE` | Stand | Anmerkung |
+|---|---|---|
+| `RICE_1` (auch `RICE_ONE`) | gelesen | Eigener Decoder nach der Kachel-Konvention; `BLOCKSIZE` (Standard 32) und `BYTEPIX` (1, 2, 4; Standard 4) aus `ZNAMEn`/`ZVALn` |
+| `GZIP_1` | gelesen | gzip je Kachel, Werte big-endian (`flate2`, reines Rust) |
+| `GZIP_2` | gelesen | wie `GZIP_1`, die Bytes sind vor dem Packen nach Bytestelle sortiert (erst alle höchsten Bytes, dann die nächsten …) |
+| `NOCOMPRESS` | gelesen | Rohwerte in `COMPRESSED_DATA` |
+| `HCOMPRESS_1`, `PLIO_1`, alles andere | `Unsupported` | `open` klappt und zeigt den Header; `read_image` meldet „This FITS file uses HCOMPRESS_1 compression, which Siderea Show cannot read yet.“ (Name eingesetzt) |
+
+Ganzzahl- und Gleitkommabilder (`ZBITPIX` 8, 16, 32, 64, −32, −64) werden gelesen, ebenso Würfel (RGB als 3 Ebenen) — die Ebenenwahl und die
+Zeilenreihenfolge entsprechen dem unkomprimierten Leser (Zeile 0 = oberste Zeile, `ROWORDER`, `BAYERPAT` aus dem Header). `BZERO`/`BSCALE`
+der HDU gelten für das Bild, `U16`/`U32` werden wie bei unkomprimierten Dateien erkannt.
+
+### Kacheln und Tabelle
+
+- Kachelgröße aus `ZTILEn`; fehlt sie, ist eine Kachel eine Bildzeile (`ZTILE1 = ZNAXIS1`, sonst 1). Zu große Werte werden auf das Bild
+  begrenzt. Kacheln laufen in Tabellenzeilen x-schnell, dann y, dann Ebene; die Tabelle braucht mindestens so viele Zeilen wie Kacheln.
+- Die Pixel einer Kachel stehen im Heap hinter der Tabelle (`THEAP`, sonst direkt hinter den Zeilen). `COMPRESSED_DATA` ist ein Array
+  variabler Länge (`P`- oder `Q`-Deskriptor: Anzahl und Offset). Ist es leer, gelten `GZIP_COMPRESSED_DATA` (gzip der Originalwerte) und
+  danach `UNCOMPRESSED_DATA` (Originalwerte) derselben Zeile.
+- Je Kachel liest Show nur die benötigten Bytes aus der Datei; Kacheln werden parallel entpackt und in die Ebenen kopiert. Ein 26-MP-Bild
+  mit Rice entpackt auf einem Apple-Silicon-Mac in etwa 40 ms (Release-Build, `crates/io/tests/compressed.rs`).
+
+### Gleitkomma: Quantisierung
+
+Gleitkommabilder werden meist als skalierte Ganzzahlen gespeichert (`fpack -q`). Die Werte je Kachel `i` ergeben sich nach FITS-Standard 4.0,
+Abschnitt 10.2 zu `f = (i − r + 0,5) · ZSCALE + ZZERO`; `ZSCALE`/`ZZERO` stehen je Kachel in gleichnamigen Spalten (sonst als Schlüsselwort).
+
+| `ZQUANTIZ` | Rückrechnung |
+|---|---|
+| `NO_DITHER` | `f = i · ZSCALE + ZZERO` |
+| `SUBTRACTIVE_DITHER_1` | mit Zufallswert `r`, siehe unten |
+| `SUBTRACTIVE_DITHER_2` | wie 1; `i = −2147483646` steht für genau `0,0` |
+| `NONE` oder fehlt, ohne `ZSCALE` | keine Quantisierung: Rohwerte (gzip) |
+
+**Zufallsfolge:** 10 000 Werte eines Park-Miller-Generators (`a = 16807`, `m = 2^31 − 1`, Startwert 1, jeweils `Zustand / m`, als `f32`
+gespeichert wie in cfitsio). Der Zustand nach 10 000 Schritten ist 1043618065 (Prüfwert). Start einer Kachel mit der 0-basierten
+Kachelnummer `k`: `s = (k + ZDITHER0 − 1) mod 10000`, erster Index `⌊r[s] · 500⌋`; je Pixel (auch bei Nullen und Leerwerten) einen Index weiter,
+nach dem letzten Wert `s + 1` (mit Umbruch) und neuer Startindex `⌊r[s] · 500⌋`. `ZDITHER0` fehlt: 1.
+
+`ZBLANK` (Spalte, sonst Schlüsselwort, sonst `BLANK`) markiert Leerwerte der Ganzzahlen; sie werden zu `NaN`. Danach wirken `BZERO` und `BSCALE`.
+
+### Header
+
+Angezeigt wird der **Bild-Header**: `XTENSION` (aus `ZTENSION`, sonst `IMAGE`; bei `ZSIMPLE` stattdessen `SIMPLE`), `BITPIX` (= `ZBITPIX`), `NAXIS`,
+`NAXISn` (= `ZNAXISn`), `PCOUNT`/`GCOUNT` (aus `ZPCOUNT`/`ZGCOUNT`, sonst 0/1) und `EXTEND` (aus `ZEXTEND`), danach alle übrigen Karten der
+Tabelle in Dateireihenfolge (`EXTNAME`, `BZERO`, `EXPTIME`, `HISTORY`, …). Als **eigene Gruppe am Ende** (`CardSource::FitsCompression`)
+bleiben die Z-Schlüssel (`ZIMAGE`, `ZCMPTYPE`, `ZBITPIX`, `ZNAXISn`, `ZTILEn`, `ZNAMEn`, `ZVALn`, `ZQUANTIZ`, `ZDITHER0`, …) und die Tabellenkarten
+(`TFIELDS`, `TTYPEn`, `TFORMn`, `THEAP`, …) erhalten. Die Tabellen-Struktur (`BITPIX = 8`, `NAXIS1/2 = Zeilenlänge/Zeilen`, `PCOUNT` des Heaps)
+wird nicht gezeigt.
+
+### Robustheit
+
+Zusätzlich zu den Regeln des unkomprimierten Lesers (Abschnitt „Robustheit“ oben):
+
+- Ein Bild, das mehr Pixel verspricht, als die Datei fassen kann (mehr als 1100 Pixel je Byte von Tabelle und Heap — gzip schafft höchstens
+  etwa 1032:1), wird schon in `open` als `Malformed` abgelehnt, ehe Speicher reserviert wird. Gleiches gilt für Tabellen, deren Spalten breiter
+  als die Zeile sind, für zu wenige Zeilen, ein `THEAP` hinter dem Datenende und unsinnige Rice-Parameter.
+- Jeder Heap-Zugriff wird gegen den Heap geprüft (Anzahl und Offset, 32- und 64-Bit, auch negativ oder überlaufend). Ein gzip-Strom darf
+  nicht mehr Bytes liefern als die Kachel groß ist; die Reservierung ist an die Länge des gepackten Stroms gebunden, nicht an die Kachelgröße.
+  Ein zu kurzer Rice-Strom, falsche Längen und kaputte gzip-Daten sind `Malformed` mit Kachelnummer.
+- Ein unbekanntes `ZQUANTIZ` ist `Unsupported`.
+- Getestet wird mit selbst geschriebenen Encodern (Rice, gzip, Quantisierung mit Dither) gegen das unkomprimierte Bild — Ganzzahlen bitgenau,
+  quantisierte Gleitkommazahlen innerhalb eines halben Quantisierungsschritts — und, wenn `fpack`/`funpack` installiert sind, gegen deren Ausgabe
+  (Gleitkomma bitgenau gleich der von `funpack`). Ein kleiner Fuzz-Test dreht Bytes in Header, Tabelle und Heap und verlangt Fehler statt Panic.
 
 ## XISF
 

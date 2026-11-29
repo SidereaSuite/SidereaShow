@@ -376,15 +376,13 @@ fn tables_and_empty_hdus_are_not_images() {
 }
 
 #[test]
-fn a_zimage_bintable_stays_a_table_until_tile_compression_lands() {
-    let dir = TempDir::new();
+fn a_zimage_bintable_without_its_z_keywords_is_malformed() {
+    // Tile compression itself is covered by tests/compressed.rs; here ZIMAGE is claimed without ZBITPIX and friends.
     let bytes = concat(&[
         primary(8, &[], &[], &[]),
         table_ext("BINTABLE", 8, 4, &[bool_card("ZIMAGE", true)]),
     ]);
-    let path = dir.write("z.fits", &bytes);
-    let doc = open_doc(&path);
-    assert_eq!(doc.hdus[1].kind, HduKind::Table { rows: 4 });
+    assert!(malformed(&bytes).contains("ZBITPIX"));
 }
 
 #[test]

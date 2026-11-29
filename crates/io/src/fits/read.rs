@@ -4,6 +4,7 @@
 //! length. `read_image` locates its HDU again the same way, reads one plane at a time with a single sized read and
 //! converts it to `f32` physical values. Row 0 of the result is the top of the displayed image, see `docs/formats.md`.
 
+use super::compressed;
 use super::header::{BLOCK, read_header};
 use crate::{
     BayerPattern, Document, Error, Format, Hdu, HduKind, HeaderCard, Image, ImageInfo, RawScale,
@@ -31,6 +32,9 @@ struct Layout {
     sample: RawScale,
     /// BZERO and BSCALE as written in the file; `sample` may describe the same values with an unsigned kind.
     file_scale: (f64, f64),
+    /// Tile layout when the HDU is a compressed image stored in a binary table (`dims` and `bitpix` then describe the
+    /// image, not the table).
+    tiles: Option<compressed::TileImage>,
 }
 
 pub(crate) fn open(path: &Path) -> Result<Document, Error> {
@@ -65,11 +69,11 @@ fn sentence(index: usize) -> String {
     }
 }
 
-fn find<'a>(cards: &'a [HeaderCard], key: &str) -> Option<&'a Value> {
+pub(super) fn find<'a>(cards: &'a [HeaderCard], key: &str) -> Option<&'a Value> {
     cards.iter().find(|c| c.key == key).map(|c| &c.value)
 }
 
-fn get_int(cards: &[HeaderCard], key: &str) -> Option<i64> {
+pub(super) fn get_int(cards: &[HeaderCard], key: &str) -> Option<i64> {
     match find(cards, key)? {
         Value::Int(i) => Some(*i),
         Value::Float(f) if f.fract() == 0.0 && f.abs() < 9.0e18 => Some(*f as i64),
@@ -77,7 +81,7 @@ fn get_int(cards: &[HeaderCard], key: &str) -> Option<i64> {
     }
 }
 
-fn get_f64(cards: &[HeaderCard], key: &str) -> Option<f64> {
+pub(super) fn get_f64(cards: &[HeaderCard], key: &str) -> Option<f64> {
     match find(cards, key)? {
         Value::Int(i) => Some(*i as f64),
         Value::Float(f) => Some(*f),
@@ -85,7 +89,7 @@ fn get_f64(cards: &[HeaderCard], key: &str) -> Option<f64> {
     }
 }
 
-fn get_text<'a>(cards: &'a [HeaderCard], key: &str) -> Option<&'a str> {
+pub(super) fn get_text<'a>(cards: &'a [HeaderCard], key: &str) -> Option<&'a str> {
     match find(cards, key)? {
         Value::Text(t) => Some(t.trim()),
         _ => None,
@@ -244,6 +248,42 @@ fn layout_of(
         )));
     }
 
+    let bzero = get_f64(&cards, "BZERO")
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0);
+    let bscale = get_f64(&cards, "BSCALE")
+        .filter(|v| v.is_finite() && *v != 0.0)
+        .unwrap_or(1.0);
+    let name = if index == 0 {
+        "PRIMARY".to_string()
+    } else {
+        match get_text(&cards, "EXTNAME") {
+            Some(n) if !n.is_empty() => n.to_string(),
+            _ => format!("HDU {index}"),
+        }
+    };
+
+    if xtension.as_deref() == Some("BINTABLE")
+        && let Some(c) = compressed::parse(index, &cards, data_len)?
+    {
+        return Ok(Layout {
+            hdu: Hdu {
+                index,
+                name,
+                kind: HduKind::Image,
+                header: c.header,
+                info: Some(c.info),
+            },
+            data_offset,
+            data_len,
+            bitpix: c.zbitpix,
+            dims: c.dims,
+            sample: sample_layout(c.zbitpix, bzero, bscale),
+            file_scale: (bzero, bscale),
+            tiles: Some(c.tiles),
+        });
+    }
+
     let kind = match xtension.as_deref() {
         _ if groups => HduKind::Empty,
         None | Some("IMAGE") => {
@@ -259,12 +299,6 @@ fn layout_of(
         Some(_) => HduKind::Empty,
     };
 
-    let bzero = get_f64(&cards, "BZERO")
-        .filter(|v| v.is_finite())
-        .unwrap_or(0.0);
-    let bscale = get_f64(&cards, "BSCALE")
-        .filter(|v| v.is_finite() && *v != 0.0)
-        .unwrap_or(1.0);
     let sample = sample_layout(bitpix, bzero, bscale);
 
     let info = if kind == HduKind::Image {
@@ -278,14 +312,6 @@ fn layout_of(
         })
     } else {
         None
-    };
-    let name = if index == 0 {
-        "PRIMARY".to_string()
-    } else {
-        match get_text(&cards, "EXTNAME") {
-            Some(n) if !n.is_empty() => n.to_string(),
-            _ => format!("HDU {index}"),
-        }
     };
     Ok(Layout {
         hdu: Hdu {
@@ -301,6 +327,7 @@ fn layout_of(
         dims,
         sample,
         file_scale: (bzero, bscale),
+        tiles: None,
     })
 }
 
@@ -364,6 +391,53 @@ pub(crate) fn read_image(doc: &Document, hdu: usize, plane: Option<usize>) -> Re
         }
     };
 
+    let flip = !get_text(&layout.hdu.header, "ROWORDER")
+        .is_some_and(|v| v.eq_ignore_ascii_case("TOP-DOWN"));
+    let planes = if let Some(tiles) = &layout.tiles {
+        compressed::decode(
+            &mut file,
+            tiles,
+            layout.data_offset,
+            &wanted,
+            flip,
+            layout.file_scale,
+        )?
+    } else {
+        read_plain(
+            &mut file,
+            &layout,
+            hdu,
+            (width, height, depth),
+            &wanted,
+            flip,
+        )?
+    };
+
+    // One channel of a colour image is not a CFA mosaic.
+    let cfa = if wanted.len() == 1 && depth != 3 {
+        bayer_pattern(&layout.hdu.header, height, flip)
+    } else {
+        None
+    };
+    Ok(Image {
+        width,
+        height,
+        planes,
+        raw: layout.sample,
+        cfa,
+        nonlinear: false,
+    })
+}
+
+/// Reads the wanted planes of an uncompressed image HDU.
+fn read_plain(
+    file: &mut File,
+    layout: &Layout,
+    hdu: usize,
+    (width, height, depth): (usize, usize, usize),
+    wanted: &[usize],
+    flip: bool,
+) -> Result<Vec<Vec<f32>>, Error> {
     // Allocation guard: all planes together must fit into the data length that `scan` checked against the file.
     let bytes = (layout.bitpix.unsigned_abs() / 8) as usize;
     let impossible = || Error::Malformed(format!("HDU {hdu} declares an impossible image size."));
@@ -375,12 +449,10 @@ pub(crate) fn read_image(doc: &Document, hdu: usize, plane: Option<usize>) -> Re
     if total_bytes as u64 > layout.data_len {
         return Err(impossible());
     }
-    let flip = !get_text(&layout.hdu.header, "ROWORDER")
-        .is_some_and(|v| v.eq_ignore_ascii_case("TOP-DOWN"));
 
     let mut raw = vec![0u8; plane_bytes];
     let mut planes = Vec::with_capacity(wanted.len());
-    for p in &wanted {
+    for p in wanted {
         // `p < depth`, so the offset stays inside the data checked above.
         let offset = layout.data_offset + (*p * plane_bytes) as u64;
         file.seek(SeekFrom::Start(offset))?;
@@ -399,21 +471,7 @@ pub(crate) fn read_image(doc: &Document, hdu: usize, plane: Option<usize>) -> Re
             layout.file_scale,
         ));
     }
-
-    // One channel of a colour image is not a CFA mosaic.
-    let cfa = if wanted.len() == 1 && depth != 3 {
-        bayer_pattern(&layout.hdu.header, height, flip)
-    } else {
-        None
-    };
-    Ok(Image {
-        width,
-        height,
-        planes,
-        raw: layout.sample,
-        cfa,
-        nonlinear: false,
-    })
+    Ok(planes)
 }
 
 /// Pattern of the first stored row: `BAYERPAT` shifted by `XBAYROFF`/`YBAYROFF`. The XISF reader uses this too.

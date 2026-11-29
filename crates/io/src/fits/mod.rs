@@ -1,5 +1,6 @@
-//! FITS reader (uncompressed images; tile compression follows in a later ticket).
+//! FITS reader: plain images and tile-compressed images (`.fz`).
 
+mod compressed;
 mod header;
 mod read;
 
