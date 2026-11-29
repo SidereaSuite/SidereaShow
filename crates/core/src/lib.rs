@@ -2,11 +2,16 @@
 
 pub mod histogram;
 pub mod image;
+pub mod render;
 pub mod stats;
 pub mod stretch;
 
 pub use histogram::{HISTOGRAM_BINS, Histogram, histogram, histogram_display};
 pub use image::{BayerPattern, Image, RawScale, SampleKind};
+pub use render::{
+    ChannelView, MAX_OUTPUT_PIXELS, PixelValue, Pyramid, RenderError, ViewRequest, build_luts,
+    pixel_at, render_rgba, render_rgba_with,
+};
 pub use stats::{ChannelStats, Normaliser, channel_stats};
 pub use stretch::{StretchLut, StretchMode, StretchParams, apply, auto_stf, default_params, mtf};
 
