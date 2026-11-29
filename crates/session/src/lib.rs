@@ -1,12 +1,12 @@
 //! Open file, folder, cache, prefetch, thumbnails and settings of Siderea Show (GUI-free).
 //!
-//! [`Session`] holds the image on screen; [`Library`] knows the folder around it, keeps decoded neighbours ready and makes the
-//! thumbnails; [`Settings`] are the persisted choices of the window. The session and the library only read image files and folders;
-//! the one thing written is `settings.json` in the app config folder.
+//! [`Session`] holds the image on screen and the view state (Auto, Linked, channel, Debayer); [`Library`] knows the folder around
+//! it, keeps decoded neighbours ready and makes the thumbnails; [`Settings`] are the persisted choices of the window. The session
+//! and the library only read image files and folders; the one thing written is `settings.json` in the app config folder.
 //!
-//! Decoding is the slow part, so it is split off: [`Loaded::load`] and [`Loaded::select`] build a whole new state without
-//! touching the session, and [`Session::install`] swaps it in. A caller that keeps the session behind a lock decodes
-//! outside the lock and holds it only for the swap.
+//! Decoding is the slow part, so it is split off: [`Loaded::load`] and [`Loaded::select`] build a whole new image without touching
+//! the session, and [`Session::show`] swaps it in. A [`Loaded`] is what the cache holds; a [`Shown`] is a [`Loaded`] seen through the
+//! view state. The state is changed atomically and an install applies the state of the moment it happens (see `view.rs`).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -19,22 +19,17 @@ mod settings;
 #[cfg(test)]
 mod testutil;
 mod thumbs;
+mod view;
 
 pub use folder::FolderInfo;
 pub use library::{Library, LibraryConfig, ThumbEvent};
 pub use settings::{SETTINGS_FILE, Settings};
 pub use thumbs::{Thumb, ThumbStatus};
+pub use view::{DebayerInfo, HistogramKind, Session, Shown, ViewInfo, ViewState};
 
-use show_core::stats::channel_stats_with;
-use show_core::{
-    BayerPattern, ChannelStats, Image, PixelValue, Pyramid, RenderError, SampleKind, StretchLut,
-    StretchMode, StretchParams, ViewRequest, auto_stf, build_luts, default_params,
-    render_rgba_with,
-};
+use show_core::{BayerPattern, Image, RenderError, SampleKind, StretchMode, default_params};
 use show_io::{Document, HduKind};
-
-/// Asinh strength used when the mode is picked without a strength control (SIDSHOW-12 adds the slider).
-pub const DEFAULT_ASINH_STRENGTH: f32 = 50.0;
+use view::Source;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -67,16 +62,16 @@ pub struct ImageSummary {
     pub nonlinear: bool,
 }
 
-/// A decoded image with everything derived from it: pyramid, statistics, stretch and its tables. Immutable and shared by `Arc`:
-/// a caller takes a snapshot ([`Session::snapshot`]) and renders or reads pixels from it without holding any lock.
+/// A decoded image of a file with its statistics: pyramid and everything the display needs, as read. Immutable and shared by
+/// `Arc`; the cache holds these. What the window shows of it (Auto, Linked, Debayer) is a [`Shown`], made from a [`Loaded`] and the
+/// [`ViewState`] of the [`Session`].
 pub struct Loaded {
     doc: Arc<Document>,
     hdu: usize,
     plane: usize,
-    pyramid: Arc<Pyramid>,
-    stats: Arc<Vec<ChannelStats>>,
-    stretch: StretchParams,
-    luts: Vec<StretchLut>,
+    source: Arc<Source>,
+    /// The image is already stretched (`Image::nonlinear`, or a float image that looks like it): it opens with Auto off.
+    stretched: bool,
 }
 
 impl std::fmt::Debug for Loaded {
@@ -102,20 +97,15 @@ impl Loaded {
     pub fn load(path: &Path) -> Result<Loaded, SessionError> {
         let doc = Arc::new(show_io::open(path)?);
         let hdu = first_image_hdu(&doc).ok_or(SessionError::NoImage)?;
-        Self::decode(doc, hdu, 0, None)
+        Self::decode(doc, hdu, 0)
     }
 
-    /// The same document with another HDU or cube plane decoded. A stretch that is not Auto-STF carries over.
+    /// The same document with another HDU or cube plane decoded.
     pub fn select(&self, hdu: usize, plane: usize) -> Result<Loaded, SessionError> {
-        Self::decode(Arc::clone(&self.doc), hdu, plane, Some(self.stretch.mode))
+        Self::decode(Arc::clone(&self.doc), hdu, plane)
     }
 
-    fn decode(
-        doc: Arc<Document>,
-        hdu: usize,
-        plane: usize,
-        keep_mode: Option<StretchMode>,
-    ) -> Result<Loaded, SessionError> {
+    fn decode(doc: Arc<Document>, hdu: usize, plane: usize) -> Result<Loaded, SessionError> {
         let info = doc
             .hdus
             .get(hdu)
@@ -124,38 +114,16 @@ impl Loaded {
         // A cube is read plane by plane; mono and RGB images come as one piece.
         let cube = !matches!(info.depth, 0..=1 | 3);
         let image = show_io::read_image(&doc, hdu, cube.then_some(plane))?;
-        let pyramid = Pyramid::new(Arc::new(image));
-        let stats = channel_stats_with(pyramid.image(), pyramid.normaliser());
-        let stretch = match keep_mode {
-            Some(mode) if mode != StretchMode::AutoStf => stretch_for(mode, &stats, true),
-            _ => default_params(pyramid.image(), &stats),
-        };
-        let luts = build_luts(&pyramid, &stretch);
+        let source = Source::new(image);
+        let stretched =
+            default_params(source.pyramid().image(), source.stats()).mode != StretchMode::AutoStf;
         Ok(Loaded {
             doc,
             hdu,
             plane: if cube { plane } else { 0 },
-            pyramid: Arc::new(pyramid),
-            stats: Arc::new(stats),
-            stretch,
-            luts,
+            source: Arc::new(source),
+            stretched,
         })
-    }
-
-    /// The same image with another stretch mode; pyramid and statistics are shared, only the tables are rebuilt.
-    /// `Asinh` takes its strength from the mode given.
-    pub fn with_stretch_mode(&self, mode: StretchMode) -> Loaded {
-        let stretch = stretch_for(mode, &self.stats, self.stretch.linked);
-        let luts = build_luts(&self.pyramid, &stretch);
-        Loaded {
-            doc: Arc::clone(&self.doc),
-            hdu: self.hdu,
-            plane: self.plane,
-            pyramid: Arc::clone(&self.pyramid),
-            stats: Arc::clone(&self.stats),
-            stretch,
-            luts,
-        }
     }
 
     pub fn document(&self) -> &Document {
@@ -164,25 +132,20 @@ impl Loaded {
 
     /// Bytes of sample data this image holds (level 0 and the coarser pyramid levels); what the cache counts against its budget.
     pub fn bytes(&self) -> usize {
-        self.pyramid.bytes()
+        self.source.pyramid().bytes()
     }
 
+    /// The image as the file holds it (a Bayer frame is still a mosaic here).
     pub fn image(&self) -> &Image {
-        self.pyramid.image()
+        self.source.pyramid().image()
     }
 
-    pub fn stretch(&self) -> StretchParams {
-        self.stretch
+    pub(crate) fn source(&self) -> &Arc<Source> {
+        &self.source
     }
 
-    /// The visible part of the image as RGBA; the stretch tables are reused until the stretch changes.
-    pub fn render(&self, req: &ViewRequest) -> Result<Vec<u8>, SessionError> {
-        Ok(render_rgba_with(&self.pyramid, req, &self.luts)?)
-    }
-
-    /// Values of the pixel containing the image point `(x, y)`, `None` outside the image.
-    pub fn pixel_at(&self, x: f64, y: f64) -> Option<PixelValue> {
-        self.pyramid.pixel_at(x, y)
+    pub(crate) fn stretched(&self) -> bool {
+        self.stretched
     }
 
     pub fn summary(&self) -> ImageSummary {
@@ -200,107 +163,11 @@ impl Loaded {
     }
 }
 
-/// Parameters of a mode for an image with these statistics. Auto-STF has its own rule, Linear, Asinh and Log work on the data
-/// range (Asinh and Log have no black point of their own, so a dim sky is lifted by the curve and not clipped).
-fn stretch_for(mode: StretchMode, stats: &[ChannelStats], linked: bool) -> StretchParams {
-    match mode {
-        StretchMode::AutoStf => auto_stf(stats, linked),
-        StretchMode::Linear => StretchParams::linear_from_stats(stats, linked),
-        StretchMode::Asinh { .. } | StretchMode::Log | StretchMode::Manual => StretchParams {
-            mode,
-            ..StretchParams::linear_from_stats(stats, linked)
-        },
-    }
-}
-
-/// The open file of the window. All fields are cheap to copy: the heavy state lives in the shared [`Loaded`], so a caller that
-/// keeps the session behind a lock holds it for a pointer swap or a pointer clone, never for decoding, rendering or reading pixels.
-#[derive(Default)]
-pub struct Session {
-    loaded: Option<Arc<Loaded>>,
-}
-
-impl Session {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Makes `loaded` the current image.
-    pub fn install(&mut self, loaded: Loaded) {
-        self.loaded = Some(Arc::new(loaded));
-    }
-
-    /// Makes an image the cache also holds the current one (no copy, the `Arc` is shared).
-    pub fn install_shared(&mut self, loaded: Arc<Loaded>) {
-        self.loaded = Some(loaded);
-    }
-
-    /// Replaces the current image by `next` only if it is still `base`, the one `next` was made from. A stretch change that took
-    /// a while must not wipe out a file that was opened meanwhile. Returns whether `next` was installed.
-    pub fn replace_if_current(&mut self, base: &Arc<Loaded>, next: Loaded) -> bool {
-        match &self.loaded {
-            Some(current) if Arc::ptr_eq(current, base) => {
-                self.install(next);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// The current image for use outside the lock.
-    pub fn snapshot(&self) -> Option<Arc<Loaded>> {
-        self.loaded.clone()
-    }
-
-    /// Opens a file. On an error the previous image stays open.
-    pub fn open(&mut self, path: &Path) -> Result<(), SessionError> {
-        self.install(Loaded::load(path)?);
-        Ok(())
-    }
-
-    pub fn current(&self) -> Option<&Loaded> {
-        self.loaded.as_deref()
-    }
-
-    /// Switches to another HDU or cube plane of the open document. On an error the previous image stays open.
-    pub fn select(&mut self, hdu: usize, plane: usize) -> Result<(), SessionError> {
-        let next = self
-            .current()
-            .ok_or(SessionError::NotOpen)?
-            .select(hdu, plane)?;
-        self.install(next);
-        Ok(())
-    }
-
-    pub fn render(&self, req: &ViewRequest) -> Result<Vec<u8>, SessionError> {
-        self.current().ok_or(SessionError::NotOpen)?.render(req)
-    }
-
-    /// Values of the pixel containing the image point `(x, y)`, `None` outside the image or without an image.
-    pub fn pixel_at(&self, x: f64, y: f64) -> Option<PixelValue> {
-        self.current()?.pixel_at(x, y)
-    }
-
-    pub fn stretch(&self) -> Option<StretchParams> {
-        self.current().map(Loaded::stretch)
-    }
-
-    /// Switches the stretch mode and rebuilds the tables.
-    pub fn set_stretch_mode(&mut self, mode: StretchMode) -> Result<(), SessionError> {
-        let next = self
-            .current()
-            .ok_or(SessionError::NotOpen)?
-            .with_stretch_mode(mode);
-        self.install(next);
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutil::{SIMPLE, TempDir, broken_fits, hdu, u16_fits};
-    use show_core::{ChannelView, SampleKind};
+    use show_core::{ChannelView, SampleKind, ViewRequest};
 
     fn view(width: u32, height: u32) -> ViewRequest {
         ViewRequest {
@@ -317,9 +184,9 @@ mod tests {
     fn open_shows_the_first_image_with_its_summary() {
         let dir = TempDir::new();
         let path = dir.write("a.fits", &u16_fits(8, 4, |x, y| (x + 10 * y) as u16 * 100));
-        let mut session = Session::new();
+        let session = Session::new();
         session.open(&path).unwrap();
-        let summary = session.current().unwrap().summary();
+        let summary = session.snapshot().unwrap().summary();
         assert_eq!((summary.width, summary.height, summary.channels), (8, 4, 1));
         assert_eq!(summary.sample, SampleKind::U16);
         assert_eq!((summary.hdu, summary.plane), (0, 0));
@@ -329,7 +196,7 @@ mod tests {
     fn pixel_read_out_shows_the_camera_adu_not_the_stored_value() {
         let dir = TempDir::new();
         let path = dir.write("a.fits", &u16_fits(4, 4, |x, y| 1000 + (x + 4 * y) as u16));
-        let mut session = Session::new();
+        let session = Session::new();
         session.open(&path).unwrap();
         // Displayed row 1 of 4 is FITS row 2 (FITS counts from the bottom): 1000 + 2 + 4 * 2.
         let pixel = session.pixel_at(2.5, 1.5).unwrap();
@@ -342,7 +209,7 @@ mod tests {
     fn render_returns_rgba_of_the_requested_size() {
         let dir = TempDir::new();
         let path = dir.write("a.fits", &u16_fits(8, 8, |x, _| x as u16 * 1000));
-        let mut session = Session::new();
+        let session = Session::new();
         session.open(&path).unwrap();
         let rgba = session.render(&view(8, 8)).unwrap();
         assert_eq!(rgba.len(), 8 * 8 * 4);
@@ -356,34 +223,17 @@ mod tests {
             session.render(&view(2, 2)),
             Err(SessionError::NotOpen)
         ));
-        assert!(session.stretch().is_none());
+        assert!(session.snapshot().is_none());
     }
 
     #[test]
-    fn a_new_image_starts_with_auto_stf_and_the_mode_can_change() {
+    fn switching_auto_off_changes_the_rendered_pixels() {
         let dir = TempDir::new();
         let path = dir.write("a.fits", &u16_fits(16, 16, |x, y| 500 + (x * y) as u16));
-        let mut session = Session::new();
-        session.open(&path).unwrap();
-        assert_eq!(session.stretch().unwrap().mode, StretchMode::AutoStf);
-
-        session.set_stretch_mode(StretchMode::Linear).unwrap();
-        let linear = session.stretch().unwrap();
-        assert_eq!(linear.mode, StretchMode::Linear);
-        assert_eq!(linear.mid, [0.5; 3]);
-
-        session.set_stretch_mode(StretchMode::Log).unwrap();
-        assert_eq!(session.stretch().unwrap().mode, StretchMode::Log);
-    }
-
-    #[test]
-    fn changing_the_stretch_changes_the_rendered_pixels() {
-        let dir = TempDir::new();
-        let path = dir.write("a.fits", &u16_fits(16, 16, |x, y| 500 + (x * y) as u16));
-        let mut session = Session::new();
+        let session = Session::new();
         session.open(&path).unwrap();
         let auto = session.render(&view(16, 16)).unwrap();
-        session.set_stretch_mode(StretchMode::Linear).unwrap();
+        session.set_auto(false).unwrap().unwrap();
         let linear = session.render(&view(16, 16)).unwrap();
         assert_ne!(auto, linear);
     }
@@ -410,13 +260,13 @@ mod tests {
             &cube,
         );
         let path = dir.write("cube.fits", &[primary, ext].concat());
-        let mut session = Session::new();
+        let session = Session::new();
         session.open(&path).unwrap();
         // The empty primary HDU is skipped: the first image is HDU 1.
-        assert_eq!(session.current().unwrap().summary().hdu, 1);
+        assert_eq!(session.snapshot().unwrap().summary().hdu, 1);
         assert_eq!(session.pixel_at(0.0, 0.0).unwrap().raw, vec![100.0]);
         session.select(1, 1).unwrap();
-        assert_eq!(session.current().unwrap().summary().plane, 1);
+        assert_eq!(session.snapshot().unwrap().summary().plane, 1);
         assert_eq!(session.pixel_at(0.0, 0.0).unwrap().raw, vec![1100.0]);
     }
 
@@ -424,10 +274,10 @@ mod tests {
     fn a_missing_hdu_is_an_error_and_keeps_the_open_image() {
         let dir = TempDir::new();
         let path = dir.write("a.fits", &u16_fits(4, 4, |_, _| 7));
-        let mut session = Session::new();
+        let session = Session::new();
         session.open(&path).unwrap();
         assert!(session.select(5, 0).is_err());
-        assert_eq!(session.current().unwrap().summary().width, 4);
+        assert_eq!(session.snapshot().unwrap().summary().width, 4);
     }
 
     #[test]
@@ -435,17 +285,17 @@ mod tests {
         let dir = TempDir::new();
         let good = dir.write("a.fits", &u16_fits(4, 4, |_, _| 7));
         let bad = dir.write("b.fits", &broken_fits());
-        let mut session = Session::new();
+        let session = Session::new();
         session.open(&good).unwrap();
         assert!(session.open(&bad).is_err());
-        assert_eq!(session.current().unwrap().document().path, good);
+        assert_eq!(session.snapshot().unwrap().document().path, good);
     }
 
     #[test]
     fn a_file_without_any_image_reports_it() {
         let dir = TempDir::new();
         let path = dir.write("empty.fits", &hdu(SIMPLE, 8, &[], &[], &[]));
-        let mut session = Session::new();
+        let session = Session::new();
         let error = session.open(&path).unwrap_err();
         assert!(matches!(error, SessionError::NoImage), "{error}");
     }
@@ -455,7 +305,7 @@ mod tests {
         let dir = TempDir::new();
         let a = dir.write("a.fits", &u16_fits(4, 4, |_, _| 1000));
         let b = dir.write("b.fits", &u16_fits(6, 6, |_, _| 2000));
-        let mut session = Session::new();
+        let session = Session::new();
         session.open(&a).unwrap();
         let snapshot = session.snapshot().unwrap();
         session.open(&b).unwrap();
@@ -464,34 +314,6 @@ mod tests {
         assert_eq!(snapshot.summary().width, 4);
         assert_eq!(snapshot.pixel_at(1.0, 1.0).unwrap().raw, vec![1000.0]);
         assert_eq!(session.snapshot().unwrap().summary().width, 6);
-    }
-
-    #[test]
-    fn a_stretch_made_from_an_old_snapshot_does_not_replace_a_newer_image() {
-        let dir = TempDir::new();
-        let a = dir.write("a.fits", &u16_fits(4, 4, |x, y| 500 + (x * y) as u16));
-        let b = dir.write("b.fits", &u16_fits(6, 6, |_, _| 2000));
-        let mut session = Session::new();
-        session.open(&a).unwrap();
-        let base = session.snapshot().unwrap();
-        let next = base.with_stretch_mode(StretchMode::Log);
-        assert_eq!(next.stretch().mode, StretchMode::Log);
-        session.open(&b).unwrap();
-        assert!(!session.replace_if_current(&base, next));
-        assert_eq!(session.snapshot().unwrap().summary().width, 6);
-        assert_eq!(session.stretch().unwrap().mode, StretchMode::AutoStf);
-    }
-
-    #[test]
-    fn a_stretch_made_from_the_current_snapshot_is_installed() {
-        let dir = TempDir::new();
-        let a = dir.write("a.fits", &u16_fits(4, 4, |x, y| 500 + (x * y) as u16));
-        let mut session = Session::new();
-        session.open(&a).unwrap();
-        let base = session.snapshot().unwrap();
-        let next = base.with_stretch_mode(StretchMode::Linear);
-        assert!(session.replace_if_current(&base, next));
-        assert_eq!(session.stretch().unwrap().mode, StretchMode::Linear);
     }
 
     /// The crate shares the workspace version, so every crate of a release carries the same number.

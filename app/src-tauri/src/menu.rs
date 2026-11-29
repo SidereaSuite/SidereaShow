@@ -45,11 +45,17 @@ pub fn install(app: &App) -> tauri::Result<()> {
         .select_all()
         .build()?;
 
+    // The letter keys of the window (A, L, D, P) are not accelerators here: a plain letter in the menu would take the key from the
+    // text fields and lists of the window. The items only make the actions findable and clickable.
     let view_menu = SubmenuBuilder::new(handle, "View")
         .item(&item("zoomFit", "Fit", Some("Cmd+0"))?)
         .item(&item("zoomActual", "Actual Size", Some("Cmd+1"))?)
         .item(&item("zoomIn", "Zoom In", Some(ZOOM_IN_ACCELERATOR))?)
         .item(&item("zoomOut", "Zoom Out", Some("Cmd+-"))?)
+        .separator()
+        .item(&item("toggleAuto", "Auto Stretch", None)?)
+        .item(&item("toggleLinked", "Linked Channels", None)?)
+        .item(&item("toggleDebayer", "Debayer", None)?)
         .separator()
         .item(&item("togglePanel", "Toggle Panel", None)?)
         .separator()

@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { parseThumbnail, type ThumbnailBytes } from "./logic/thumbnail";
-import type { DocumentDto, FolderDto, PixelDto, SettingsDto, StretchDto, StretchModeName, ViewRequestDto } from "./types";
+import type { ChannelName, DocumentDto, FolderDto, HistogramDto, PatternName, PixelDto, SettingsDto, ViewRequestDto, ViewStateDto } from "./types";
 
 /** What a request rejects with when a newer one has arrived meanwhile. */
 export const SUPERSEDED = "superseded";
@@ -26,8 +26,15 @@ export const requestThumbnails = (start: number, end: number): Promise<void> => 
 export const getSettings = (): Promise<SettingsDto> => invoke("get_settings");
 export const setSettings = (settings: SettingsDto): Promise<void> => invoke("set_settings", { settings });
 export const pixelAt = (x: number, y: number): Promise<PixelDto | null> => invoke("pixel_at", { x, y });
-export const getStretch = (): Promise<StretchDto | null> => invoke("get_stretch");
-export const setStretchMode = (mode: StretchModeName): Promise<StretchDto> => invoke("set_stretch_mode", { mode });
+export const getViewState = (): Promise<ViewStateDto | null> => invoke("get_view_state");
+/** The histogram of the image on screen, `null` without one. */
+export const getHistogram = (kind: HistogramDto["kind"]): Promise<HistogramDto | null> => invoke("get_histogram", { kind });
+// The view changes answer with the whole new view state, or reject with "superseded" when a newer change took over.
+export const setAutoStretch = (on: boolean): Promise<ViewStateDto> => invoke("set_auto_stretch", { on });
+export const setLinked = (on: boolean): Promise<ViewStateDto> => invoke("set_linked", { on });
+export const setChannelView = (view: ChannelName): Promise<ViewStateDto> => invoke("set_channel_view", { view });
+/** `pattern` is the pick for a file without a header pattern; omit it to leave the pattern as it is. */
+export const setDebayer = (enabled: boolean, pattern?: PatternName): Promise<ViewStateDto> => invoke("set_debayer", { enabled, pattern: pattern ?? null });
 export const takeOpenedFiles = (): Promise<string[]> => invoke("take_opened_files");
 
 /** The visible part of the image: `outW * outH * 4` bytes of RGBA, as the raw body of the response. */

@@ -68,6 +68,16 @@ pub const SIMPLE: &str = "SIMPLE  =                    T";
 
 /// A 16-bit unsigned (BZERO 32768) mono FITS where every pixel holds `adu(x, y)`.
 pub fn u16_fits(width: usize, height: usize, adu: impl Fn(usize, usize) -> u16) -> Vec<u8> {
+    u16_fits_with(width, height, adu, &[])
+}
+
+/// [`u16_fits`] with further header cards (`BAYERPAT= 'RGGB'` makes it a colour-camera frame).
+pub fn u16_fits_with(
+    width: usize,
+    height: usize,
+    adu: impl Fn(usize, usize) -> u16,
+    cards: &[&str],
+) -> Vec<u8> {
     let mut data = Vec::new();
     for y in 0..height {
         for x in 0..width {
@@ -75,16 +85,23 @@ pub fn u16_fits(width: usize, height: usize, adu: impl Fn(usize, usize) -> u16) 
             data.extend(stored.to_be_bytes());
         }
     }
-    hdu(
-        SIMPLE,
-        16,
-        &[width, height],
-        &[
-            "BZERO   =                32768",
-            "BSCALE  =                    1",
-        ],
-        &data,
-    )
+    let mut extra = vec![
+        "BZERO   =                32768",
+        "BSCALE  =                    1",
+    ];
+    extra.extend_from_slice(cards);
+    hdu(SIMPLE, 16, &[width, height], &extra, &data)
+}
+
+/// A 32-bit float mono FITS where every pixel holds `value(x, y)`.
+pub fn f32_fits(width: usize, height: usize, value: impl Fn(usize, usize) -> f32) -> Vec<u8> {
+    let mut data = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            data.extend(value(x, y).to_be_bytes());
+        }
+    }
+    hdu(SIMPLE, -32, &[width, height], &[], &data)
 }
 
 /// A file that has the FITS signature but cannot be read.

@@ -2,30 +2,16 @@
 import { computed, ref } from "vue";
 import { formatZoom, splitFileName } from "../logic/format";
 import { chord, isMac } from "../logic/platform";
-import { fit, openDialog, selectImage, setStretchMode, showActualSize, state, togglePanel, zoomBy } from "../state";
-import type { StretchModeName } from "../types";
+import { fit, hasBayer, isColour, openDialog, selectImage, setAuto, setDebayer, setLinked, showActualSize, state, togglePanel, zoomBy } from "../state";
 
 const doc = computed(() => state.doc);
 const name = computed(() => splitFileName(doc.value?.fileName ?? ""));
 const showsActual = computed(() => !state.fitted && Math.abs(state.view.scale - 1) < 0.0005);
 const zoomText = computed(() => formatZoom(state.view.scale));
 
-const modes: { id: StretchModeName; label: string }[] = [
-  { id: "autoStf", label: "Auto-STF" },
-  { id: "linear", label: "Linear" },
-  { id: "asinh", label: "Asinh" },
-  { id: "log", label: "Log" },
-];
-
 function onHdu(event: Event): void {
   const select = event.target as HTMLSelectElement;
   void selectImage(Number(select.value), 0);
-  select.blur();
-}
-
-function onMode(event: Event): void {
-  const select = event.target as HTMLSelectElement;
-  void setStretchMode(select.value as StretchModeName);
   select.blur();
 }
 
@@ -73,12 +59,38 @@ function onPlane(event: Event): void {
 
     <span class="grow"></span>
 
-    <select class="sel" aria-label="Stretch" title="Stretch (A: Auto-STF / Linear)" :disabled="!doc" :value="doc?.stretch.mode ?? 'autoStf'" @change="onMode">
-      <option v-for="mode in modes" :key="mode.id" :value="mode.id">{{ mode.label }}</option>
-      <option v-if="doc?.stretch.mode === 'manual'" value="manual" disabled>Manual</option>
-    </select>
+    <button
+      class="btn"
+      :class="{ on: doc?.view.auto }"
+      :aria-pressed="doc?.view.auto ?? false"
+      :disabled="!doc"
+      title="Auto stretch (A)"
+      @click="doc && setAuto(!doc.view.auto)"
+    >
+      Auto
+    </button>
+    <button
+      v-if="doc && isColour()"
+      class="btn"
+      :class="{ on: doc.view.linked }"
+      :aria-pressed="doc.view.linked"
+      title="One stretch for all channels, or one each (L)"
+      @click="setLinked(!doc.view.linked)"
+    >
+      Linked
+    </button>
+    <button
+      v-if="doc && hasBayer()"
+      class="btn"
+      :class="{ on: doc.view.debayer.enabled }"
+      :aria-pressed="doc.view.debayer.enabled"
+      title="Show the raw frame as colour (D)"
+      @click="setDebayer(!doc.view.debayer.enabled)"
+    >
+      Debayer
+    </button>
     <span class="sep"></span>
-    <button class="btn icon" :class="{ on: state.panelOpen }" :title="`Panel (Tab)`" aria-label="Toggle panel" :aria-pressed="state.panelOpen" @click="togglePanel()">
+    <button class="btn icon" :class="{ on: state.panelOpen }" :title="`Panel (P)`" aria-label="Toggle panel" :aria-pressed="state.panelOpen" @click="togglePanel()">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
         <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
         <path d="M10 2.5v11" />

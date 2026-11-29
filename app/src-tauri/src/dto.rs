@@ -4,10 +4,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use show_core::{
-    BayerPattern, ChannelView, PixelValue, SampleKind, StretchMode, StretchParams, ViewRequest,
+    BayerPattern, ChannelView, HISTOGRAM_BINS, Histogram, PixelValue, SampleKind, ViewRequest,
 };
 use show_io::{Format, HduKind};
-use show_session::{DEFAULT_ASINH_STRENGTH, FolderInfo, Loaded, ThumbEvent, ThumbStatus};
+use show_session::{FolderInfo, HistogramKind, Shown, ThumbEvent, ThumbStatus, ViewInfo};
 
 /// One image HDU for the HDU menu of the toolbar.
 #[derive(Debug, Serialize, PartialEq)]
@@ -50,7 +50,7 @@ pub struct DocumentDto {
     /// Number of cube planes of the current HDU; 1 for everything that is not a cube.
     pub plane_count: usize,
     pub image: ImageDto,
-    pub stretch: StretchDto,
+    pub view: ViewStateDto,
 }
 
 /// One file of the folder.
@@ -86,19 +86,48 @@ impl From<ThumbEvent> for ThumbnailReadyDto {
     }
 }
 
-/// Stretch parameters as the frontend sees them.
+/// How the image is shown: the state of the Auto, Linked, channel and Debayer controls.
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct StretchDto {
-    /// `autoStf`, `linear`, `asinh`, `log` or `manual`.
-    pub mode: &'static str,
-    /// Only for `asinh`.
-    pub strength: Option<f32>,
+pub struct ViewStateDto {
+    /// Auto-stretch is on for this image (off: linear over the display range).
+    pub auto: bool,
     pub linked: bool,
+    /// `rgb`, `red`, `green`, `blue` or `luminance`; a mono image always shows `rgb`.
+    pub channel: &'static str,
+    /// Planes of the image on screen: 1 (mono) or 3 (colour, also a debayered frame).
+    pub channels: usize,
+    pub debayer: DebayerDto,
+    /// Black and white point of the stretch on the display range (0..1), one per channel. 0 and 1 when Auto is off.
     pub black: [f32; 3],
-    pub mid: [f32; 3],
     pub white: [f32; 3],
 }
+
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DebayerDto {
+    /// The image is a single plane that can be a mosaic.
+    pub available: bool,
+    /// Shown debayered right now.
+    pub enabled: bool,
+    /// `RGGB`, `BGGR`, `GRBG`, `GBRG` from the header or picked, otherwise `null`.
+    pub pattern: Option<&'static str>,
+    pub from_header: bool,
+}
+
+/// A histogram for the plot: the 4096 bins of the core summed to [`PLOT_BINS`], which is about as many as the panel has pixels.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistogramDto {
+    /// `input` or `display`.
+    pub kind: &'static str,
+    /// Colour image: `bins` holds R, G, B and luminance. Mono: luminance only.
+    pub colour: bool,
+    pub bins: Vec<Vec<u32>>,
+}
+
+/// Bins of the histogram that crosses the IPC boundary.
+pub const PLOT_BINS: usize = 256;
 
 /// The part of the image the window wants, in device pixels.
 #[derive(Debug, Deserialize)]
@@ -113,8 +142,6 @@ pub struct ViewRequestDto {
     pub scale: f64,
     pub out_w: u32,
     pub out_h: u32,
-    /// `rgb` (default), `red`, `green`, `blue` or `luminance`.
-    pub channel: Option<String>,
 }
 
 /// The values of one pixel; non-finite samples arrive as `null`.
@@ -141,23 +168,16 @@ impl From<PixelValue> for PixelDto {
 }
 
 impl ViewRequestDto {
-    pub fn to_request(&self) -> Result<ViewRequest, String> {
-        let channel = match self.channel.as_deref() {
-            None | Some("rgb") => ChannelView::Rgb,
-            Some("red") => ChannelView::Red,
-            Some("green") => ChannelView::Green,
-            Some("blue") => ChannelView::Blue,
-            Some("luminance") => ChannelView::Luminance,
-            Some(other) => return Err(format!("Unknown channel view \"{other}\".")),
-        };
-        Ok(ViewRequest {
+    /// The request for the renderer. Which channels it draws is part of the view state, not of the request.
+    pub fn to_request(&self) -> ViewRequest {
+        ViewRequest {
             x0: self.x0,
             y0: self.y0,
             scale: self.scale,
             out_w: self.out_w,
             out_h: self.out_h,
-            channel,
-        })
+            channel: ChannelView::Rgb,
+        }
     }
 }
 
@@ -189,40 +209,95 @@ fn format_name(format: Format) -> &'static str {
     }
 }
 
-pub fn stretch_dto(params: &StretchParams) -> StretchDto {
-    let (mode, strength) = match params.mode {
-        StretchMode::AutoStf => ("autoStf", None),
-        StretchMode::Linear => ("linear", None),
-        StretchMode::Asinh { strength } => ("asinh", Some(strength)),
-        StretchMode::Log => ("log", None),
-        StretchMode::Manual => ("manual", None),
-    };
-    StretchDto {
-        mode,
-        strength,
-        linked: params.linked,
-        black: params.black,
-        mid: params.mid,
-        white: params.white,
+fn channel_name(channel: ChannelView) -> &'static str {
+    match channel {
+        ChannelView::Rgb => "rgb",
+        ChannelView::Red => "red",
+        ChannelView::Green => "green",
+        ChannelView::Blue => "blue",
+        ChannelView::Luminance => "luminance",
     }
 }
 
-/// The stretch mode named by the frontend.
-pub fn parse_stretch_mode(name: &str) -> Result<StretchMode, String> {
+/// The channel view named by the frontend.
+pub fn parse_channel(name: &str) -> Result<ChannelView, String> {
     match name {
-        "autoStf" => Ok(StretchMode::AutoStf),
-        "linear" => Ok(StretchMode::Linear),
-        "asinh" => Ok(StretchMode::Asinh {
-            strength: DEFAULT_ASINH_STRENGTH,
-        }),
-        "log" => Ok(StretchMode::Log),
-        other => Err(format!("Unknown stretch mode \"{other}\".")),
+        "rgb" => Ok(ChannelView::Rgb),
+        "red" => Ok(ChannelView::Red),
+        "green" => Ok(ChannelView::Green),
+        "blue" => Ok(ChannelView::Blue),
+        "luminance" => Ok(ChannelView::Luminance),
+        other => Err(format!("Unknown channel view \"{other}\".")),
     }
 }
 
-pub fn document_dto(loaded: &Loaded, stretch: &StretchParams) -> DocumentDto {
-    let doc = loaded.document();
-    let summary = loaded.summary();
+/// The Bayer pattern named by the frontend.
+pub fn parse_pattern(name: &str) -> Result<BayerPattern, String> {
+    match name {
+        "RGGB" => Ok(BayerPattern::Rggb),
+        "BGGR" => Ok(BayerPattern::Bggr),
+        "GRBG" => Ok(BayerPattern::Grbg),
+        "GBRG" => Ok(BayerPattern::Gbrg),
+        other => Err(format!("Unknown Bayer pattern \"{other}\".")),
+    }
+}
+
+/// The histogram kind named by the frontend.
+pub fn parse_histogram_kind(name: &str) -> Result<HistogramKind, String> {
+    match name {
+        "input" => Ok(HistogramKind::Input),
+        "display" => Ok(HistogramKind::Display),
+        other => Err(format!("Unknown histogram kind \"{other}\".")),
+    }
+}
+
+pub fn view_dto(view: &ViewInfo) -> ViewStateDto {
+    ViewStateDto {
+        auto: view.auto,
+        linked: view.linked,
+        channel: channel_name(view.channel),
+        channels: view.channels,
+        debayer: DebayerDto {
+            available: view.debayer.available,
+            enabled: view.debayer.enabled,
+            pattern: view.debayer.pattern.map(cfa_name),
+            from_header: view.debayer.from_header,
+        },
+        black: view.black,
+        white: view.white,
+    }
+}
+
+pub fn histogram_dto(kind: HistogramKind, histogram: &Histogram) -> HistogramDto {
+    // The core gives R, G, B, luminance for a colour image and the channel plus a copy of it as luminance for a mono one.
+    let colour = histogram.bins.len() == 4;
+    let wanted = if colour { 0..4 } else { 1..2 };
+    let group = HISTOGRAM_BINS / PLOT_BINS;
+    let bins = histogram
+        .bins
+        .get(wanted)
+        .unwrap_or_default()
+        .iter()
+        .map(|channel| {
+            channel
+                .chunks(group)
+                .map(|chunk| chunk.iter().sum())
+                .collect()
+        })
+        .collect();
+    HistogramDto {
+        kind: match kind {
+            HistogramKind::Input => "input",
+            HistogramKind::Display => "display",
+        },
+        colour,
+        bins,
+    }
+}
+
+pub fn document_dto(shown: &Shown) -> DocumentDto {
+    let doc = shown.document();
+    let summary = shown.summary();
     let hdus = doc
         .hdus
         .iter()
@@ -261,7 +336,7 @@ pub fn document_dto(loaded: &Loaded, stretch: &StretchParams) -> DocumentDto {
             cfa: summary.cfa.map(cfa_name),
             nonlinear: summary.nonlinear,
         },
-        stretch: stretch_dto(stretch),
+        view: view_dto(&shown.view_info()),
     }
 }
 
@@ -305,39 +380,94 @@ mod tests {
     use super::*;
 
     #[test]
-    fn view_request_reads_camel_case_and_defaults_to_rgb() {
+    fn view_request_reads_camel_case_and_leaves_the_channel_to_the_view_state() {
         let json =
             r#"{"epoch":3,"requestId":7,"x0":1.5,"y0":2.0,"scale":0.25,"outW":640,"outH":480}"#;
         let dto: ViewRequestDto = serde_json::from_str(json).unwrap();
         assert_eq!(dto.request_id, 7);
-        let request = dto.to_request().unwrap();
+        let request = dto.to_request();
         assert_eq!((request.out_w, request.out_h), (640, 480));
-        assert_eq!(request.channel, ChannelView::Rgb);
     }
 
     #[test]
-    fn an_unknown_channel_is_an_error_not_a_panic() {
-        let json = r#"{"epoch":3,"requestId":1,"x0":0,"y0":0,"scale":1,"outW":1,"outH":1,"channel":"cyan"}"#;
-        let dto: ViewRequestDto = serde_json::from_str(json).unwrap();
-        assert!(dto.to_request().is_err());
-    }
-
-    #[test]
-    fn stretch_modes_round_trip_through_their_names() {
-        for (name, expected) in [
-            ("autoStf", "autoStf"),
-            ("linear", "linear"),
-            ("asinh", "asinh"),
-            ("log", "log"),
-        ] {
-            let mode = parse_stretch_mode(name).unwrap();
-            let params = StretchParams {
-                mode,
-                ..StretchParams::linear()
-            };
-            assert_eq!(stretch_dto(&params).mode, expected);
+    fn channels_patterns_and_histogram_kinds_round_trip_through_their_names() {
+        for name in ["rgb", "red", "green", "blue", "luminance"] {
+            assert_eq!(channel_name(parse_channel(name).unwrap()), name);
         }
-        assert!(parse_stretch_mode("sepia").is_err());
+        for name in ["RGGB", "BGGR", "GRBG", "GBRG"] {
+            assert_eq!(cfa_name(parse_pattern(name).unwrap()), name);
+        }
+        assert_eq!(parse_histogram_kind("input"), Ok(HistogramKind::Input));
+        assert_eq!(parse_histogram_kind("display"), Ok(HistogramKind::Display));
+        // An unknown name is an error the window shows, not a panic.
+        assert!(parse_channel("cyan").is_err());
+        assert!(parse_pattern("rggb").is_err());
+        assert!(parse_histogram_kind("raw").is_err());
+    }
+
+    fn histogram_of(channels: usize, fill: impl Fn(usize, usize) -> u32) -> Histogram {
+        Histogram {
+            bins: (0..channels)
+                .map(|c| (0..HISTOGRAM_BINS).map(|b| fill(c, b)).collect())
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_colour_histogram_goes_over_as_four_arrays_of_256_summed_bins() {
+        // Every bin of channel c holds c + 1: a plot bin sums 16 of them.
+        let dto = histogram_dto(HistogramKind::Input, &histogram_of(4, |c, _| c as u32 + 1));
+        assert!(dto.colour);
+        assert_eq!(dto.kind, "input");
+        assert_eq!(dto.bins.len(), 4);
+        for (c, bins) in dto.bins.iter().enumerate() {
+            assert_eq!(bins.len(), PLOT_BINS);
+            assert!(bins.iter().all(|&n| n == 16 * (c as u32 + 1)));
+        }
+    }
+
+    #[test]
+    fn a_mono_histogram_goes_over_as_the_luminance_alone_and_keeps_every_count() {
+        // The core holds the channel and a copy of it as luminance; one count in the last bin must survive the summing.
+        let dto = histogram_dto(
+            HistogramKind::Display,
+            &histogram_of(2, |_, b| u32::from(b == HISTOGRAM_BINS - 1) * 7),
+        );
+        assert!(!dto.colour);
+        assert_eq!(dto.kind, "display");
+        assert_eq!(dto.bins.len(), 1);
+        assert_eq!(dto.bins[0].len(), PLOT_BINS);
+        assert_eq!(dto.bins[0].iter().sum::<u32>(), 7);
+        assert_eq!(dto.bins[0][PLOT_BINS - 1], 7);
+    }
+
+    #[test]
+    fn an_empty_histogram_does_not_panic() {
+        let dto = histogram_dto(HistogramKind::Input, &Histogram { bins: Vec::new() });
+        assert!(dto.bins.is_empty());
+    }
+
+    #[test]
+    fn the_view_state_goes_over_as_camel_case() {
+        let view = ViewInfo {
+            auto: true,
+            linked: false,
+            channel: ChannelView::Green,
+            channels: 3,
+            debayer: show_session::DebayerInfo {
+                available: true,
+                enabled: true,
+                pattern: Some(BayerPattern::Gbrg),
+                from_header: true,
+            },
+            black: [0.25, 0.5, 0.5],
+            white: [1.0; 3],
+        };
+        let json = serde_json::to_string(&view_dto(&view)).unwrap();
+        assert_eq!(
+            json,
+            r#"{"auto":true,"linked":false,"channel":"green","channels":3,"debayer":{"available":true,"enabled":true,"pattern":"GBRG","fromHeader":true},"black":[0.25,0.5,0.5],"white":[1.0,1.0,1.0]}"#
+        );
     }
 
     #[test]

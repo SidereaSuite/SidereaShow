@@ -1,6 +1,8 @@
 // The keys of the window (the native menu of the Mac has the same commands, see commands.ts).
 //
-//   Cmd/Ctrl+O  open        0  fit        1  100 %        + / −  zoom        A  Auto-STF <-> Linear        Tab  panel
+//   Cmd/Ctrl+O  open     0  fit     1  100 %     + / −  zoom     A  Auto     L  Linked     D  Debayer     P  panel
+//
+// Tab is not a command: it moves the keyboard focus, so the image area is no focus trap (docs/design.md).
 //
 // On the Mac the combinations with Cmd are menu items: the menu bar takes them before the web view sees them, so the window
 // must not handle them as well or they would run twice. Windows and Linux have no menu bar and take the Ctrl combinations here.
@@ -27,9 +29,18 @@ export function commandForKey(event: KeyInput, mac: boolean): CommandId | null {
     if (key.toLowerCase() === "o" && !event.shiftKey) return "open";
     return zoomCommand(key);
   }
-  if (key === "Tab") return event.shiftKey ? null : "togglePanel";
-  if (key.toLowerCase() === "a") return "toggleStretch";
-  return zoomCommand(key);
+  switch (key.toLowerCase()) {
+    case "a":
+      return "toggleAuto";
+    case "l":
+      return "toggleLinked";
+    case "d":
+      return "toggleDebayer";
+    case "p":
+      return "togglePanel";
+    default:
+      return zoomCommand(key);
+  }
 }
 
 function zoomCommand(key: string): CommandId | null {

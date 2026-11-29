@@ -52,3 +52,16 @@ export function createCoalescer<T>(run: (value: T) => Promise<void>): Coalescer<
     },
   };
 }
+
+/**
+ * Runs the jobs one after the other, in the order they were handed in, and returns when the given one is done. A job that fails
+ * does not stop the following ones. It is what keeps two quick clicks on a switch from reaching the backend swapped.
+ */
+export function createSerial(): (job: () => Promise<void>) => Promise<void> {
+  let tail: Promise<void> = Promise.resolve();
+  return (job) => {
+    const done = tail.then(job).catch(() => undefined);
+    tail = done;
+    return done;
+  };
+}

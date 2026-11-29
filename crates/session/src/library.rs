@@ -18,8 +18,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use show_core::StretchMode;
-
 use crate::cache::{Cache, CacheKey, ErrorMemo, FileStamp};
 use crate::folder::{self, FolderInfo, folder_of, sort_naturally};
 use crate::thumbs::{self, Thumb, ThumbStatus, ThumbStore};
@@ -219,15 +217,7 @@ impl Library {
                 loaded
             }
         };
-        // The stretch mode the window has chosen carries over to the other HDU, as it does without the cache.
-        let mode = base.stretch().mode;
-        Ok(
-            if mode != StretchMode::AutoStf && loaded.stretch().mode != mode {
-                Arc::new(loaded.with_stretch_mode(mode))
-            } else {
-                loaded
-            },
-        )
+        Ok(loaded)
     }
 
     // ---- folder ------------------------------------------------------------------------------------------------------
@@ -902,7 +892,7 @@ mod tests {
         let base = library.open(&path).unwrap();
         let before = library.decode_count();
         let plane1 = library.select(&base, 1, 1).unwrap();
-        assert_eq!(plane1.pixel_at(0.0, 0.0).unwrap().raw, vec![1100.0]);
+        assert_eq!(plane1.image().planes[0][0], 1100.0);
         assert_eq!(library.decode_count(), before + 1);
         let again = library.select(&base, 1, 1).unwrap();
         assert_eq!(

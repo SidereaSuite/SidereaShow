@@ -5,10 +5,10 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import type { CommandId } from "./logic/commands";
-import { createCoalescer, createLatest } from "./logic/latest";
+import { createCoalescer, createLatest, createSerial } from "./logic/latest";
 import { clampPanelWidth, panelWidthFromSetting, panelWidthToSetting } from "./logic/panel";
 import { actualSize, clampPan, fitView, imagePixel, zoomAt, type Size, type View } from "./logic/viewport";
-import type { DocumentDto, PixelDto, SettingsDto, StretchModeName } from "./types";
+import type { ChannelName, DocumentDto, PatternName, PixelDto, SettingsDto, ViewStateDto } from "./types";
 
 // Panel open and width live in settings.json of the app config folder (see "settings" below); only the folded sections stay here.
 const STORE_SECTIONS = "show.panel.sections";
@@ -59,8 +59,8 @@ export const state = reactive({
   error: null as { message: string; file: string } | null,
   /** Counts up with every image shown (open, HDU or plane); a tile rendered for an older one is dropped. */
   imageGeneration: 0,
-  /** Counts up with every stretch change. */
-  stretchGeneration: 0,
+  /** Counts up with every change of how the image is shown (Auto, Linked, channel, Debayer): the tile and the histogram are made again. */
+  viewGeneration: 0,
   view: { scale: 1, x: 0, y: 0 } as View,
   /** The view follows the size of the area (Fit) until the user zooms or drags. */
   fitted: true,
@@ -73,6 +73,8 @@ export const state = reactive({
   /** Null: the default width of the CSS token --side. */
   panelWidth: null as number | null,
   sections: rememberedSections(),
+  /** Which histogram the Stretch section plots. */
+  histogramKind: "input" as "input" | "display",
   /** A problem while drawing (a view the renderer refused), shown in the status bar. */
   drawError: null as string | null,
 });
@@ -177,7 +179,7 @@ function showDocument(doc: DocumentDto, keepView: boolean): void {
   state.error = null;
   state.hover = null;
   state.imageGeneration += 1;
-  state.stretchGeneration += 1;
+  state.viewGeneration += 1;
   const sameSize = before && before.image.width === doc.image.width && before.image.height === doc.image.height;
   if (!keepView || !sameSize) fit();
   void showTitle();
@@ -238,17 +240,73 @@ export async function selectImage(hdu: number, plane: number): Promise<void> {
   }
 }
 
-export async function setStretchMode(mode: StretchModeName): Promise<void> {
+/** The newest view change; the answer of an older one is dropped (the backend drops it as well). */
+const viewChanges = createLatest();
+
+/** Takes a view state the backend answered with: the controls, the status bar and the tile follow it. */
+function applyView(view: ViewStateDto): void {
   if (!state.doc) return;
-  try {
-    const stretch = await api.setStretchMode(mode);
-    if (state.doc) state.doc.stretch = stretch;
-    state.stretchGeneration += 1;
-  } catch (error) {
-    const message = api.errorText(error);
-    if (message !== api.SUPERSEDED) state.drawError = message;
-  }
+  state.doc.view = view;
+  state.doc.image.channels = view.channels;
+  state.viewGeneration += 1;
 }
+
+/** The view changes run one after the other, in the order they were made: two changes sent together could reach the backend swapped. */
+const inOrder = createSerial();
+
+/**
+ * Changes how the image is shown. The controls follow at once (`optimistic`), so a second click right after the first reads the
+ * state the first one made and not the stale one; the answer of the newest change then brings the real state, with the tile and the
+ * histogram to match. If a change fails, the state is read again from the backend.
+ */
+function changeView(optimistic: (view: ViewStateDto) => void, change: () => Promise<ViewStateDto>): Promise<void> {
+  if (!state.doc) return Promise.resolve();
+  const token = viewChanges.next();
+  optimistic(state.doc.view);
+  const run = async (): Promise<void> => {
+    try {
+      const view = await change();
+      if (viewChanges.isCurrent(token)) applyView(view);
+    } catch (error) {
+      const message = api.errorText(error);
+      if (!viewChanges.isCurrent(token) || message === api.SUPERSEDED) return;
+      state.drawError = message;
+      const view = await api.getViewState().catch(() => null);
+      if (view && viewChanges.isCurrent(token)) applyView(view);
+    }
+  };
+  return inOrder(run);
+}
+
+export const setAuto = (on: boolean): Promise<void> =>
+  changeView(
+    (view) => (view.auto = on),
+    () => api.setAutoStretch(on),
+  );
+export const setLinked = (on: boolean): Promise<void> =>
+  changeView(
+    (view) => (view.linked = on),
+    () => api.setLinked(on),
+  );
+export const setChannel = (channel: ChannelName): Promise<void> =>
+  changeView(
+    (view) => (view.channel = channel),
+    () => api.setChannelView(channel),
+  );
+export const setDebayer = (enabled: boolean, pattern?: PatternName): Promise<void> =>
+  changeView(
+    (view) => {
+      if (pattern) view.debayer.pattern = pattern;
+      view.debayer.enabled = enabled && view.debayer.pattern !== null;
+    },
+    () => api.setDebayer(enabled, pattern),
+  );
+
+/** Whether the image has colour planes: Linked and the channel view mean something only then. */
+export const isColour = (): boolean => (state.doc?.view.channels ?? 1) === 3;
+
+/** Whether the image is a mosaic with a pattern (from the header or picked): the Debayer switch of the toolbar. */
+export const hasBayer = (): boolean => !!state.doc?.view.debayer.available && state.doc.view.debayer.pattern !== null;
 
 // ---- settings ----------------------------------------------------------------------------------------------------------
 
@@ -321,8 +379,14 @@ export function runCommand(id: CommandId): void {
     case "togglePanel":
       togglePanel();
       break;
-    case "toggleStretch":
-      if (state.doc) void setStretchMode(state.doc.stretch.mode === "autoStf" ? "linear" : "autoStf");
+    case "toggleAuto":
+      if (state.doc) void setAuto(!state.doc.view.auto);
+      break;
+    case "toggleLinked":
+      if (state.doc && isColour()) void setLinked(!state.doc.view.linked);
+      break;
+    case "toggleDebayer":
+      if (state.doc && hasBayer()) void setDebayer(!state.doc.view.debayer.enabled);
       break;
   }
 }

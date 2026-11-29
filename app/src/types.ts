@@ -18,15 +18,37 @@ export interface ImageDto {
   nonlinear: boolean;
 }
 
-export type StretchModeName = "autoStf" | "linear" | "asinh" | "log" | "manual";
+export type ChannelName = "rgb" | "red" | "green" | "blue" | "luminance";
+export type PatternName = "RGGB" | "BGGR" | "GRBG" | "GBRG";
 
-export interface StretchDto {
-  mode: StretchModeName;
-  strength: number | null;
+export interface DebayerDto {
+  /** A single-plane frame that can be a mosaic. */
+  available: boolean;
+  /** Shown debayered right now. */
+  enabled: boolean;
+  /** From the header or picked; null when there is none. */
+  pattern: PatternName | null;
+  fromHeader: boolean;
+}
+
+/** How the image is shown: the state of Auto, Linked, the channel view and Debayer. */
+export interface ViewStateDto {
+  auto: boolean;
   linked: boolean;
+  channel: ChannelName;
+  /** Planes of the image on screen: 1, or 3 for colour and for a debayered frame. */
+  channels: number;
+  debayer: DebayerDto;
+  /** Black and white point of the stretch on the display range, one per channel; 0 and 1 without Auto. */
   black: [number, number, number];
-  mid: [number, number, number];
   white: [number, number, number];
+}
+
+/** The histogram of `get_histogram`: 256 bins per curve, R, G, B and luminance for colour, luminance alone for mono. */
+export interface HistogramDto {
+  kind: "input" | "display";
+  colour: boolean;
+  bins: number[][];
 }
 
 export interface DocumentDto {
@@ -38,7 +60,7 @@ export interface DocumentDto {
   plane: number;
   planeCount: number;
   image: ImageDto;
-  stretch: StretchDto;
+  view: ViewStateDto;
 }
 
 export interface PixelDto {
@@ -56,7 +78,6 @@ export interface ViewRequestDto {
   scale: number;
   outW: number;
   outH: number;
-  channel?: "rgb" | "red" | "green" | "blue" | "luminance";
 }
 
 export interface FolderFileDto {
@@ -84,6 +105,7 @@ export interface SettingsDto {
   panelWidth: number;
   filmstripOpen: boolean;
   infoLine: boolean;
-  stretchMode: string;
+  /** Auto-stretch on or off. Owned by the backend: `set_auto_stretch` writes it, `set_settings` leaves it alone. */
+  autoStretch: boolean;
   theme: string;
 }

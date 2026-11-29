@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createCoalescer, createLatest } from "./latest";
+import { createCoalescer, createLatest, createSerial } from "./latest";
 
 describe("createLatest", () => {
   it("counts up and only the newest request is current", () => {
@@ -60,5 +60,38 @@ describe("createCoalescer", () => {
     coalescer.push(2);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(seen).toEqual([1, 2]);
+  });
+});
+
+describe("createSerial", () => {
+  it("starts a job only after the one before it has finished, in the order they came", async () => {
+    const serial = createSerial();
+    const log: string[] = [];
+    let release: () => void = () => {};
+    const first = serial(async () => {
+      log.push("first start");
+      await new Promise<void>((resolve) => (release = resolve));
+      log.push("first end");
+    });
+    const second = serial(async () => {
+      log.push("second");
+    });
+    await Promise.resolve();
+    expect(log).toEqual(["first start"]);
+    release();
+    await Promise.all([first, second]);
+    expect(log).toEqual(["first start", "first end", "second"]);
+  });
+
+  it("keeps going after a job that throws", async () => {
+    const serial = createSerial();
+    let ran = false;
+    await serial(async () => {
+      throw new Error("boom");
+    });
+    await serial(async () => {
+      ran = true;
+    });
+    expect(ran).toBe(true);
   });
 });

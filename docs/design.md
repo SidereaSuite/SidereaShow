@@ -37,7 +37,7 @@ Wert wird im Code ausgeschrieben. Das Mockup `docs/design/mockup.html` zeigt den
 
 - **Fenster:** Standard 1280 × 800, Minimum 900 × 600. OS-Titelleiste wie Planets; am Mac Menüleiste (`menu.rs`), sonst keine.
 - **Rechtes Panel** `--side` (320) breit, an der linken Kante ziehbar (260–560, Doppelklick setzt zurück), Breite und offen/zu werden gemerkt.
-  `Tab` und der Toolbar-Schalter blenden es aus. Zwei Abschnitte, jeder mit Kopfzeile (`--chrome`, `--h-row`, Chevron) einzeln einklappbar.
+  `P` und der Toolbar-Schalter blenden es aus (Tab bleibt für den Tastaturfokus). Zwei Abschnitte, jeder mit Kopfzeile (`--chrome`, `--h-row`, Chevron) einzeln einklappbar.
 - **Filmstreifen** `--filmstrip` (96) hoch, `--chrome`, nur sichtbar, wenn der Ordner mehr als eine unterstützte Datei hat; einklappbar.
 - **Statusleiste** `--status` (28), `--chrome`, `--fs-s`, `--muted`; Werte in `--font-mono`.
 

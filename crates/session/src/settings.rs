@@ -20,8 +20,9 @@ pub struct Settings {
     pub panel_width: u32,
     pub filmstrip_open: bool,
     pub info_line: bool,
-    /// Name of the stretch mode new images start with (`autoStf`, `linear`, ...).
-    pub stretch_mode: String,
+    /// Auto-stretch on or off; the choice carries from file to file and from one start to the next. Owned by the session (the
+    /// window changes it with `set_auto_stretch`, not with `set_settings`).
+    pub auto_stretch: bool,
     /// `system`, `dark` or `light`.
     pub theme: String,
 }
@@ -34,7 +35,7 @@ impl Default for Settings {
             panel_width: 0,
             filmstrip_open: true,
             info_line: false,
-            stretch_mode: "autoStf".to_owned(),
+            auto_stretch: true,
             theme: "system".to_owned(),
         }
     }
@@ -45,7 +46,9 @@ impl Settings {
     pub fn load(dir: &Path) -> Settings {
         std::fs::read(dir.join(SETTINGS_FILE))
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .map(migrate)
+            .and_then(|value| serde_json::from_value(value).ok())
             .unwrap_or_default()
     }
 
@@ -67,6 +70,20 @@ impl Settings {
             }
         }
     }
+}
+
+/// Files from before Auto became a switch hold `stretchMode` (`autoStf`, `linear`, ...): only `autoStf` means Auto was on. A file that
+/// already has `autoStretch` is left alone.
+fn migrate(mut value: serde_json::Value) -> serde_json::Value {
+    if let Some(object) = value.as_object_mut() {
+        let old = object.remove("stretchMode");
+        if !object.contains_key("autoStretch")
+            && let Some(mode) = old.as_ref().and_then(|m| m.as_str())
+        {
+            object.insert("autoStretch".to_owned(), (mode == "autoStf").into());
+        }
+    }
+    value
 }
 
 #[cfg(test)]
@@ -93,7 +110,7 @@ mod tests {
             panel_width: 340,
             filmstrip_open: false,
             info_line: true,
-            stretch_mode: "linear".into(),
+            auto_stretch: false,
             theme: "dark".into(),
         };
         settings.save(&dir.0).unwrap();
@@ -134,7 +151,37 @@ mod tests {
         let loaded = Settings::load(&dir.0);
         assert_eq!(loaded.theme, "light");
         assert!(loaded.panel_open);
-        assert_eq!(loaded.stretch_mode, "autoStf");
+        assert!(loaded.auto_stretch);
+    }
+
+    #[test]
+    fn a_file_from_before_auto_stretch_keeps_its_choice() {
+        let dir = TempDir::new();
+        dir.write(
+            SETTINGS_FILE,
+            br#"{"theme":"light","stretchMode":"linear"}"#,
+        );
+        assert!(!Settings::load(&dir.0).auto_stretch);
+        dir.write(SETTINGS_FILE, br#"{"stretchMode":"autoStf"}"#);
+        assert!(Settings::load(&dir.0).auto_stretch);
+        // The new field wins over the old one.
+        dir.write(
+            SETTINGS_FILE,
+            br#"{"stretchMode":"linear","autoStretch":true}"#,
+        );
+        assert!(Settings::load(&dir.0).auto_stretch);
+    }
+
+    #[test]
+    fn the_old_stretch_mode_is_not_written_again() {
+        let dir = TempDir::new();
+        dir.write(SETTINGS_FILE, br#"{"stretchMode":"log"}"#);
+        let settings = Settings::load(&dir.0);
+        assert!(!settings.auto_stretch);
+        settings.save(&dir.0).unwrap();
+        let text = std::fs::read_to_string(dir.path(SETTINGS_FILE)).unwrap();
+        assert!(!text.contains("stretchMode"), "{text}");
+        assert!(text.contains("\"autoStretch\": false"), "{text}");
     }
 
     #[test]

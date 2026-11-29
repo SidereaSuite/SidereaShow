@@ -10,12 +10,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use dto::{
-    DocumentDto, FolderDto, PixelDto, StretchDto, ThumbnailReadyDto, ViewRequestDto, document_dto,
-    folder_dto, parse_stretch_mode, stretch_dto, thumbnail_bytes,
+    DocumentDto, FolderDto, HistogramDto, PixelDto, ThumbnailReadyDto, ViewRequestDto,
+    ViewStateDto, document_dto, folder_dto, histogram_dto, parse_channel, parse_histogram_kind,
+    parse_pattern, thumbnail_bytes, view_dto,
 };
 use latest::Latest;
 use serde::{Serialize, Serializer};
-use show_session::{Library, LibraryConfig, Loaded, Session, SessionError, Settings};
+use show_session::{Library, LibraryConfig, Loaded, Session, SessionError, Settings, Shown};
 use tauri::{Emitter, Manager, State, ipc::Response};
 
 /// The error of a command: the text the window shows. It reaches the frontend as a plain string.
@@ -46,15 +47,16 @@ const SUPERSEDED: &str = "superseded";
 
 /// Everything the commands share.
 ///
-/// The session sits behind a mutex that is held only for a pointer swap or a pointer clone (`Session::install`,
-/// `Session::snapshot`). Decoding, rendering, the stretch tables and the pixel read-out all work on a snapshot outside the lock, so no
-/// command waits behind another one and none blocks the main thread.
+/// The session keeps the image on screen and the view state behind a lock of its own that is held only for a pointer swap, a pointer
+/// clone or a few field writes (`Session::show`, `Session::snapshot`, `Session::update`). Decoding, debayering, rendering, the
+/// stretch tables and the pixel read-out all work outside the lock, so no command waits behind another one and none blocks the main
+/// thread.
 ///
 /// Panics: the release profile aborts on panic (as in Siderea Planets), so a panic in a reader or in the renderer ends the app. The
 /// readers return errors for malformed input, and no command path of this crate unwraps; the poison handling below only matters in
 /// debug builds.
 struct AppState {
-    session: Mutex<Session>,
+    session: Session,
     /// The folder list, the cache of decoded images, the prefetch and the thumbnails. Synchronised inside, never held across a decode.
     library: Library,
     settings: Mutex<Settings>,
@@ -73,7 +75,7 @@ impl AppState {
             .map(Settings::load)
             .unwrap_or_default();
         Self {
-            session: Mutex::default(),
+            session: Session::with_auto(settings.auto_stretch),
             library: Library::new(LibraryConfig::default()),
             settings: Mutex::new(settings),
             config_dir,
@@ -82,13 +84,33 @@ impl AppState {
         }
     }
 
-    fn session(&self) -> MutexGuard<'_, Session> {
-        self.session.lock().unwrap_or_else(PoisonError::into_inner)
+    fn snapshot(&self) -> Option<Arc<Shown>> {
+        self.session.snapshot()
     }
 
-    fn snapshot(&self) -> Option<Arc<Loaded>> {
-        self.session().snapshot()
+    fn settings(&self) -> MutexGuard<'_, Settings> {
+        self.settings.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Writes the Auto choice of the view state into the settings when it changed (the choice carries over to the next start).
+    fn remember_auto(&self) -> CommandResult<()> {
+        let auto = self.session.view_state().auto_preference();
+        let mut settings = self.settings();
+        if settings.auto_stretch == auto {
+            return Ok(());
+        }
+        settings.auto_stretch = auto;
+        save_settings(&settings, self.config_dir.as_deref())
+    }
+}
+
+fn save_settings(settings: &Settings, dir: Option<&std::path::Path>) -> CommandResult<()> {
+    let dir = dir.ok_or_else(|| {
+        CommandError("The settings could not be saved: there is no settings folder.".to_owned())
+    })?;
+    settings
+        .save(dir)
+        .map_err(|e| CommandError(format!("The settings could not be saved: {e}")))
 }
 
 type Shared<'a> = State<'a, Arc<AppState>>;
@@ -108,13 +130,10 @@ fn superseded() -> CommandError {
     CommandError(SUPERSEDED.to_owned())
 }
 
-fn document(loaded: &Loaded) -> DocumentDto {
-    document_dto(loaded, &loaded.stretch())
-}
-
-/// Shows the result of a load unless a newer open or select has been requested meanwhile. `arrive` runs under the same lock as the
-/// install (so only the newest request moves the folder position) and does in-memory work only. A failed load still arrives: the
-/// window shows the error, and browsing goes on from that file.
+/// Shows the result of a load unless a newer open or select has been requested meanwhile. The image is shown with the view state of
+/// the moment of the install (Auto, Linked and Debayer changed while it was decoding apply to it), made outside the session lock.
+/// `arrive` runs under the same lock as the install (so only the newest request moves the folder position) and does in-memory work
+/// only. A failed load still arrives: the window shows the error, and browsing goes on from that file.
 fn install(
     state: &AppState,
     epoch: u64,
@@ -122,18 +141,28 @@ fn install(
     loaded: Result<Arc<Loaded>, SessionError>,
     arrive: impl FnOnce(&Library),
 ) -> CommandResult<DocumentDto> {
-    let mut session = state.session();
     // The check and the install happen under the same lock that the newer request would install under.
-    if state.loads.is_superseded(epoch, id) {
-        return Err(superseded());
+    let check = || {
+        let wanted = !state.loads.is_superseded(epoch, id);
+        if wanted {
+            arrive(&state.library);
+        }
+        wanted
+    };
+    match loaded {
+        Ok(loaded) => state
+            .session
+            .show(loaded, check)
+            .map(|shown| document_dto(&shown))
+            .ok_or_else(superseded),
+        Err(error) => state.session.guarded(|| {
+            if check() {
+                Err(error.into())
+            } else {
+                Err(superseded())
+            }
+        }),
     }
-    arrive(&state.library);
-    session.install_shared(loaded?);
-    Ok(session
-        .snapshot()
-        .as_deref()
-        .map(document)
-        .ok_or(SessionError::NotOpen)?)
 }
 
 /// Opens a file and shows its first image. The previous image stays open when this fails or is superseded.
@@ -203,7 +232,7 @@ async fn select_hdu(
             return Err(superseded());
         }
         let base = state.snapshot().ok_or(SessionError::NotOpen)?;
-        let loaded = state.library.select(&base, hdu, plane);
+        let loaded = state.library.select(base.loaded(), hdu, plane);
         install(&state, epoch, request_id, loaded, |_| {})
     })
     .await
@@ -230,27 +259,20 @@ fn request_thumbnails(start: usize, end: usize, state: Shared<'_>) {
 
 #[tauri::command]
 fn get_settings(state: Shared<'_>) -> Settings {
-    state
-        .settings
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
+    state.settings().clone()
 }
 
-/// Replaces the settings and writes them to `settings.json` in the app config folder.
+/// Replaces the settings and writes them to `settings.json` in the app config folder. The Auto choice is not the window's to set
+/// here: it belongs to the view state and is written by `set_auto_stretch`, so a window that holds an older copy cannot undo it.
 #[tauri::command]
 fn set_settings(settings: Settings, state: Shared<'_>) -> CommandResult<()> {
-    let mut current = state
-        .settings
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    *current = settings;
-    let dir = state.config_dir.as_deref().ok_or_else(|| {
-        CommandError("The settings could not be saved: there is no settings folder.".to_owned())
-    })?;
-    current
-        .save(dir)
-        .map_err(|e| CommandError(format!("The settings could not be saved: {e}")))
+    let mut current = state.settings();
+    let auto_stretch = current.auto_stretch;
+    *current = Settings {
+        auto_stretch,
+        ..settings
+    };
+    save_settings(&current, state.config_dir.as_deref())
 }
 
 /// The visible part of the image as raw RGBA bytes (`outW * outH * 4`, top row first), no header and no JSON.
@@ -259,7 +281,7 @@ async fn render_view(request: ViewRequestDto, state: Shared<'_>) -> CommandResul
     let state = Arc::clone(state.inner());
     let (epoch, id) = (request.epoch, request.request_id);
     state.renders.register(epoch, id);
-    let view = request.to_request()?;
+    let view = request.to_request();
     blocking(move || {
         if state.renders.is_superseded(epoch, id) {
             return Err(superseded());
@@ -279,28 +301,74 @@ async fn pixel_at(x: f64, y: f64, state: Shared<'_>) -> CommandResult<Option<Pix
         .map(PixelDto::from))
 }
 
+/// How the image on screen is shown, or `null` without an image.
 #[tauri::command]
-async fn get_stretch(state: Shared<'_>) -> CommandResult<Option<StretchDto>> {
-    Ok(state.snapshot().map(|l| stretch_dto(&l.stretch())))
+async fn get_view_state(state: Shared<'_>) -> CommandResult<Option<ViewStateDto>> {
+    Ok(state.snapshot().map(|shown| view_dto(&shown.view_info())))
 }
 
-/// Switches the stretch mode (`autoStf`, `linear`, `asinh`, `log`) and returns the new parameters. The tables are built from a
-/// snapshot outside the lock; if another image was installed meanwhile, the result is dropped.
+/// The histogram of the image on screen for the plot: `input` (the values of the file) or `display` (after the stretch). The core
+/// counts every pixel once per image and stretch, so this runs off the main thread and asking again is cheap.
 #[tauri::command]
-async fn set_stretch_mode(mode: String, state: Shared<'_>) -> CommandResult<StretchDto> {
+async fn get_histogram(kind: String, state: Shared<'_>) -> CommandResult<Option<HistogramDto>> {
     let state = Arc::clone(state.inner());
-    let mode = parse_stretch_mode(&mode)?;
+    let kind = parse_histogram_kind(&kind)?;
     blocking(move || {
-        let base = state.snapshot().ok_or(SessionError::NotOpen)?;
-        let next = base.with_stretch_mode(mode);
-        let params = next.stretch();
-        if state.session().replace_if_current(&base, next) {
-            Ok(stretch_dto(&params))
-        } else {
-            Err(superseded())
+        Ok(state
+            .snapshot()
+            .map(|shown| histogram_dto(kind, &shown.histogram(kind))))
+    })
+    .await
+}
+
+/// Runs a change of the view state off the main thread and answers with the new state. A change that a newer change or file took
+/// over before it was ready is answered with `"superseded"`; the state keeps it all the same (see `Session::update`).
+async fn change_view(
+    state: Shared<'_>,
+    change: impl FnOnce(&Session) -> Result<Option<Arc<Shown>>, SessionError> + Send + 'static,
+) -> CommandResult<ViewStateDto> {
+    let state = Arc::clone(state.inner());
+    blocking(move || {
+        let result = change(&state.session);
+        // The choice is the user's even if its image was overtaken, so it is stored before the answer.
+        state.remember_auto()?;
+        match result? {
+            Some(shown) => Ok(view_dto(&shown.view_info())),
+            None => Err(superseded()),
         }
     })
     .await
+}
+
+/// Switches Auto on or off (off is linear over the display range) and returns the new view state.
+#[tauri::command]
+async fn set_auto_stretch(on: bool, state: Shared<'_>) -> CommandResult<ViewStateDto> {
+    change_view(state, move |session| session.set_auto(on)).await
+}
+
+/// Switches Linked (one stretch for all channels or one each) and returns the new view state.
+#[tauri::command]
+async fn set_linked(on: bool, state: Shared<'_>) -> CommandResult<ViewStateDto> {
+    change_view(state, move |session| session.set_linked(on)).await
+}
+
+/// Picks the channels of a colour image to show (`rgb`, `red`, `green`, `blue`, `luminance`).
+#[tauri::command]
+async fn set_channel_view(view: String, state: Shared<'_>) -> CommandResult<ViewStateDto> {
+    let view = parse_channel(&view)?;
+    change_view(state, move |session| session.set_channel_view(view)).await
+}
+
+/// Switches Debayer. `pattern` (`RGGB`, `BGGR`, `GRBG`, `GBRG`) is the user's pick for a file without a header pattern; a file with
+/// one keeps it.
+#[tauri::command]
+async fn set_debayer(
+    enabled: bool,
+    pattern: Option<String>,
+    state: Shared<'_>,
+) -> CommandResult<ViewStateDto> {
+    let pattern = pattern.as_deref().map(parse_pattern).transpose()?;
+    change_view(state, move |session| session.set_debayer(enabled, pattern)).await
 }
 
 /// Files the system asked the app to open. Always empty until SIDSHOW-16 (Open With) fills the queue.
@@ -338,8 +406,12 @@ pub fn run() {
             set_settings,
             render_view,
             pixel_at,
-            get_stretch,
-            set_stretch_mode,
+            get_view_state,
+            get_histogram,
+            set_auto_stretch,
+            set_linked,
+            set_channel_view,
+            set_debayer,
             take_opened_files,
         ])
         .run(tauri::generate_context!())

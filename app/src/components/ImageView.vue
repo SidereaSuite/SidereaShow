@@ -21,7 +21,7 @@ const tile = ref<{ view: View; box: Size; dpr: number } | null>(null);
 let timer: ReturnType<typeof setTimeout> | undefined;
 let lastKey = "";
 
-const requestKey = (): string => JSON.stringify([state.imageGeneration, state.stretchGeneration, state.view, state.box, state.dpr]);
+const requestKey = (): string => JSON.stringify([state.imageGeneration, state.viewGeneration, state.view, state.box, state.dpr]);
 
 async function render(): Promise<void> {
   const target = canvas.value;
@@ -31,15 +31,15 @@ async function render(): Promise<void> {
   lastKey = key;
   const id = renders.next();
   const generation = state.imageGeneration;
-  const stretchGeneration = state.stretchGeneration;
+  const viewGeneration = state.viewGeneration;
   const view = { ...state.view };
   const area = { ...state.box };
   const dpr = state.dpr;
   const request = renderRequest(view, area, dpr);
   try {
     const rgba = await api.renderView({ requestId: id, ...request });
-    // A newer request, another image or another stretch has taken over meanwhile.
-    if (!renders.isCurrent(id) || generation !== state.imageGeneration || stretchGeneration !== state.stretchGeneration) return;
+    // A newer request, another image or another view has taken over meanwhile.
+    if (!renders.isCurrent(id) || generation !== state.imageGeneration || viewGeneration !== state.viewGeneration) return;
     if (target.width !== request.outW || target.height !== request.outH) {
       target.width = request.outW;
       target.height = request.outH;
@@ -62,9 +62,9 @@ function schedule(delay: number): void {
   else timer = setTimeout(() => void render(), delay);
 }
 
-// A new image or a new stretch is drawn at once; a change of the view waits until it has settled.
+// A new image or a new view (Auto, channel, Debayer) is drawn at once; a change of the view waits until it has settled.
 watch(
-  () => [state.imageGeneration, state.stretchGeneration],
+  () => [state.imageGeneration, state.viewGeneration],
   () => schedule(0),
   { flush: "post" },
 );
@@ -132,7 +132,7 @@ const dragging = ref(false);
 
 function onPointerDown(event: PointerEvent): void {
   if (event.button !== 0 || !state.doc || (event.target as HTMLElement).closest(".plate, button")) return;
-  // Clicking the image takes the focus off a toolbar control, so Tab toggles the panel again (App.vue).
+  // Clicking the image takes the focus off a control, so the letter keys (A, L, D, P) reach the window again: a focused list takes them.
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   const p = point(event);
   grab = { x: p.x - state.view.x, y: p.y - state.view.y };

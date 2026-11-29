@@ -23,9 +23,6 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.defaultPrevented || event.isComposing || takesTyping(event.target)) return;
   const command = commandForKey(event, isMac);
   if (!command) return;
-  // Tab toggles the panel only while nothing has the focus (after a click on the image, see ImageView.vue). With a control focused it
-  // moves the focus as usual, so there is no focus trap in the image area (docs/design.md).
-  if (command === "togglePanel" && event.key === "Tab" && document.activeElement !== document.body) return;
   event.preventDefault();
   runCommand(command);
 }

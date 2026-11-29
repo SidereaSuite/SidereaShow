@@ -2,8 +2,9 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { PANEL_MAX, PANEL_MIN } from "../logic/panel";
 import { setPanelWidth, state, toggleSection } from "../state";
+import StretchSection from "./StretchSection.vue";
 
-// The right panel: two sections that fold on their own (SIDSHOW-12 fills Stretch, SIDSHOW-13 Header) and a left edge that is
+// The right panel: two sections that fold on their own (Stretch is SIDSHOW-12, Header comes with SIDSHOW-13) and a left edge that is
 // dragged between 260 and 560 px. The width is remembered; a double click on the edge puts the default back.
 
 const panel = ref<HTMLElement | null>(null);
@@ -85,7 +86,8 @@ const sections = [
         {{ section.title }}
       </button>
       <div v-show="state.sections[section.id]" class="sec-b">
-        <p class="soon">Coming soon</p>
+        <StretchSection v-if="section.id === 'stretch'" />
+        <p v-else class="soon">Coming soon</p>
       </div>
     </section>
   </aside>

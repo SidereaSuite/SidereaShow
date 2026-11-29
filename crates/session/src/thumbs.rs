@@ -8,7 +8,7 @@ use show_core::{ChannelView, ViewRequest};
 
 use crate::cache::FileStamp;
 use crate::lru::Lru;
-use crate::{Loaded, SessionError};
+use crate::{Loaded, SessionError, Shown, ViewState};
 
 /// A small RGBA preview (opaque, top row first), auto-stretched.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,8 +130,9 @@ impl ThumbStore {
 
 /// The preview of an image: long edge `edge` (never enlarged beyond the image), aspect kept, drawn from the pyramid level nearest to
 /// that size with the image's own stretch.
-pub(crate) fn render(loaded: &Loaded, edge: u32) -> Result<Thumb, SessionError> {
-    let image = loaded.image();
+pub(crate) fn render(loaded: &Arc<Loaded>, edge: u32) -> Result<Thumb, SessionError> {
+    let shown = Shown::derive(loaded, &ViewState::for_thumbnail(), None);
+    let image = shown.image();
     let (w, h) = (image.width.max(1), image.height.max(1));
     let long = w.max(h);
     let edge = edge.max(1);
@@ -147,7 +148,7 @@ pub(crate) fn render(loaded: &Loaded, edge: u32) -> Result<Thumb, SessionError> 
             (short(w), edge, scale)
         }
     };
-    let rgba = loaded.render(&ViewRequest {
+    let rgba = shown.render(&ViewRequest {
         x0: 0.0,
         y0: 0.0,
         scale,
@@ -228,7 +229,7 @@ mod tests {
             "a.fits",
             &u16_fits(width, height, |x, y| (100 + x + y) as u16),
         );
-        render(&Loaded::load(&path).unwrap(), edge).unwrap()
+        render(&Arc::new(Loaded::load(&path).unwrap()), edge).unwrap()
     }
 
     #[test]

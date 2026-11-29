@@ -12,10 +12,18 @@ describe("commandForKey", () => {
     expect(commandForKey(key("+"), false)).toBe("zoomIn");
     expect(commandForKey(key("="), false)).toBe("zoomIn");
     expect(commandForKey(key("-"), false)).toBe("zoomOut");
-    expect(commandForKey(key("a"), false)).toBe("toggleStretch");
-    expect(commandForKey(key("A", { shiftKey: true }), false)).toBe("toggleStretch");
-    expect(commandForKey(key("Tab"), false)).toBe("togglePanel");
-    expect(commandForKey(key("Tab"), true)).toBe("togglePanel");
+    expect(commandForKey(key("a"), false)).toBe("toggleAuto");
+    expect(commandForKey(key("A", { shiftKey: true }), false)).toBe("toggleAuto");
+    expect(commandForKey(key("l"), false)).toBe("toggleLinked");
+    expect(commandForKey(key("d"), false)).toBe("toggleDebayer");
+    expect(commandForKey(key("p"), false)).toBe("togglePanel");
+    expect(commandForKey(key("P", { shiftKey: true }), true)).toBe("togglePanel");
+  });
+
+  it("leaves Tab to the keyboard focus", () => {
+    expect(commandForKey(key("Tab"), false)).toBeNull();
+    expect(commandForKey(key("Tab"), true)).toBeNull();
+    expect(commandForKey(key("Tab", { shiftKey: true }), false)).toBeNull();
   });
 
   it("opens with Ctrl+O on Windows and Linux", () => {
@@ -42,10 +50,11 @@ describe("commandForKey", () => {
     expect(commandForKey(key("-", { ctrlKey: true }), false)).toBe("zoomOut");
   });
 
-  it("ignores Alt combinations, Shift+Tab and keys that mean nothing", () => {
+  it("ignores Alt combinations and keys that mean nothing, and takes no letter with Ctrl or Cmd", () => {
     expect(commandForKey(key("a", { altKey: true }), false)).toBeNull();
-    expect(commandForKey(key("Tab", { shiftKey: true }), false)).toBeNull();
     expect(commandForKey(key("a", { ctrlKey: true }), false)).toBeNull();
+    expect(commandForKey(key("p", { ctrlKey: true }), false)).toBeNull();
+    expect(commandForKey(key("d", { metaKey: true }), true)).toBeNull();
     expect(commandForKey(key("x"), false)).toBeNull();
     expect(commandForKey(key("Enter"), false)).toBeNull();
   });
@@ -56,6 +65,10 @@ describe("parseMenuId", () => {
     expect(parseMenuId("open")).toBe("open");
     expect(parseMenuId("zoomFit")).toBe("zoomFit");
     expect(parseMenuId("togglePanel")).toBe("togglePanel");
+    expect(parseMenuId("toggleAuto")).toBe("toggleAuto");
+    expect(parseMenuId("toggleLinked")).toBe("toggleLinked");
+    expect(parseMenuId("toggleDebayer")).toBe("toggleDebayer");
+    expect(parseMenuId("toggleStretch")).toBeNull();
     expect(parseMenuId("help")).toBeNull();
     expect(parseMenuId("")).toBeNull();
   });

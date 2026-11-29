@@ -21,8 +21,12 @@ JSON-Felder sind **camelCase**. Spätere Tickets erweitern die Liste (Header, Hi
 | `select_hdu` | `hdu: number, plane: number, epoch: number, requestId: number` | `DocumentDto` |
 | `render_view` | `request: ViewRequestDto` | **Binär:** `outW · outH · 4` Bytes RGBA, oberste Zeile zuerst |
 | `pixel_at` | `x: number, y: number` (Bildkoordinaten, Dezimalwerte) | `PixelDto` oder `null` |
-| `get_stretch` | – | `StretchDto` oder `null` ohne Bild |
-| `set_stretch_mode` | `mode: "autoStf" \| "linear" \| "asinh" \| "log"` | `StretchDto` |
+| `get_view_state` | – | `ViewStateDto` oder `null` ohne Bild |
+| `set_auto_stretch` | `on: boolean` | `ViewStateDto` |
+| `set_linked` | `on: boolean` | `ViewStateDto` |
+| `set_channel_view` | `view: "rgb" \| "red" \| "green" \| "blue" \| "luminance"` | `ViewStateDto` |
+| `set_debayer` | `enabled: boolean, pattern?: "RGGB" \| "BGGR" \| "GRBG" \| "GBRG"` | `ViewStateDto` |
+| `get_histogram` | `kind: "input" \| "display"` | `HistogramDto` oder `null` ohne Bild |
 | `take_opened_files` | – | `string[]` (bis SIDSHOW-16 immer leer) |
 
 **Neueste Anfrage zählt:** `open_path`, `select_hdu` und `render_view` tragen `epoch` (je Seitenladen eindeutig, das Fenster nimmt `Date.now()`)
@@ -44,7 +48,7 @@ gesperrt. Schlägt es fehl, bleibt das vorige Bild in der Session offen, das Fen
 ### `select_hdu`
 
 Wechselt auf ein anderes Bild der geöffneten Datei oder auf eine andere Ebene eines Würfels (`plane` zählt ab 0, für Nicht-Würfel 0).
-Ein Stretch außer Auto-STF bleibt erhalten; Auto-STF rechnet für das neue Bild neu.
+Der Zustand der Ansicht (Auto, Linked, Kanalwahl, Debayer) bleibt; Auto-Stretch und Debayer rechnen für das neue Bild neu.
 
 ### `open_index`, `folder`
 
@@ -76,7 +80,9 @@ Ein Vorschaubild dekodiert die Datei, zeichnet und lässt das Bild wieder los. L
 ### `get_settings`, `set_settings`
 
 `SettingsDto` (camelCase, auch so in `settings.json`): `pinned: string[]`, `panelOpen`, `panelWidth` (CSS-Pixel, **0 = Standardbreite**),
-`filmstripOpen`, `infoLine`, `stretchMode`, `theme`. `set_settings` ersetzt alles und schreibt sofort; das Fenster schickt immer das ganze Objekt.
+`filmstripOpen`, `infoLine`, `autoStretch`, `theme`. `set_settings` ersetzt alles und schreibt sofort; das Fenster schickt immer das ganze Objekt.
+`autoStretch` (Auto-Stretch an/aus, Standard an) gehört der Ansicht: `set_auto_stretch` schreibt es, `set_settings` übernimmt den Wert aus dem Objekt nicht. Eine alte
+Datei mit `stretchMode` wird gelesen (`autoStf` = an, jeder andere Wert = aus) und beim nächsten Speichern ohne das alte Feld geschrieben.
 Die Datei liegt im App-Config-Ordner (`app_config_dir`, auf dem Mac `~/Library/Application Support/de.kuhlmay.siderea.show/settings.json`),
 wird atomar geschrieben (temporäre Datei + Umbenennen). Fehlt sie oder ist sie kaputt (kein JSON, falscher Typ), gelten die Standardwerte und die
 Datei bleibt unangetastet, bis zum nächsten Speichern. Unbekannte Felder werden ignoriert, fehlende bekommen den Standardwert. Das Panel
@@ -103,16 +109,36 @@ Die Werte des Bildpixels, das den Punkt enthält. `PixelDto`: `x`, `y` (Bildpixe
 bei Ganzzahldaten die **Kamera-ADU**, auch bei 16 Bit mit BZERO 32768) und `norm` (derselbe Wert auf 0…1 des Anzeigebereichs).
 Nicht endliche Werte kommen als `null`.
 
-### `set_stretch_mode`
+### Ansicht: `get_view_state`, `set_auto_stretch`, `set_linked`, `set_channel_view`, `set_debayer`
 
-| Modus | Parameter |
-|---|---|
-| `autoStf` | `auto_stf` aus den Statistiken des Bildes (gekoppelt) |
-| `linear` | Datenbereich: Schwarz = Minimum, Weiß = Maximum (`StretchParams::linear_from_stats`) |
-| `asinh` | Datenbereich wie Linear, Stärke `DEFAULT_ASINH_STRENGTH` = 50 (der Regler kommt mit SIDSHOW-12) |
-| `log` | Datenbereich wie Linear, fester Faktor 1000 |
+Show ist ein Viewer: es gibt **nur Auto-Stretch an/aus**. An: `auto_stf` aus den Statistiken des angezeigten Bildes (bei **Linked** ein gemeinsamer Satz für
+alle Kanäle, sonst je Kanal). Aus: linear über den Anzeigebereich (Schwarz 0, Weiß 1). Asinh, Log und Manuell bleiben in `show-core`, die Oberfläche kennt sie nicht.
 
-Die Stretch-Tabellen werden nur bei einer Änderung neu gebaut, nicht bei jedem Rendern.
+Der **Zustand der Ansicht** (Auto, Linked, Kanalwahl, Debayer) gehört der Session, nicht dem Bild, und bleibt beim Blättern. Zwei Ausnahmen gelten für
+ein Bild allein: eine Wahl des Musters für eine Datei ohne Header-Muster, und die Auto-Wahl auf einem **bereits gestreckten Bild** (`Image::nonlinear` oder
+ein Float-Bild, das so aussieht): solche Bilder öffnen mit Auto aus, ohne dass der gemerkte Zustand sich ändert; wer dort Auto einschaltet, schaltet es
+nur für dieses Bild ein. Die Auto-Wahl (`autoStretch` in `settings.json`) schreibt `set_auto_stretch` selbst; `set_settings` lässt das Feld unberührt.
+
+Jedes `set_*` antwortet mit dem ganzen neuen `ViewStateDto`. Wurde die Änderung von einer neueren Änderung oder einer neuen Datei überholt, bevor ihr Bild fertig
+war, antwortet es mit `"superseded"`; die Änderung selbst bleibt im Zustand (siehe Nebenläufigkeit). Das Fenster schickt die Änderungen nacheinander in der
+Reihenfolge, in der der Nutzer sie macht.
+
+- `set_linked(on)`: gemeinsamer oder je-Kanal-Stretch (nur Farbbilder; bei Mono ohne Wirkung).
+- `set_channel_view(view)`: welche Kanäle ein Farbbild zeigt. Ein Mono-Bild zeigt immer seinen Kanal. Die Kanalwahl steckt im Zustand, nicht im
+  `ViewRequestDto` von `render_view`.
+- `set_debayer(enabled, pattern?)`: schaltet Debayer. Hat die Datei ein Muster im Header (`BAYERPAT`, XISF `ColorFilterArray`), debayert die Session beim Laden, solange
+  Debayer an ist (Standard). Ohne Header-Muster wählt der Nutzer eines (`pattern`), das Debayer einschaltet und nur für dieses Bild gilt; ein Header-Muster
+  hat Vorrang. Beim Umschalten wird aus dem schon dekodierten Mosaik neu abgeleitet, **ohne die Datei erneut zu lesen**. Pyramide und Statistik des
+  abgeleiteten Bildes entstehen außerhalb der Sperre; der Statusleisten-Wert und `pixel_at` zeigen dann die Farbwerte des debayerten Bildes.
+
+`get_view_state` liefert denselben Zustand ohne Änderung (das Fenster nutzt es, um nach einem Fehler wieder einzusteigen).
+
+### `get_histogram`
+
+`kind` `input`: die Werte der Datei auf dem Anzeigebereich, vor dem Stretch; `display`: nach dem Stretch (was der Bildschirm zeigt). Der Kern zählt jedes Pixel
+(4096 Bins); die Antwort summiert je 16 Bins zu **256** (`HistogramDto { kind, colour, bins }`, bei Farbbildern `bins` = R, G, B, Luminanz, bei Mono nur
+Luminanz), das reicht für die Breite des Panels und hält die Antwort klein. Das Zählen läuft außerhalb der Sperre; es wird je Bild (Input) und je Bild und Stretch
+(Display) einmal gemacht und gemerkt. Das Fenster zeichnet die Y-Achse logarithmisch (`log(1 + n)`).
 
 ## DTOs
 
@@ -120,18 +146,29 @@ Die Stretch-Tabellen werden nur bei einer Änderung neu gebaut, nicht bei jedem 
 - **`SettingsDto`:** siehe `get_settings`.
 
 - **`DocumentDto`:** `path`, `fileName`, `format` (`FITS`, `XISF`, …), `hdus` (nur Bild-HDUs: `index`, `name`, `width`, `height`, `depth`),
-  `hdu` (Index des angezeigten Bildes), `plane`, `planeCount` (Ebenen eines Würfels, sonst 1), `image`, `stretch`.
-- **`ImageDto`:** `width`, `height`, `channels` (1 oder 3), `bitsPerSample`, `floatingPoint`, `cfa` (`"RGGB"` … oder `null`), `nonlinear`.
-- **`StretchDto`:** `mode` (`autoStf`, `linear`, `asinh`, `log`, `manual`), `strength` (nur Asinh), `linked`, `black`, `mid`, `white` (je drei Werte).
+  `hdu` (Index des angezeigten Bildes), `plane`, `planeCount` (Ebenen eines Würfels, sonst 1), `image`, `view`.
+- **`ImageDto`:** `width`, `height`, `channels` (1 oder 3; nach Debayer 3), `bitsPerSample`, `floatingPoint`, `cfa` (`"RGGB"` … oder `null`), `nonlinear`.
+- **`ViewStateDto`:** `auto`, `linked`, `channel` (`rgb`, `red`, `green`, `blue`, `luminance`), `channels` (Ebenen des angezeigten Bildes, 1 oder 3),
+  `debayer` (`available`: Einzelebenen-Bild, das ein Mosaik sein kann; `enabled`: gerade debayert; `pattern`: Muster aus Header oder Wahl, sonst `null`;
+  `fromHeader`), `black` und `white` (Schwarz- und Weißpunkt des Stretch auf 0…1, je Kanal; ohne Auto 0 und 1).
+- **`HistogramDto`:** `kind`, `colour`, `bins` (siehe `get_histogram`).
 
 ## Nebenläufigkeit
 
-Die Session liegt hinter einem `Mutex` im Tauri-State, der nur für einen Zeigertausch oder -klon gehalten wird: Dekodieren (`Loaded::load`,
-`Loaded::select`), Rendern, Stretch-Tabellen (`Loaded::with_stretch_mode`) und das Pixel-Auslesen laufen auf einem **Schnappschuss**
-(`Arc<Loaded>`, `Session::snapshot`) außerhalb der Sperre. Kein Command wartet auf ein anderes, und alle Commands, die die Session anfassen,
-sind `async` (`spawn_blocking` für die rechnenden), blockieren also nie den Hauptthread. `set_stretch_mode` setzt sein Ergebnis nur ein, wenn
-noch dasselbe Bild offen ist (`Session::replace_if_current`), sonst `"superseded"`. Das Fenster nimmt nur die Antwort der neuesten Anfrage an
-(`app/src/logic/latest.ts`). `pixel_at` ist billig und wird im Fenster gedrosselt: höchstens eine Anfrage gleichzeitig, danach nur der letzte Mauspunkt.
+Die Session hält das Bild auf dem Schirm und den Zustand der Ansicht hinter einer **eigenen kurzen Sperre** (`Session`, alle Methoden `&self`), die nur für einen
+Zeigertausch, einen Zeigerklon oder ein paar Feldschreibungen gehalten wird. Dekodieren (`Loaded::load`, `Loaded::select`), Debayer, Pyramide, Stretch-Tabellen, Rendern,
+Histogramm und das Pixel-Auslesen laufen auf einem **Schnappschuss** (`Arc<Shown>`, `Session::snapshot`) oder auf dem noch nicht eingesetzten neuen Bild
+außerhalb der Sperre. Kein Command wartet auf ein anderes, und alle Commands, die die Session anfassen, sind `async` (`spawn_blocking` für die rechnenden), blockieren
+also nie den Hauptthread. Das Fenster nimmt nur die Antwort der neuesten Anfrage an (`app/src/logic/latest.ts`). `pixel_at` ist billig und wird im Fenster gedrosselt:
+höchstens eine Anfrage gleichzeitig, danach nur der letzte Mauspunkt.
+
+**Zustand und Version:** Jede Änderung der Ansicht wird **sofort in den gemeinsamen Zustand geschrieben** und zählt eine Version hoch (`Session::begin`); danach wird
+außerhalb der Sperre das Bild dazu gebaut und nur eingesetzt, wenn die Version noch dieselbe ist (`Session::commit`). So geht von zwei schnell aufeinanderfolgenden Änderungen
+vom selben Schnappschuss keine verloren: die spätere baut auf dem Zustand der früheren auf, und das Bild der früheren wird verworfen (sie antwortet `"superseded"`).
+Ein neu dekodiertes Bild setzt `Session::show` ein: es leitet das Bild außerhalb der Sperre mit dem Zustand **des Augenblicks vor dem Tausch** ab und rechnet neu, wenn sich der
+Zustand währenddessen geändert hat; ein Wechsel der Datei zählt die Version ebenfalls hoch, ein überholtes Bild einer Änderung wird deshalb nie über die neue Datei gelegt.
+Tests: `crates/session/src/view.rs` (`two_changes_made_from_the_same_snapshot_both_stay…`, `a_file_is_shown_with_the_state_of_the_moment_it_is_installed…`,
+`a_change_made_while_the_new_file_is_being_prepared_is_not_lost`, ein Mehr-Thread-Test).
 
 **Panic und Abbruch:** Das Release-Profil bricht bei einem Panic ab (`panic = "abort"`, wie in Planets). Kein Command-Pfad entpackt mit
 `unwrap`/`expect`; dass eine kaputte Datei die App nicht beendet, hängt daran, dass die Leser Fehler zurückgeben statt zu paniken.
@@ -143,7 +180,7 @@ sie wandern auch bei einem Fehler zur angefragten Datei, so lässt sich über ei
 **Library neben der Session:** `AppState` hält die Session (das Bild auf dem Schirm) hinter dem kurzen Mutex und die `Library` (Ordnerliste, Cache,
 Vorabladen, Vorschaubilder) daneben. Die `Library` synchronisiert sich selbst und hält ihre Sperren nie über ein Dekodieren. Ein Öffnen läuft in drei
 Schritten: `Library::scan` und `Library::load` (langsam, außerhalb jeder Sperre; `load` liefert das Bild aus dem Cache, wenn die Datei unverändert ist),
-dann unter der Session-Sperre die Prüfung „noch die neueste Anfrage?“, `Session::install_shared` und `Library::arrive` (Position setzen,
+dann die Prüfung „noch die neueste Anfrage?“ und `Library::arrive` (beides unter der Session-Sperre, als `commit` von `Session::show`) und der Tausch (Position setzen,
 Nachbarn ±1 zum Vorabladen vormerken, nur Speicherarbeit). Eine überholte Anfrage ändert deshalb weder das Bild noch die Position.
 
 **Cache und Vorabladen:** Der Cache hält dekodierte Bilder (Schlüssel: Pfad, HDU, Ebene, Änderungszeit + Größe der Datei), Standard 3 Stück und
