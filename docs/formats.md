@@ -36,7 +36,8 @@ Eigener Leser in reinem Rust (`crates/io/src/fits/`). Dieser Stand liest **unkom
 80-Zeichen-Karten in 2880-Byte-Blöcken bis `END`. Ganzzahl, Gleitkomma (auch `D`-Exponent), Logisch (`T`/`F`), Text (`''` wird zu `'`,
 Leerzeichen am Ende entfallen) und leer; komplexe Werte und Unverständliches bleiben als Text erhalten. `CONTINUE`-Ketten (Text endet
 auf `&`) werden zu **einer** Karte verbunden, `HIERARCH a b c = wert` heißt `a b c`. `COMMENT`, `HISTORY` und Leerschlüssel behalten ihren
-Text als `Value::Text` ohne Kommentar.
+Text als `Value::Text` ohne Kommentar; Einrückung bleibt erhalten, nur Leerzeichen am Ende entfallen. Haben mehrere `CONTINUE`-Karten
+einen Kommentar, werden diese mit Leerzeichen verbunden.
 
 ### Datentypen
 
@@ -49,7 +50,7 @@ Text als `Value::Text` ohne Kommentar.
 | −32 / −64 | Float32 / Float64 | `F32` / `F64` |
 
 Die beiden üblichen „unsigned“-Konventionen werden als `U16`/`U32` mit `bzero = 0` gemeldet: der gespeicherte Wert ist dann schon die
-Kamera-ADU (0…65535), nicht eine negative Zahl. `BSCALE = 0` ist ungültig und wird wie 1 behandelt. `BLANK` wird nicht ausgewertet.
+Kamera-ADU (0…65535), nicht eine negative Zahl. BITPIX 64 mit `BZERO = 2^63` (unsigned 64) bleibt `I64` mit großem `bzero`; die Werte stimmen im Rahmen der `f32`-Genauigkeit. `BSCALE = 0` ist ungültig und wird wie 1 behandelt. `BLANK` wird nicht ausgewertet.
 
 ### Ebenen
 
@@ -82,6 +83,11 @@ dy Zeilen verschobenen Ursprung um.
 
 ### Robustheit
 
+Die Größe eines Bildes ist `NAXISn · |BITPIX|/8` und wird gegen den Rest der Datei geprüft; `PCOUNT`/`GCOUNT` beeinflussen sie nicht (eine
+Image-Extension verlangt `PCOUNT 0` und `GCOUNT 1`). Mehr als 10 000 HDUs lehnt `open` ab. Ein kaputter Header oder abgeschnittene Daten
+einer **späteren** HDU lassen das ganze `open` fehlschlagen (bewusst: eine klare Meldung statt eines halben Dokuments).
+
 Fehlerfälle mit eigener Meldung: kein `SIMPLE` am Anfang, Header ohne `END`, ungültiges `BITPIX`, `NAXIS` außerhalb 0…999, fehlendes
 oder negatives `NAXISn`, Größen, die 64 Bit überlaufen, und Daten, die länger sind als der Rest der Datei (abgeschnitten). Wird eine
-Datei zwischen `open` und `read_image` verändert, gibt `read_image` einen Fehler zurück.
+Datei zwischen `open` und `read_image` verändert (andere Größe oder Art der HDU), gibt `read_image` einen Fehler zurück. Ein fehlender
+HDU- oder Ebenenindex wird ebenfalls als `Malformed` gemeldet.

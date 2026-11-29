@@ -14,6 +14,9 @@ use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
+/// A header-only `open` stays cheap; files with more HDUs than this are rejected.
+const MAX_HDUS: usize = 10_000;
+
 /// Highest NAXIS the standard allows.
 const MAX_NAXIS: i64 = 999;
 
@@ -119,6 +122,11 @@ fn scan(file: &mut File, file_len: u64, upto: Option<usize>) -> Result<Vec<Layou
     let mut pos = 0u64;
     loop {
         let index = out.len();
+        if index >= MAX_HDUS {
+            return Err(Error::Malformed(format!(
+                "The file has more than {MAX_HDUS} HDUs, which is not supported."
+            )));
+        }
         file.seek(SeekFrom::Start(pos))?;
         let mut peek = Vec::with_capacity(10);
         file.by_ref().take(10).read_to_end(&mut peek)?;
@@ -194,9 +202,18 @@ fn layout_of(
                 .to_ascii_uppercase(),
         )
     };
-    let pcount = u64::try_from(get_int(&cards, "PCOUNT").unwrap_or(0)).map_err(|_| impossible())?;
-    let gcount = u64::try_from(get_int(&cards, "GCOUNT").unwrap_or(1)).map_err(|_| impossible())?;
+    let raw_pcount = get_int(&cards, "PCOUNT").unwrap_or(0);
+    let raw_gcount = get_int(&cards, "GCOUNT").unwrap_or(1);
     let groups = index == 0 && get_bool(&cards, "GROUPS") && dims.first() == Some(&0);
+    // Plain images (primary HDU, IMAGE extension) are exactly NAXISn x |BITPIX|/8 bytes. PCOUNT and GCOUNT must not
+    // influence that size: a GCOUNT of 0 would otherwise hide a huge NAXIS from the length check.
+    let image_like = !groups && matches!(xtension.as_deref(), None | Some("IMAGE"));
+    if xtension.as_deref() == Some("IMAGE") && (raw_pcount != 0 || raw_gcount != 1) {
+        return Err(Error::Malformed(format!(
+            "{} has a PCOUNT of {raw_pcount} and a GCOUNT of {raw_gcount}; an image extension needs PCOUNT 0 and GCOUNT 1.",
+            sentence(index)
+        )));
+    }
     let axes = if groups { &dims[1..] } else { &dims[..] };
     let pixels = if axes.is_empty() {
         0
@@ -206,11 +223,18 @@ fn layout_of(
             .ok_or_else(impossible)?
     };
     let bytes = bitpix.unsigned_abs() / 8;
-    let data_len = pixels
-        .checked_add(pcount)
-        .and_then(|n| n.checked_mul(gcount))
-        .and_then(|n| n.checked_mul(bytes))
-        .ok_or_else(impossible)?;
+    let data_len = if image_like {
+        pixels.checked_mul(bytes).ok_or_else(impossible)?
+    } else {
+        // Tables and random groups: (rows x row length + heap) x GCOUNT.
+        let pcount = u64::try_from(raw_pcount).map_err(|_| impossible())?;
+        let gcount = u64::try_from(raw_gcount).map_err(|_| impossible())?;
+        pixels
+            .checked_add(pcount)
+            .and_then(|n| n.checked_mul(gcount))
+            .and_then(|n| n.checked_mul(bytes))
+            .ok_or_else(impossible)?
+    };
     let available = file_len.saturating_sub(data_offset);
     if data_len > available {
         return Err(Error::Malformed(format!(
@@ -298,6 +322,12 @@ pub(crate) fn read_image(doc: &Document, hdu: usize, plane: Option<usize>) -> Re
             )));
         }
     };
+    let opened = &doc.hdus[hdu];
+    if layout.hdu.kind != opened.kind || layout.hdu.info != opened.info {
+        return Err(Error::Malformed(format!(
+            "HDU {hdu} has changed since the file was opened."
+        )));
+    }
     match layout.hdu.kind {
         HduKind::Image => {}
         HduKind::Table { .. } => {
@@ -334,19 +364,25 @@ pub(crate) fn read_image(doc: &Document, hdu: usize, plane: Option<usize>) -> Re
         }
     };
 
-    // Sizes are bounded by the data length, which `scan` already checked against the file length.
+    // Allocation guard: all planes together must fit into the data length that `scan` checked against the file.
     let bytes = (layout.bitpix.unsigned_abs() / 8) as usize;
+    let impossible = || Error::Malformed(format!("HDU {hdu} declares an impossible image size."));
     let plane_bytes = width
         .checked_mul(height)
         .and_then(|n| n.checked_mul(bytes))
-        .ok_or_else(|| Error::Malformed(format!("HDU {hdu} declares an impossible image size.")))?;
+        .ok_or_else(impossible)?;
+    let total_bytes = plane_bytes.checked_mul(depth).ok_or_else(impossible)?;
+    if total_bytes as u64 > layout.data_len {
+        return Err(impossible());
+    }
     let flip = !get_text(&layout.hdu.header, "ROWORDER")
         .is_some_and(|v| v.eq_ignore_ascii_case("TOP-DOWN"));
 
     let mut raw = vec![0u8; plane_bytes];
     let mut planes = Vec::with_capacity(wanted.len());
     for p in &wanted {
-        let offset = layout.data_offset + (*p as u64) * (plane_bytes as u64);
+        // `p < depth`, so the offset stays inside the data checked above.
+        let offset = layout.data_offset + (*p * plane_bytes) as u64;
         file.seek(SeekFrom::Start(offset))?;
         file.read_exact(&mut raw).map_err(|e| match e.kind() {
             ErrorKind::UnexpectedEof => Error::Malformed(format!(
@@ -364,7 +400,8 @@ pub(crate) fn read_image(doc: &Document, hdu: usize, plane: Option<usize>) -> Re
         ));
     }
 
-    let cfa = if wanted.len() == 1 {
+    // One channel of a colour image is not a CFA mosaic.
+    let cfa = if wanted.len() == 1 && depth != 3 {
         bayer_pattern(&layout.hdu.header, height, flip)
     } else {
         None

@@ -80,7 +80,7 @@ fn hdu(
     dims: &[usize],
     extra: &[Vec<u8>],
     data: &[u8],
-    ext: bool,
+    counts: Option<(i64, i64)>,
 ) -> Vec<u8> {
     let mut header = first;
     header.extend(int_card("BITPIX", bitpix));
@@ -88,9 +88,9 @@ fn hdu(
     for (i, d) in dims.iter().enumerate() {
         header.extend(int_card(&format!("NAXIS{}", i + 1), *d as i64));
     }
-    if ext {
-        header.extend(int_card("PCOUNT", 0));
-        header.extend(int_card("GCOUNT", 1));
+    if let Some((pcount, gcount)) = counts {
+        header.extend(int_card("PCOUNT", pcount));
+        header.extend(int_card("GCOUNT", gcount));
     }
     for c in extra {
         header.extend(c);
@@ -102,7 +102,7 @@ fn hdu(
 }
 
 pub fn primary(bitpix: i64, dims: &[usize], extra: &[Vec<u8>], data: &[u8]) -> Vec<u8> {
-    hdu(bool_card("SIMPLE", true), bitpix, dims, extra, data, false)
+    hdu(bool_card("SIMPLE", true), bitpix, dims, extra, data, None)
 }
 
 pub fn image_ext(bitpix: i64, dims: &[usize], extra: &[Vec<u8>], data: &[u8]) -> Vec<u8> {
@@ -112,7 +112,37 @@ pub fn image_ext(bitpix: i64, dims: &[usize], extra: &[Vec<u8>], data: &[u8]) ->
         dims,
         extra,
         data,
-        true,
+        Some((0, 1)),
+    )
+}
+
+/// Image extension with explicit PCOUNT/GCOUNT cards (hostile values for the size checks).
+pub fn image_ext_counts(
+    bitpix: i64,
+    dims: &[usize],
+    pcount: i64,
+    gcount: i64,
+    data: &[u8],
+) -> Vec<u8> {
+    hdu(
+        str_card("XTENSION", "IMAGE   "),
+        bitpix,
+        dims,
+        &[],
+        data,
+        Some((pcount, gcount)),
+    )
+}
+
+/// BINTABLE extension with explicit PCOUNT/GCOUNT cards.
+pub fn table_ext_counts(rows: usize, pcount: i64, gcount: i64) -> Vec<u8> {
+    hdu(
+        str_card("XTENSION", "BINTABLE"),
+        8,
+        &[8, rows],
+        &[],
+        &vec![0u8; 8 * rows],
+        Some((pcount, gcount)),
     )
 }
 
@@ -124,7 +154,7 @@ pub fn table_ext(kind: &str, row_bytes: usize, rows: usize, extra: &[Vec<u8>]) -
         &[row_bytes, rows],
         extra,
         &data,
-        true,
+        Some((0, 1)),
     )
 }
 

@@ -169,6 +169,7 @@ pub fn open(path: &Path) -> Result<Document, Error> {
 
 /// Decodes one image of an opened document. `plane` picks a slice of a cube (or one channel of an RGB image);
 /// `None` reads the first plane of a cube, the three planes of an RGB image or the single plane of a mono image.
+/// A missing HDU or plane is reported as `Error::Malformed` too (the contract has no separate caller-error variant).
 pub fn read_image(doc: &Document, hdu: usize, plane: Option<usize>) -> Result<Image, Error> {
     match doc.format {
         Format::Fits => fits::read_image(doc, hdu, plane),

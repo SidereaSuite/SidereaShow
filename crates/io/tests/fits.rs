@@ -788,3 +788,145 @@ fn every_real_sample_opens_and_its_images_decode() {
         }
     }
 }
+
+// ---- fix round 1: hostile counts, scale per BITPIX, replaced files ------------------------------------------------
+
+/// The hostile header of the review: GCOUNT 0 makes the declared data length 0 while NAXIS asks for exabytes.
+#[test]
+fn gcount_zero_on_the_primary_hdu_cannot_hide_a_huge_image() {
+    let msg = malformed(&primary(
+        8,
+        &[3_000_000_000, 3_000_000_000],
+        &[int_card("GCOUNT", 0)],
+        &[],
+    ));
+    assert!(msg.contains("truncated"), "{msg}");
+    // 20 GB instead of overflow: must also be rejected before anything is allocated.
+    let msg = malformed(&primary(
+        16,
+        &[100_000, 100_000],
+        &[int_card("GCOUNT", 0), int_card("PCOUNT", 0)],
+        &[],
+    ));
+    assert!(msg.contains("truncated"), "{msg}");
+}
+
+#[test]
+fn gcount_zero_on_an_image_extension_cannot_hide_a_huge_image() {
+    let bytes = concat(&[
+        primary(8, &[], &[], &[]),
+        image_ext_counts(8, &[3_000_000_000, 3_000_000_000], 0, 0, &[]),
+    ]);
+    let msg = malformed(&bytes);
+    assert!(msg.contains("HDU 1"), "{msg}");
+}
+
+#[test]
+fn image_extensions_must_have_pcount_0_and_gcount_1() {
+    let ok = concat(&[
+        primary(8, &[], &[], &[]),
+        image_ext_counts(16, &[2, 1], 0, 1, &be16(&[1, 2])),
+    ]);
+    let dir = TempDir::new();
+    assert_eq!(open_doc(&dir.write("ok.fits", &ok)).hdus.len(), 2);
+    for (p, g) in [(0, 2), (7, 1), (0, 0), (-1, 1), (0, -1)] {
+        let bytes = concat(&[
+            primary(8, &[], &[], &[]),
+            image_ext_counts(16, &[2, 1], p, g, &be16(&[1, 2])),
+        ]);
+        let msg = malformed(&bytes);
+        assert!(
+            msg.contains("PCOUNT") && msg.contains("GCOUNT"),
+            "{p} {g}: {msg}"
+        );
+    }
+}
+
+#[test]
+fn negative_or_overflowing_table_counts_are_errors() {
+    for (p, g) in [(-1, 1), (0, -1), (i64::MAX, 2), (0, i64::MAX)] {
+        let bytes = concat(&[primary(8, &[], &[], &[]), table_ext_counts(2, p, g)]);
+        let msg = malformed(&bytes);
+        assert!(msg.contains("HDU 1"), "{p} {g}: {msg}");
+    }
+}
+
+#[test]
+fn bzero_and_bscale_apply_to_every_bitpix() {
+    // -32: BSCALE 2, BZERO 10
+    let img = read_primary(
+        -32,
+        &[2, 1],
+        &[float_card("BSCALE", 2.0), float_card("BZERO", 10.0)],
+        &bef32(&[1.5, -4.0]),
+    );
+    assert_eq!(img.planes[0], vec![13.0, 2.0]);
+    assert_eq!(
+        (img.raw.kind, img.raw.bzero, img.raw.bscale),
+        (SampleKind::F32, 10.0, 2.0)
+    );
+    // -64
+    let img = read_primary(
+        -64,
+        &[2, 1],
+        &[float_card("BSCALE", 0.5), float_card("BZERO", -1.0)],
+        &bef64(&[4.0, 10.0]),
+    );
+    assert_eq!(img.planes[0], vec![1.0, 4.0]);
+    assert_eq!(img.raw.kind, SampleKind::F64);
+    // 64: BZERO 5
+    let img = read_primary(64, &[2, 1], &[int_card("BZERO", 5)], &be64(&[-3, 100]));
+    assert_eq!(img.planes[0], vec![2.0, 105.0]);
+    assert_eq!((img.raw.kind, img.raw.bzero), (SampleKind::I64, 5.0));
+    // 32: a BZERO other than 2^31 stays signed
+    let img = read_primary(
+        32,
+        &[2, 1],
+        &[int_card("BZERO", 1000), float_card("BSCALE", 2.0)],
+        &be32(&[-10, 7]),
+    );
+    assert_eq!(img.planes[0], vec![980.0, 1014.0]);
+    assert_eq!(img.raw.kind, SampleKind::I32);
+    assert_eq!(img.display_range().0, 1000.0 + 2.0 * i32::MIN as f32);
+    // 8: BSCALE only
+    let img = read_primary(8, &[2, 1], &[float_card("BSCALE", 3.0)], &[1, 2]);
+    assert_eq!(img.planes[0], vec![3.0, 6.0]);
+}
+
+#[test]
+fn a_file_replaced_by_a_different_image_after_open_is_an_error() {
+    let dir = TempDir::new();
+    let path = dir.write("r.fits", &primary(16, &[2, 1], &[], &be16(&[1, 2])));
+    let doc = open_doc(&path);
+    dir.write("r.fits", &primary(16, &[3, 1], &[], &be16(&[1, 2, 3])));
+    assert!(matches!(
+        read_image(&doc, 0, None),
+        Err(Error::Malformed(m)) if m.contains("changed")
+    ));
+}
+
+#[test]
+fn one_channel_of_a_colour_image_is_never_a_cfa_mosaic() {
+    let dir = TempDir::new();
+    let extra = [
+        str_card("BAYERPAT", "RGGB"),
+        str_card("ROWORDER", "TOP-DOWN"),
+    ];
+    let path = dir.write(
+        "rgb.fits",
+        &primary(16, &[2, 2, 3], &extra, &be16(&[1; 12])),
+    );
+    let doc = open_doc(&path);
+    assert_eq!(read_image(&doc, 0, Some(1)).unwrap().cfa, None);
+}
+
+#[test]
+fn files_with_an_absurd_number_of_hdus_are_rejected() {
+    let mut bytes = primary(8, &[], &[], &[]);
+    let empty_ext = image_ext(8, &[], &[], &[]);
+    for _ in 0..10_000 {
+        bytes.extend_from_slice(&empty_ext);
+    }
+    let msg = malformed(&bytes);
+    assert!(msg.contains("10000 HDUs"), "{msg}");
+}

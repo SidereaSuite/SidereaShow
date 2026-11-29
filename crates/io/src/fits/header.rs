@@ -104,9 +104,10 @@ fn merge_continue(prev: &mut HeaderCard, card: &[u8]) -> bool {
         (Value::Text(more), comment) => {
             text.pop();
             text.push_str(&more);
-            if comment.is_some() {
-                prev.comment = comment;
-            }
+            prev.comment = match (prev.comment.take(), comment) {
+                (Some(a), Some(b)) => Some(format!("{a} {b}")),
+                (a, b) => a.or(b),
+            };
             true
         }
         _ => false,
@@ -155,7 +156,7 @@ pub(crate) fn parse_cards(bytes: &[u8]) -> Vec<HeaderCard> {
                 extendable = false;
                 HeaderCard {
                     key,
-                    value: Value::Text(text_of(&card[8..])),
+                    value: Value::Text(String::from_utf8_lossy(&card[8..]).trim_end().to_string()),
                     comment: None,
                     source: CardSource::Fits,
                 }
@@ -308,15 +309,15 @@ mod tests {
         ]));
         assert_eq!(cards.len(), 4);
         assert_eq!(cards[0].key, "COMMENT");
-        assert_eq!(cards[0].value, Value::Text("First line / of text".into()));
+        assert_eq!(cards[0].value, Value::Text("  First line / of text".into()));
         assert_eq!(cards[0].comment, None);
         assert_eq!(cards[1].key, "HISTORY");
         assert_eq!(
             cards[1].value,
-            Value::Text("stacked with = something".into())
+            Value::Text("  stacked with = something".into())
         );
         assert_eq!(cards[2].key, "");
-        assert_eq!(cards[2].value, Value::Text("=  not a value".into()));
+        assert_eq!(cards[2].value, Value::Text(" =  not a value".into()));
         assert_eq!(cards[3].value, Value::Text(String::new()));
     }
 
@@ -347,6 +348,19 @@ mod tests {
         );
         assert_eq!(cards[0].comment.as_deref(), Some("the comment"));
         assert_eq!(cards[1].key, "AFTER");
+    }
+
+    #[test]
+    fn commentary_keeps_its_indentation_and_continue_comments_are_joined() {
+        let c = one("COMMENT     indented table row   ");
+        assert_eq!(c.value, Value::Text("    indented table row".into()));
+        let cards = parse_cards(&pad(&[
+            "LONGSTR = 'a &' / first",
+            "CONTINUE  'b &' / second",
+            "CONTINUE  'c'",
+        ]));
+        assert_eq!(cards[0].value, Value::Text("a b c".into()));
+        assert_eq!(cards[0].comment.as_deref(), Some("first second"));
     }
 
     #[test]
