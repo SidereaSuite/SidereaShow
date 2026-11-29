@@ -117,7 +117,7 @@
     <button class="btn on" id="debayer" title="Debayer RGGB (D)">Debayer</button>
     <span class="sep"></span>
     <button class="btn" id="presentBtn" title="Present (F)">Present</button>
-    <button class="btn icon on" id="panelBtn" title="Panel (Tab)" aria-label="Toggle panel">▥</button>
+    <button class="btn icon on" id="panelBtn" title="Panel (P)" aria-label="Toggle panel">▥</button>
   </header>
 
   <div class="main" id="main">
@@ -152,7 +152,7 @@
     <span>6248 × 4176</span><span>16 bit</span><span>Bayer RGGB → RGB</span><span>x 3120 y 2088</span><span>1832 ADU (0.0280)</span><span>38 %</span>
   </footer>
 </div>
-<div class="note">Mockup · keys: <b>F</b> present, <b>Tab</b> panel, <b>I</b> info line, <b>T</b> theme. Click ☆ to pin a header value.</div>
+<div class="note">Mockup · keys: <b>F</b> present, <b>P</b> panel, <b>I</b> info line, <b>T</b> theme. Click ☆ to pin a header value.</div>
 
 <script>
 // Seeded random numbers, so the synthetic sky looks the same on every load.
@@ -279,7 +279,7 @@ document.addEventListener('keydown', e => {
   if (e.target.matches('input')) return;
   if (e.key === 'f' || e.key === 'F') togglePresent();
   else if (e.key === 'Escape') app.classList.remove('present');
-  else if (e.key === 'Tab') { e.preventDefault(); togglePanel(); }
+  else if (e.key === 'p' || e.key === 'P') { e.preventDefault(); togglePanel(); }
   else if (e.key === 'i' || e.key === 'I') document.getElementById('info').classList.toggle('hidden');
   else if (e.key === 't' || e.key === 'T') {
     const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'light' ? '' : 'light';

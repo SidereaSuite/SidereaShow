@@ -74,7 +74,8 @@ function onPlane(event: Event): void {
       class="btn"
       :class="{ on: doc.view.linked }"
       :aria-pressed="doc.view.linked"
-      title="One stretch for all channels, or one each (L)"
+      :disabled="!doc.view.auto"
+      :title="doc.view.auto ? 'One stretch for all channels, or one each (L)' : 'Linked applies to the auto stretch'"
       @click="setLinked(!doc.view.linked)"
     >
       Linked

@@ -117,7 +117,9 @@ alle Kanäle, sonst je Kanal). Aus: linear über den Anzeigebereich (Schwarz 0, 
 Der **Zustand der Ansicht** (Auto, Linked, Kanalwahl, Debayer) gehört der Session, nicht dem Bild, und bleibt beim Blättern. Zwei Ausnahmen gelten für
 ein Bild allein: eine Wahl des Musters für eine Datei ohne Header-Muster, und die Auto-Wahl auf einem **bereits gestreckten Bild** (`Image::nonlinear` oder
 ein Float-Bild, das so aussieht): solche Bilder öffnen mit Auto aus, ohne dass der gemerkte Zustand sich ändert; wer dort Auto einschaltet, schaltet es
-nur für dieses Bild ein. Die Auto-Wahl (`autoStretch` in `settings.json`) schreibt `set_auto_stretch` selbst; `set_settings` lässt das Feld unberührt.
+nur für dieses Bild ein. Die Auto-Wahl (`autoStretch` in `settings.json`) schreibt `set_auto_stretch` selbst, **nach** der Antwort in einer eigenen Aufgabe (die Platte verzögert die Antwort nicht, ein Schreibfehler macht eine gelungene Änderung nicht zum Fehler und wird nur protokolliert); `set_settings` lässt das Feld unberührt. Ein anderes Bild derselben Datei (HDU, Ebene) behält ein gewähltes Muster; eine Auto-Wahl auf einem gestreckten Bild gilt dort nur, wenn das nächste Bild auch gestreckt ist. Schaltet man um, während die nächste Datei gerade eingesetzt wird, gelten für diese die Regeln des neuen Bildes.
+
+`ViewStateDto.imageId` kennzeichnet das Bild auf dem Schirm (ändert sich mit jedem eingesetzten Bild, bleibt bei Ansichtsänderungen). Das Fenster verwirft die Antwort einer Änderung, deren Bild nicht mehr das aktuelle ist (`app/src/logic/viewChange.ts`).
 
 Jedes `set_*` antwortet mit dem ganzen neuen `ViewStateDto`. Wurde die Änderung von einer neueren Änderung oder einer neuen Datei überholt, bevor ihr Bild fertig
 war, antwortet es mit `"superseded"`; die Änderung selbst bleibt im Zustand (siehe Nebenläufigkeit). Das Fenster schickt die Änderungen nacheinander in der
@@ -126,7 +128,7 @@ Reihenfolge, in der der Nutzer sie macht.
 - `set_linked(on)`: gemeinsamer oder je-Kanal-Stretch (nur Farbbilder; bei Mono ohne Wirkung).
 - `set_channel_view(view)`: welche Kanäle ein Farbbild zeigt. Ein Mono-Bild zeigt immer seinen Kanal. Die Kanalwahl steckt im Zustand, nicht im
   `ViewRequestDto` von `render_view`.
-- `set_debayer(enabled, pattern?)`: schaltet Debayer. Hat die Datei ein Muster im Header (`BAYERPAT`, XISF `ColorFilterArray`), debayert die Session beim Laden, solange
+- `set_debayer(enabled, pattern?)`: schaltet Debayer (`debayer.available` ist wahr, wenn der Header die Datei als Bayer kennzeichnet — `BAYERPAT`, auch mit unlesbarem Wert — oder wenn ein Muster gewählt wurde; eine Mono-Datei ohne Hinweis bekommt die Zeile erst nach einer Wahl, am Mac über View > Debayer Pattern). Hat die Datei ein Muster im Header (`BAYERPAT`, XISF `ColorFilterArray`), debayert die Session beim Laden, solange
   Debayer an ist (Standard). Ohne Header-Muster wählt der Nutzer eines (`pattern`), das Debayer einschaltet und nur für dieses Bild gilt; ein Header-Muster
   hat Vorrang. Beim Umschalten wird aus dem schon dekodierten Mosaik neu abgeleitet, **ohne die Datei erneut zu lesen**. Pyramide und Statistik des
   abgeleiteten Bildes entstehen außerhalb der Sperre; der Statusleisten-Wert und `pixel_at` zeigen dann die Farbwerte des debayerten Bildes.
@@ -165,8 +167,10 @@ höchstens eine Anfrage gleichzeitig, danach nur der letzte Mauspunkt.
 **Zustand und Version:** Jede Änderung der Ansicht wird **sofort in den gemeinsamen Zustand geschrieben** und zählt eine Version hoch (`Session::begin`); danach wird
 außerhalb der Sperre das Bild dazu gebaut und nur eingesetzt, wenn die Version noch dieselbe ist (`Session::commit`). So geht von zwei schnell aufeinanderfolgenden Änderungen
 vom selben Schnappschuss keine verloren: die spätere baut auf dem Zustand der früheren auf, und das Bild der früheren wird verworfen (sie antwortet `"superseded"`).
-Ein neu dekodiertes Bild setzt `Session::show` ein: es leitet das Bild außerhalb der Sperre mit dem Zustand **des Augenblicks vor dem Tausch** ab und rechnet neu, wenn sich der
+Ein neu dekodiertes Bild setzt `Session::show_if` ein (`wanted` wird vor jedem Ableiten gefragt, ein überholter Open rechnet also kein Debayer mehr): es leitet das Bild außerhalb der Sperre mit dem Zustand **des Augenblicks vor dem Tausch** ab und rechnet neu, wenn sich der
 Zustand währenddessen geändert hat; ein Wechsel der Datei zählt die Version ebenfalls hoch, ein überholtes Bild einer Änderung wird deshalb nie über die neue Datei gelegt.
+**Speicher:** Das debayerte Bild (drei Ebenen plus Pyramide, etwa das Vierfache des Mosaiks) lebt nur in der angezeigten `Shown` und zählt **nicht** zum Cache-Budget, solange es angezeigt wird; beim Tausch sind altes und neues Bild kurz beide da. Es wird weder vorabgeladen noch gemerkt: ein Bayer-Bild kostet beim Einsetzen das Debayer (26 MP: rund 100 ms, Release). Das Zählen im Cache und das Vorabrechnen im Prefetch sind eine Folgearbeit an `crates/session/src/{cache,library}.rs`.
+
 Tests: `crates/session/src/view.rs` (`two_changes_made_from_the_same_snapshot_both_stay…`, `a_file_is_shown_with_the_state_of_the_moment_it_is_installed…`,
 `a_change_made_while_the_new_file_is_being_prepared_is_not_lost`, ein Mehr-Thread-Test).
 

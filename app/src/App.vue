@@ -6,7 +6,7 @@ import ImageView from "./components/ImageView.vue";
 import SidePanel from "./components/SidePanel.vue";
 import StatusBar from "./components/StatusBar.vue";
 import Toolbar from "./components/Toolbar.vue";
-import { parseMenuId } from "./logic/commands";
+import { parseMenuId, repeats } from "./logic/commands";
 import { commandForKey } from "./logic/keys";
 import { isMac } from "./logic/platform";
 import { runCommand, state } from "./state";
@@ -22,7 +22,7 @@ function takesTyping(target: EventTarget | null): boolean {
 function onKeydown(event: KeyboardEvent): void {
   if (event.defaultPrevented || event.isComposing || takesTyping(event.target)) return;
   const command = commandForKey(event, isMac);
-  if (!command) return;
+  if (!command || (event.repeat && !repeats(command))) return;
   event.preventDefault();
   runCommand(command);
 }

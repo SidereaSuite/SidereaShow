@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseMenuId } from "./commands";
+import { parseMenuId, patternOf, repeats } from "./commands";
 import { commandForKey, type KeyInput } from "./keys";
 import { PANEL_MAX, PANEL_MIN, clampPanelWidth, panelWidthFromSetting } from "./panel";
 
@@ -71,6 +71,21 @@ describe("parseMenuId", () => {
     expect(parseMenuId("toggleStretch")).toBeNull();
     expect(parseMenuId("help")).toBeNull();
     expect(parseMenuId("")).toBeNull();
+  });
+});
+
+describe("pattern commands and key repeat", () => {
+  it("takes the four pattern items of the View menu", () => {
+    expect(parseMenuId("debayerPattern:GRBG")).toBe("debayerPattern:GRBG");
+    expect(parseMenuId("debayerPattern:XXXX")).toBeNull();
+    expect(patternOf("debayerPattern:BGGR")).toBe("BGGR");
+    expect(patternOf("toggleDebayer")).toBeNull();
+  });
+
+  it("lets a held key repeat zooming but not flip a switch", () => {
+    expect(repeats("zoomIn")).toBe(true);
+    expect(repeats("zoomOut")).toBe(true);
+    for (const id of ["toggleAuto", "toggleLinked", "toggleDebayer", "togglePanel", "open"] as const) expect(repeats(id)).toBe(false);
   });
 });
 

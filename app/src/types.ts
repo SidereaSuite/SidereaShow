@@ -22,7 +22,7 @@ export type ChannelName = "rgb" | "red" | "green" | "blue" | "luminance";
 export type PatternName = "RGGB" | "BGGR" | "GRBG" | "GBRG";
 
 export interface DebayerDto {
-  /** A single-plane frame that can be a mosaic. */
+  /** The header calls the frame a colour-camera mosaic (or a pattern was picked): the Debayer controls show. */
   available: boolean;
   /** Shown debayered right now. */
   enabled: boolean;
@@ -33,6 +33,8 @@ export interface DebayerDto {
 
 /** How the image is shown: the state of Auto, Linked, the channel view and Debayer. */
 export interface ViewStateDto {
+  /** Identifies the image on screen; it changes with every file, HDU or plane shown and stays through view changes. */
+  imageId: number;
   auto: boolean;
   linked: boolean;
   channel: ChannelName;

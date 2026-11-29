@@ -45,6 +45,13 @@ pub fn install(app: &App) -> tauri::Result<()> {
         .select_all()
         .build()?;
 
+    // For a frame whose header does not call it Bayer (no Debayer row in the panel): pick the pattern here, and the row appears.
+    let patterns = SubmenuBuilder::new(handle, "Debayer Pattern")
+        .item(&item("debayerPattern:RGGB", "RGGB", None)?)
+        .item(&item("debayerPattern:BGGR", "BGGR", None)?)
+        .item(&item("debayerPattern:GRBG", "GRBG", None)?)
+        .item(&item("debayerPattern:GBRG", "GBRG", None)?)
+        .build()?;
     // The letter keys of the window (A, L, D, P) are not accelerators here: a plain letter in the menu would take the key from the
     // text fields and lists of the window. The items only make the actions findable and clickable.
     let view_menu = SubmenuBuilder::new(handle, "View")
@@ -56,6 +63,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         .item(&item("toggleAuto", "Auto Stretch", None)?)
         .item(&item("toggleLinked", "Linked Channels", None)?)
         .item(&item("toggleDebayer", "Debayer", None)?)
+        .item(&patterns)
         .separator()
         .item(&item("togglePanel", "Toggle Panel", None)?)
         .separator()

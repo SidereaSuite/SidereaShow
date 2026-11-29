@@ -28,6 +28,8 @@ const latest = createLatest();
 // The histogram follows the image and how it is shown; the newest answer wins, and the old curve stays until the new one is there.
 async function refresh(): Promise<void> {
   const id = latest.next();
+  // Folded away, nobody sees it: no histogram is counted until the section is opened again (it is in the watch list below).
+  if (!state.sections.stretch) return;
   if (!state.doc) {
     data.value = null;
     return;
@@ -64,7 +66,7 @@ function onPattern(event: Event): void {
     <div class="row">
       <span class="lab">Stretch</span>
       <button class="btn" :class="{ on: view?.auto }" :aria-pressed="view?.auto ?? false" :disabled="!doc" title="Auto stretch (A)" @click="view && setAuto(!view.auto)">Auto</button>
-      <button v-if="colour && view" class="btn" :class="{ on: view.linked }" :aria-pressed="view.linked" title="One stretch for all channels, or one each (L)" @click="setLinked(!view.linked)">Linked</button>
+      <button v-if="colour && view" class="btn" :class="{ on: view.linked }" :aria-pressed="view.linked" :disabled="!view.auto" :title="view.auto ? 'One stretch for all channels, or one each (L)' : 'Linked applies to the auto stretch'" @click="setLinked(!view.linked)">Linked</button>
     </div>
 
     <div v-if="colour && view" class="row">

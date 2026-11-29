@@ -83,10 +83,12 @@ impl ViewState {
     }
 
     /// The state for the next image: what is about one image only (the choice on an already stretched one, a picked pattern) goes.
-    fn for_next_image(&self) -> ViewState {
+    /// Another HDU or plane of the same document keeps the picked pattern, and the choice on a stretched image when the next one is
+    /// stretched too.
+    fn for_next_image(&self, same_document: bool, next: &Loaded) -> ViewState {
         ViewState {
-            auto_here: None,
-            pattern: None,
+            auto_here: self.auto_here.filter(|_| same_document && next.stretched()),
+            pattern: self.pattern.filter(|_| same_document),
             ..self.clone()
         }
     }
@@ -131,7 +133,8 @@ pub enum HistogramKind {
 /// Debayer as the window sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DebayerInfo {
-    /// The image is a single plane that can be a mosaic: the section shows the switch (and a pattern list without a header pattern).
+    /// The header says the frame is a colour-camera mosaic (a `BAYERPAT` card, even an unreadable one), or a pattern was picked: the
+    /// section shows the switch, with a pattern list when the header has no usable pattern.
     pub available: bool,
     /// The image is shown debayered right now.
     pub enabled: bool,
@@ -143,6 +146,9 @@ pub struct DebayerInfo {
 /// Everything the window shows about the view of the current image.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewInfo {
+    /// Identifies the image on screen: it changes with every file (HDU, plane) that is installed and stays through view changes, so the
+    /// window can tell the answer of a change for an image that has been replaced meanwhile.
+    pub image_id: u64,
     pub auto: bool,
     pub linked: bool,
     pub channel: ChannelView,
@@ -157,6 +163,7 @@ pub struct ViewInfo {
 /// A decoded image seen through one view state. Immutable and shared by `Arc`: a caller takes a snapshot ([`Session::snapshot`])
 /// and renders or reads pixels from it without holding any lock.
 pub struct Shown {
+    id: u64,
     loaded: Arc<Loaded>,
     source: Arc<Source>,
     /// The pattern `source` was debayered with, `None` when it is the file's own image.
@@ -214,6 +221,7 @@ impl Shown {
             ChannelView::Rgb
         };
         Shown {
+            id: previous.map_or(0, |p| p.id),
             loaded: Arc::clone(loaded),
             source,
             debayered: pattern,
@@ -280,12 +288,15 @@ impl Shown {
         let base = self.loaded.image();
         let pattern = base.cfa.or(self.pattern);
         ViewInfo {
+            image_id: self.id,
             auto: self.auto,
             linked: self.linked,
             channel: self.channel,
             channels: self.image().planes.len(),
             debayer: DebayerInfo {
-                available: base.planes.len() == 1 && !base.nonlinear,
+                available: base.planes.len() == 1
+                    && !base.nonlinear
+                    && (self.loaded.bayer_hint() || self.pattern.is_some()),
                 enabled: self.debayered.is_some(),
                 pattern,
                 from_header: base.cfa.is_some(),
@@ -394,20 +405,42 @@ impl Session {
     /// `commit` runs under the lock right before the swap and decides whether the install goes ahead (a newer request may have
     /// taken over); `None` is returned when it says no.
     pub fn show(&self, loaded: Arc<Loaded>, commit: impl FnOnce() -> bool) -> Option<Arc<Shown>> {
-        self.show_with(loaded, commit, || {})
+        self.show_if(loaded, || true, commit)
+    }
+
+    /// [`Session::show`] that also asks `wanted` (outside the lock) before every derive: a request that was overtaken while it waited
+    /// does not debayer a frame nobody will see. `None` when it is not wanted any more.
+    pub fn show_if(
+        &self,
+        loaded: Arc<Loaded>,
+        wanted: impl Fn() -> bool,
+        commit: impl FnOnce() -> bool,
+    ) -> Option<Arc<Shown>> {
+        self.show_with(loaded, wanted, commit, || {})
     }
 
     pub(crate) fn show_with(
         &self,
         loaded: Arc<Loaded>,
+        wanted: impl Fn() -> bool,
         commit: impl FnOnce() -> bool,
         mut after_derive: impl FnMut(),
     ) -> Option<Arc<Shown>> {
         let mut previous: Option<Shown> = None;
         loop {
+            if !wanted() {
+                return None;
+            }
             let (state, version) = {
                 let inner = self.lock();
-                (inner.state.for_next_image(), inner.version)
+                let same_document = inner
+                    .shown
+                    .as_ref()
+                    .is_some_and(|shown| shown.loaded.same_document(&loaded));
+                (
+                    inner.state.for_next_image(same_document, &loaded),
+                    inner.version,
+                )
             };
             let shown = Shown::derive(&loaded, &state, previous.as_ref());
             after_derive();
@@ -420,9 +453,11 @@ impl Session {
             if !commit() {
                 return None;
             }
-            let shown = Arc::new(shown);
             inner.state = state;
             inner.version += 1;
+            let mut shown = shown;
+            shown.id = inner.version;
+            let shown = Arc::new(shown);
             inner.shown = Some(Arc::clone(&shown));
             return Some(shown);
         }
@@ -521,10 +556,12 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{TempDir, f32_fits, u16_fits, u16_fits_with};
+    use crate::testutil::{SIMPLE, TempDir, f32_fits, hdu, u16_fits, u16_fits_with};
     use show_core::StretchMode;
 
     const RGGB: &str = "BAYERPAT= 'RGGB    '";
+    /// A colour-camera frame whose pattern the reader does not know: the header calls it Bayer, `cfa` stays empty.
+    const UNKNOWN_PATTERN: &str = "BAYERPAT= 'XXXX    '";
 
     /// A colour-camera frame with the header pattern `RGGB` (of the first stored row) in which every red site holds 3000, every green
     /// one 2000 and every blue one 1000, so a debayered pixel away from the border is exactly (3000, 2000, 1000).
@@ -597,9 +634,13 @@ mod tests {
         let session = Session::new();
         session.open(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
-        session.set_debayer(false, None).unwrap().unwrap();
+        let off = session.set_debayer(false, None);
+        assert!(off.is_ok(), "{off:?}");
+        off.unwrap().unwrap();
         assert_eq!(info(&session).channels, 1);
-        session.set_debayer(true, None).unwrap().unwrap();
+        let on = session.set_debayer(true, None);
+        assert!(on.is_ok(), "{on:?}");
+        on.unwrap().unwrap();
         assert_eq!(centre(&session), vec![3000.0, 2000.0, 1000.0]);
     }
 
@@ -607,7 +648,9 @@ mod tests {
     fn a_pattern_can_be_picked_for_a_file_without_one_and_goes_with_the_file() {
         let dir = TempDir::new();
         let session = Session::new();
-        session.open(&bayer_file(&dir, "a.fits", &[])).unwrap();
+        session
+            .open(&bayer_file(&dir, "a.fits", &[UNKNOWN_PATTERN]))
+            .unwrap();
         let none = info(&session);
         assert!(none.debayer.available && !none.debayer.enabled && !none.debayer.from_header);
         assert_eq!(none.debayer.pattern, None);
@@ -625,7 +668,9 @@ mod tests {
         assert_eq!(centre(&session), vec![3000.0, 2000.0, 1000.0]);
 
         // The next file does not inherit the pick.
-        session.open(&bayer_file(&dir, "b.fits", &[])).unwrap();
+        session
+            .open(&bayer_file(&dir, "b.fits", &[UNKNOWN_PATTERN]))
+            .unwrap();
         assert!(!info(&session).debayer.enabled);
     }
 
@@ -643,18 +688,121 @@ mod tests {
     }
 
     #[test]
-    fn debayer_is_offered_for_every_single_plane_frame_and_follows_the_file_not_the_screen() {
+    fn debayer_is_offered_for_bayer_frames_only_until_a_pattern_is_picked() {
         let dir = TempDir::new();
         let session = Session::new();
         session.open(&mono_file(&dir, "mono.fits")).unwrap();
         assert!(
-            info(&session).debayer.available,
-            "a mono frame may be a mosaic without a header pattern"
+            !info(&session).debayer.available,
+            "a plain mono frame has no Debayer row"
         );
+        // The View menu picks a pattern for a frame the header does not call Bayer; the row appears with the pick.
+        session
+            .set_debayer(true, Some(BayerPattern::Rggb))
+            .unwrap()
+            .unwrap();
+        let picked = info(&session);
+        assert!(picked.debayer.available && picked.debayer.enabled);
+        assert_eq!(picked.channels, 3);
+
+        session
+            .open(&bayer_file(&dir, "unknown.fits", &[UNKNOWN_PATTERN]))
+            .unwrap();
+        assert!(info(&session).debayer.available, "BAYERPAT says Bayer");
         session.open(&bayer_file(&dir, "a.fits", &[RGGB])).unwrap();
         // The image on screen has three planes, but the file is still a mosaic: the switch must stay to get back to the raw view.
         assert_eq!(info(&session).channels, 3);
         assert!(info(&session).debayer.available);
+    }
+
+    #[test]
+    fn a_picked_pattern_stays_for_another_plane_of_the_same_file() {
+        let dir = TempDir::new();
+        let primary = hdu(SIMPLE, 16, &[], &[], &[]);
+        let mut cube = Vec::new();
+        for _ in 0..2 {
+            for _ in 0..8 {
+                cube.extend(100_i16.to_be_bytes());
+            }
+        }
+        let ext = hdu(
+            "XTENSION= 'IMAGE   '",
+            16,
+            &[4, 2, 2],
+            &[
+                "PCOUNT  =                    0",
+                "GCOUNT  =                    1",
+            ],
+            &cube,
+        );
+        let path = dir.write("cube.fits", &[primary, ext].concat());
+        let session = Session::new();
+        session.open(&path).unwrap();
+        session
+            .set_debayer(true, Some(BayerPattern::Rggb))
+            .unwrap()
+            .unwrap();
+        session.select(1, 1).unwrap();
+        assert!(info(&session).debayer.enabled, "the pick follows the plane");
+        // Another file forgets it.
+        session.open(&mono_file(&dir, "b.fits")).unwrap();
+        assert!(!info(&session).debayer.enabled);
+    }
+
+    #[test]
+    fn the_image_id_changes_with_every_install_and_stays_through_view_changes() {
+        let dir = TempDir::new();
+        let session = Session::new();
+        session.open(&mono_file(&dir, "a.fits")).unwrap();
+        let first = info(&session).image_id;
+        session.set_auto(false).unwrap().unwrap();
+        session.set_linked(false).unwrap().unwrap();
+        assert_eq!(info(&session).image_id, first);
+        session.open(&mono_file(&dir, "a.fits")).unwrap();
+        assert_ne!(
+            info(&session).image_id,
+            first,
+            "even the same file again is a new image"
+        );
+    }
+
+    #[test]
+    fn an_install_nobody_wants_any_more_derives_nothing() {
+        let dir = TempDir::new();
+        let session = Session::new();
+        session.open(&mono_file(&dir, "a.fits")).unwrap();
+        let next = open(&bayer_file(&dir, "b.fits", &[RGGB]));
+        let mut derived = 0;
+        let shown = session.show_with(next, || false, || true, || derived += 1);
+        assert!(shown.is_none());
+        assert_eq!(derived, 0, "no debayer for a frame that is not wanted");
+        assert_eq!(
+            session.snapshot().unwrap().document().path,
+            dir.path("a.fits")
+        );
+    }
+
+    #[test]
+    fn an_install_that_is_overtaken_while_it_derives_stops_before_deriving_again() {
+        let dir = TempDir::new();
+        let session = Session::new();
+        session.open(&mono_file(&dir, "a.fits")).unwrap();
+        let next = open(&bayer_file(&dir, "b.fits", &[RGGB]));
+        let wanted = std::cell::Cell::new(true);
+        let mut derived = 0;
+        let shown = session.show_with(
+            next,
+            || wanted.get(),
+            || true,
+            || {
+                derived += 1;
+                // A change arrives (the install has to derive again) and so does a newer request (it must not).
+                session.set_auto(false).unwrap().unwrap();
+                wanted.set(false);
+            },
+        );
+        assert!(shown.is_none());
+        assert_eq!(derived, 1);
     }
 
     #[test]
@@ -901,6 +1049,7 @@ mod tests {
             .show_with(
                 next,
                 || true,
+                || true,
                 || {
                     derived += 1;
                     if derived == 1 {
@@ -958,7 +1107,13 @@ mod tests {
         }
         let shown = session.snapshot().unwrap();
         let expected = Shown::derive(shown.loaded(), &session.view_state(), None);
-        assert_eq!(shown.view_info(), expected.view_info());
+        assert_eq!(
+            shown.view_info(),
+            ViewInfo {
+                image_id: shown.view_info().image_id,
+                ..expected.view_info()
+            }
+        );
         assert_eq!(shown.stretch(), expected.stretch());
     }
 

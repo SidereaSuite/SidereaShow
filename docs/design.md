@@ -18,12 +18,12 @@ Wert wird im Code ausgeschrieben. Das Mockup `docs/design/mockup.html` zeigt den
 
 ```
 ┌ Toolbar 44 ─────────────────────────────────────────────────────────────────────────┐
-│ [Open] M31_L_300s_0012.fits ▾ HDU 1/1   │  [Fit][100%] − 38 % +  │ Auto-STF ▾ [L][D] [⛶] [▥] │
+│ [Open] M31_L_300s_0012.fits ▾ HDU 1/1   │  [Fit][100%] − 38 % +  │ [Auto][L][D] [⛶] [▥]      │
 ├──────────────────────────────────────────────────────────────┬──────────────────────┤
 │                                                              │ ▾ Stretch            │
 │                                                              │  Histogramm 84 px    │
 │                      B I L D   (--canvas)                    │  ◣      ◆         ◢  │
-│                                                              │  Mode · Channels     │
+│                                                              │  Auto Linked Channels│
 │ ┌ Info-Zeile ──────────────────────┐            ┌ Zoom ──┐   ├──────────────────────┤
 │ │ M 31 · 300 s · Gain 100 · −10 °C │            │ − 38 % +│   │ ▾ Header   [Suche]   │
 │ └──────────────────────────────────┘            └─────────┘   │  ★ angeheftet …      │
@@ -68,12 +68,12 @@ Von links: **Open** (Icon + Text), Dateiname (gekürzt in der Mitte, Tooltip mit
   (`--ch-l` bei 25 % Deckkraft), R/G/B als 1-px-Linien (`--ch-r/g/b`); Mono nur Fläche in `--ch-l`.
 - **Nur Anzeige, kein manueller Stretch** (Philipp, 2026-11-29: Show ist ein Viewer; Strecken und Bearbeiten macht Siderea Stack). Es gibt
   keine Griffe, keine Zahlenfelder und keine weiteren Modi. Im Plot zeigen zwei dünne `--muted`-Linien, wo der Auto-Stretch Schwarz- und
-  Weißpunkt gesetzt hat (nur bei eingeschaltetem Auto).
+  Weißpunkt gesetzt hat (nur bei eingeschaltetem Auto, im Input-Histogramm; im Display-Histogramm lägen sie am Rand).
 - **Zeile darunter:** Segment **Input | Display** (Histogramm der Rohdaten oder nach dem Stretch).
 - **Auto** (Schalter, wie in der Toolbar): an = Auto-STF, aus = linear (Rohdaten 1:1 auf den Anzeigebereich). Daneben **Linked** (nur bei
   Farbbildern): ein gemeinsamer Auto-Stretch für alle Kanäle oder je Kanal (neutralisiert einen Farbstich im Hintergrund).
 - **Channels:** Segment RGB · R · G · B · L (nur bei Farbbildern) — welche Kanäle das Bild zeigt.
-- **Debayer** (nur bei Bayer-Daten): Schalter Farbe/Roh; ohne Muster im Header zusätzlich die Musterwahl RGGB/BGGR/GRBG/GBRG.
+- **Debayer** (nur bei Bayer-Daten, also wenn der Header ein Muster hat oder die Datei als Bayer kennzeichnet, z. B. `BAYERPAT`): Schalter Farbe/Roh; ohne lesbares Muster im Header zusätzlich die Musterwahl RGGB/BGGR/GRBG/GBRG. Eine Mono-Datei ohne solche Angabe zeigt die Zeile nicht; ihr Muster wählt man am Mac im Menü View > Debayer Pattern (danach erscheint die Zeile).
 - Bereits nichtlineare Bilder (JPEG, PNG, fertig gestreckte Float-Bilder) öffnen mit Auto aus. Jede Datei rechnet ihren eigenen Auto-Stretch;
   der Schalterzustand bleibt beim Blättern erhalten, außer die nächste Datei ist bereits nichtlinear.
 

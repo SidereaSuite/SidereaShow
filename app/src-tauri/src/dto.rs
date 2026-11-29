@@ -90,6 +90,9 @@ impl From<ThumbEvent> for ThumbnailReadyDto {
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewStateDto {
+    /// Identifies the image on screen: changes with every file, HDU or plane that is installed and stays through view changes. The
+    /// window drops the answer of a change whose image is no longer the one on screen.
+    pub image_id: u64,
     /// Auto-stretch is on for this image (off: linear over the display range).
     pub auto: bool,
     pub linked: bool,
@@ -106,7 +109,7 @@ pub struct ViewStateDto {
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DebayerDto {
-    /// The image is a single plane that can be a mosaic.
+    /// The header calls the frame a colour-camera mosaic (or a pattern was picked): the window shows the Debayer controls.
     pub available: bool,
     /// Shown debayered right now.
     pub enabled: bool,
@@ -253,6 +256,7 @@ pub fn parse_histogram_kind(name: &str) -> Result<HistogramKind, String> {
 
 pub fn view_dto(view: &ViewInfo) -> ViewStateDto {
     ViewStateDto {
+        image_id: view.image_id,
         auto: view.auto,
         linked: view.linked,
         channel: channel_name(view.channel),
@@ -450,6 +454,7 @@ mod tests {
     #[test]
     fn the_view_state_goes_over_as_camel_case() {
         let view = ViewInfo {
+            image_id: 7,
             auto: true,
             linked: false,
             channel: ChannelView::Green,
@@ -466,7 +471,7 @@ mod tests {
         let json = serde_json::to_string(&view_dto(&view)).unwrap();
         assert_eq!(
             json,
-            r#"{"auto":true,"linked":false,"channel":"green","channels":3,"debayer":{"available":true,"enabled":true,"pattern":"GBRG","fromHeader":true},"black":[0.25,0.5,0.5],"white":[1.0,1.0,1.0]}"#
+            r#"{"imageId":7,"auto":true,"linked":false,"channel":"green","channels":3,"debayer":{"available":true,"enabled":true,"pattern":"GBRG","fromHeader":true},"black":[0.25,0.5,0.5],"white":[1.0,1.0,1.0]}"#
         );
     }
 

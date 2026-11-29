@@ -72,6 +72,8 @@ pub struct Loaded {
     source: Arc<Source>,
     /// The image is already stretched (`Image::nonlinear`, or a float image that looks like it): it opens with Auto off.
     stretched: bool,
+    /// The header says the frame comes from a colour camera (`BAYERPAT`, or a pattern the reader understood).
+    bayer_hint: bool,
 }
 
 impl std::fmt::Debug for Loaded {
@@ -117,13 +119,29 @@ impl Loaded {
         let source = Source::new(image);
         let stretched =
             default_params(source.pyramid().image(), source.stats()).mode != StretchMode::AutoStf;
+        let bayer_hint = source.pyramid().image().cfa.is_some()
+            || doc.hdus.get(hdu).is_some_and(|h| {
+                h.header
+                    .iter()
+                    .any(|card| card.key.eq_ignore_ascii_case("BAYERPAT"))
+            });
         Ok(Loaded {
             doc,
             hdu,
             plane: if cube { plane } else { 0 },
             source: Arc::new(source),
             stretched,
+            bayer_hint,
         })
+    }
+
+    /// Both are images of the same opened document (another HDU or plane of one file).
+    pub(crate) fn same_document(&self, other: &Loaded) -> bool {
+        Arc::ptr_eq(&self.doc, &other.doc)
+    }
+
+    pub(crate) fn bayer_hint(&self) -> bool {
+        self.bayer_hint
     }
 
     pub fn document(&self) -> &Document {

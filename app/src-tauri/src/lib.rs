@@ -92,10 +92,11 @@ impl AppState {
         self.settings.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Writes the Auto choice of the view state into the settings when it changed (the choice carries over to the next start).
+    /// Writes the Auto choice of the view state into the settings when it changed (the choice carries over to the next start). The
+    /// settings lock is taken first, so two of these cannot write the older choice last.
     fn remember_auto(&self) -> CommandResult<()> {
-        let auto = self.session.view_state().auto_preference();
         let mut settings = self.settings();
+        let auto = self.session.view_state().auto_preference();
         if settings.auto_stretch == auto {
             return Ok(());
         }
@@ -152,7 +153,7 @@ fn install(
     match loaded {
         Ok(loaded) => state
             .session
-            .show(loaded, check)
+            .show_if(loaded, || !state.loads.is_superseded(epoch, id), check)
             .map(|shown| document_dto(&shown))
             .ok_or_else(superseded),
         Err(error) => state.session.guarded(|| {
@@ -330,8 +331,14 @@ async fn change_view(
     let state = Arc::clone(state.inner());
     blocking(move || {
         let result = change(&state.session);
-        // The choice is the user's even if its image was overtaken, so it is stored before the answer.
-        state.remember_auto()?;
+        // The choice is the user's even if its image was overtaken. It is written in a task of its own after the answer is made, so the
+        // disk neither delays the answer nor turns a change that worked into an error; a failure is only logged.
+        let saver = Arc::clone(&state);
+        drop(tauri::async_runtime::spawn_blocking(move || {
+            if let Err(error) = saver.remember_auto() {
+                eprintln!("{}", error.0);
+            }
+        }));
         match result? {
             Some(shown) => Ok(view_dto(&shown.view_info())),
             None => Err(superseded()),

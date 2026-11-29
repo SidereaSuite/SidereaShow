@@ -4,9 +4,10 @@ import { reactive } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
-import type { CommandId } from "./logic/commands";
-import { createCoalescer, createLatest, createSerial } from "./logic/latest";
+import { patternOf, type CommandId } from "./logic/commands";
+import { createCoalescer, createLatest } from "./logic/latest";
 import { clampPanelWidth, panelWidthFromSetting, panelWidthToSetting } from "./logic/panel";
+import { createViewControl, optimisticDebayer } from "./logic/viewChange";
 import { actualSize, clampPan, fitView, imagePixel, zoomAt, type Size, type View } from "./logic/viewport";
 import type { ChannelName, DocumentDto, PatternName, PixelDto, SettingsDto, ViewStateDto } from "./types";
 
@@ -240,9 +241,6 @@ export async function selectImage(hdu: number, plane: number): Promise<void> {
   }
 }
 
-/** The newest view change; the answer of an older one is dropped (the backend drops it as well). */
-const viewChanges = createLatest();
-
 /** Takes a view state the backend answered with: the controls, the status bar and the tile follow it. */
 function applyView(view: ViewStateDto): void {
   if (!state.doc) return;
@@ -251,54 +249,33 @@ function applyView(view: ViewStateDto): void {
   state.viewGeneration += 1;
 }
 
-/** The view changes run one after the other, in the order they were made: two changes sent together could reach the backend swapped. */
-const inOrder = createSerial();
-
-/**
- * Changes how the image is shown. The controls follow at once (`optimistic`), so a second click right after the first reads the
- * state the first one made and not the stale one; the answer of the newest change then brings the real state, with the tile and the
- * histogram to match. If a change fails, the state is read again from the backend.
- */
-function changeView(optimistic: (view: ViewStateDto) => void, change: () => Promise<ViewStateDto>): Promise<void> {
-  if (!state.doc) return Promise.resolve();
-  const token = viewChanges.next();
-  optimistic(state.doc.view);
-  const run = async (): Promise<void> => {
-    try {
-      const view = await change();
-      if (viewChanges.isCurrent(token)) applyView(view);
-    } catch (error) {
-      const message = api.errorText(error);
-      if (!viewChanges.isCurrent(token) || message === api.SUPERSEDED) return;
-      state.drawError = message;
-      const view = await api.getViewState().catch(() => null);
-      if (view && viewChanges.isCurrent(token)) applyView(view);
-    }
-  };
-  return inOrder(run);
-}
+const views = createViewControl({
+  current: () => state.doc?.view ?? null,
+  apply: applyView,
+  fail: (message) => (state.drawError = message),
+  reread: () => api.getViewState(),
+  errorText: api.errorText,
+  superseded: api.SUPERSEDED,
+});
 
 export const setAuto = (on: boolean): Promise<void> =>
-  changeView(
+  views.change(
     (view) => (view.auto = on),
     () => api.setAutoStretch(on),
   );
 export const setLinked = (on: boolean): Promise<void> =>
-  changeView(
+  views.change(
     (view) => (view.linked = on),
     () => api.setLinked(on),
   );
 export const setChannel = (channel: ChannelName): Promise<void> =>
-  changeView(
+  views.change(
     (view) => (view.channel = channel),
     () => api.setChannelView(channel),
   );
 export const setDebayer = (enabled: boolean, pattern?: PatternName): Promise<void> =>
-  changeView(
-    (view) => {
-      if (pattern) view.debayer.pattern = pattern;
-      view.debayer.enabled = enabled && view.debayer.pattern !== null;
-    },
+  views.change(
+    (view) => optimisticDebayer(view, enabled, pattern),
     () => api.setDebayer(enabled, pattern),
   );
 
@@ -383,10 +360,15 @@ export function runCommand(id: CommandId): void {
       if (state.doc) void setAuto(!state.doc.view.auto);
       break;
     case "toggleLinked":
-      if (state.doc && isColour()) void setLinked(!state.doc.view.linked);
+      if (state.doc && isColour() && state.doc.view.auto) void setLinked(!state.doc.view.linked);
       break;
     case "toggleDebayer":
       if (state.doc && hasBayer()) void setDebayer(!state.doc.view.debayer.enabled);
       break;
+    default: {
+      // A pattern from the View menu, for a frame the header does not call Bayer.
+      const pattern = patternOf(id);
+      if (pattern && state.doc) void setDebayer(true, pattern);
+    }
   }
 }
