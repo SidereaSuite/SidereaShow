@@ -91,3 +91,71 @@ Fehlerfälle mit eigener Meldung: kein `SIMPLE` am Anfang, Header ohne `END`, un
 oder negatives `NAXISn`, Größen, die 64 Bit überlaufen, und Daten, die länger sind als der Rest der Datei (abgeschnitten). Wird eine
 Datei zwischen `open` und `read_image` verändert (andere Größe oder Art der HDU), gibt `read_image` einen Fehler zurück. Ein fehlender
 HDU- oder Ebenenindex wird ebenfalls als `Malformed` gemeldet.
+
+## XISF
+
+Eigener Leser in reinem Rust (`crates/io/src/xisf.rs`) für **monolithische XISF-1.0-Dateien** (PixInsight, Siril): Signatur `XISF0100`, Länge des
+XML-Headers (`u32`, little endian), 4 reservierte Bytes, XML-Header (UTF-8, mit Nullbytes aufgefüllt), danach die Datenblöcke. Das XML liest
+`quick-xml` (MIT); Entitäten aus einer DTD werden nie aufgelöst. Der Header ist auf 64 MiB begrenzt.
+
+### Aufbau
+
+- Jedes `<Image>` ist eine HDU (`HduKind::Image`). Name: das Attribut `id`, sonst `Image n` (n zählt ab 1). `open` liest nur den Header; `read_image`
+  liest ihn erneut und dekodiert das gewünschte Bild.
+- **Datenblöcke:** `location="attachment:pos:size"`, `inline:base64` / `inline:hex` (Text im Image-Element) und `embedded` (Kind `<Data
+  encoding=…>`). Ein `compression`-Attribut am `<Data>`-Element hat Vorrang vor dem am `<Image>` (so schreibt PixInsight eingebettete Bilder).
+- **Sample-Formate:** `UInt8`, `UInt16`, `UInt32`, `Float32`, `Float64` → `SampleKind` `U8`, `U16`, `U32`, `F32`, `F64`. Ganzzahlen haben `bzero 0`
+  und `bscale 1` (der gespeicherte Wert ist die ADU); Gleitkommawerte bleiben physikalisch. `UInt64`, `Complex32/64` und `colorSpace="CIELab"`
+  sind `Unsupported` mit eigener Meldung. Das Attribut `bounds` wird ignoriert: das Bildmodell hat keinen eigenen Anzeigebereich, `display_range()`
+  entscheidet wie bei FITS (Gleitkomma ≤ 1 → 0…1, sonst 0…Maximum).
+- **Anordnung:** `pixelStorage` `Planar` (Standard) und `Normal` (interleaved); `byteOrder` `little` (Standard) und `big`. Bei planaren, unkomprimierten
+  Anhängen werden nur die gewünschten Ebenen gelesen.
+- **Zeilen:** XISF speichert von oben nach unten, Zeile 0 ist die obere Bildzeile — es wird **nicht** gespiegelt.
+
+### Ebenen
+
+`geometry="Breite:Höhe:Kanäle"`; mehr als drei Zahlen (mehr als zwei Dimensionen) sind `Unsupported`.
+
+| `colorSpace` | Kanäle | `ImageInfo.depth` | `read_image(…, plane)` |
+|---|---|---|---|
+| `Gray` | 1 | 1 | `None` |
+| `Gray` | 3 | 3 (wie FITS: RGB) | `None` = alle drei; `Some(i)` = Ebene i |
+| `Gray` | 2 oder ≥ 4 | Kanalzahl (Würfel) | `None` = Ebene 0; `Some(i)` = Ebene i |
+| `RGB` | ≥ 3 | 3 | `None` = R, G, B; weitere Kanäle (Alpha) werden ignoriert |
+
+### Kompression
+
+`compression="codec:unkomprimierte-Größe[:Elementgröße]"` mit `zlib` (`flate2`, MIT/Apache-2.0), `lz4` und `lz4hc` (`lz4_flex`, MIT; dasselbe
+Blockformat) und `zstd` (`ruzstd`, MIT, reiner Rust-Decoder). Ein Suffix `+sh` (`zlib+sh`, …) bedeutet Byte-Shuffling: nach dem Entpacken wird
+mit der Elementgröße zurückgemischt (fehlt sie, gilt die Sample-Größe). `ImageInfo.compression` zeigt `zlib`, `lz4+sh` usw.
+
+`subblocks="c1,u1:c2,u2…"` (einzeln komprimierte Teilblöcke) wird unterstützt; das Zurückmischen läuft dann über den ganzen zusammengesetzten
+Block. Das stammt aus der Spezifikation und ist nur mit selbst erzeugten Dateien getestet, nicht mit einer Datei aus PixInsight.
+
+### Header
+
+- Jedes `<FITSKeyword name value comment>` im Bild → `HeaderCard` mit Quelle `Fits`. Der Wert wird wie im FITS-Leser typisiert (`'Text'`,
+  Ganzzahl, Gleitkomma, `T`/`F`); `COMMENT` und `HISTORY` tragen ihren Text als `Value::Text` ohne Kommentar.
+- Jedes `<Property id type value>` → `HeaderCard` mit Quelle `XisfProperty`, Schlüssel = `id` (z. B. `Instrument:Camera:Name`), Wert nach `type`:
+  `Boolean` → `Bool`, `Int8`…`UInt32` → `Int`, `UInt64` → `Int` (oder Text, wenn zu groß), `Float32/64` → `Float`, `String` und `TimePoint` →
+  `Text` (der Text steht im Attribut `value` oder als Elementinhalt). Komplexe Werte, Vektoren und Matrizen erscheinen als `(n values)`.
+- Eigenschaften direkt unter `<Metadata>` (Datei-Ebene, z. B. `XISF:CreationTime`) stehen **bei jedem Bild** hinter dessen eigenen Karten.
+  Thumbnails und ICC-Profile bleiben unberücksichtigt.
+
+### Bayer-Muster
+
+`<ColorFilterArray pattern="RGGB" width="2" height="2"/>` eines einkanaligen Bildes → `Image.cfa`. Nur 2×2-Muster `RGGB`, `BGGR`, `GRBG`, `GBRG`;
+alles andere (größere Muster, `0`/`X`-Einträge, Farbbilder) ergibt `None`. Da XISF von oben nach unten speichert und keinen Offset kennt, gilt das
+Muster ohne Umrechnung für angezeigte Zeile 0 / Spalte 0. Siril-Dateien ohne `ColorFilterArray` (nur `BAYERPAT` als `FITSKeyword`) bleiben ohne Muster.
+
+### Nicht unterstützt und Robustheit
+
+- **Verteilte XISF** (`location="path(…)"` oder `url(…)`, Header-Datei `.xish`) → `Unsupported`: „Distributed XISF files (separate header and data) are
+  not supported.“
+- Alle Positionen und Größen werden gegen die Dateilänge geprüft, **bevor** Speicher reserviert wird (Anhang zu klein oder hinter dem Dateiende,
+  Geometrie unlesbar oder ohne Überlauf nicht darstellbar, Datenblock kleiner als die Geometrie). Die angegebene unkomprimierte Größe muss zur
+  Geometrie passen. Ein Dekompressor liest nie mehr als diese Größe (kein Zip-Bomb): `zlib` und `zstd` brechen bei „Größe + 1“ ab, LZ4 schreibt
+  in einen Puffer genau dieser Größe und lehnt Angaben jenseits des LZ4-Höchstverhältnisses (255 : 1) vorher ab; `ruzstd` begrenzt das Fenster auf
+  128 MiB. Kaputte Daten, falsche Größen, ungültiges base64/hex, ungültiges XML, fehlende Wurzel `<xisf>` oder keine Bilder → `Malformed`.
+- Wird die Datei zwischen `open` und `read_image` verändert (andere Geometrie), meldet `read_image` einen Fehler.
+- Speicher beim Lesen: ein entpackter Block (z. B. 156 MB für 6248 × 4176 × 3 mit 16 Bit), bei Shuffling kurz eine zweite Kopie, dazu die `f32`-Ebenen.

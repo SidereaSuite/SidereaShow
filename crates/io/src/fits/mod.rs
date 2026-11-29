@@ -3,4 +3,6 @@
 mod header;
 mod read;
 
+// The XISF reader types its FITSKeyword values with the same parser.
+pub(crate) use header::parse_value;
 pub(crate) use read::{open, read_image};

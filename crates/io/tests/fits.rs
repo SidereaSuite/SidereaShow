@@ -706,8 +706,8 @@ fn supported_extensions_are_case_insensitive() {
 #[test]
 fn other_formats_are_recognised_but_not_readable_yet() {
     let dir = TempDir::new();
-    let cases: [(&str, &[u8], &str); 4] = [
-        ("a.xisf", b"XISF0100\0\0\0\0", "XISF"),
+    // XISF is readable since SIDSHOW-5, see tests/xisf.rs.
+    let cases: [(&str, &[u8], &str); 3] = [
         ("a.png", b"\x89PNG\r\n\x1a\n....", "PNG"),
         ("a.jpg", &[0xFF, 0xD8, 0xFF, 0xE0, 0, 0], "JPEG"),
         ("a.tif", b"II*\0\x08\0\0\0", "TIFF"),

@@ -8,7 +8,11 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+flate2 = "1.1.11"
+lz4_flex = "0.14.2"
+quick-xml = "0.42.0"
 rayon = "1.12.0"
+ruzstd = "0.9.1"
 show-core = { path = "../core" }
 thiserror = "2.0.21"
 

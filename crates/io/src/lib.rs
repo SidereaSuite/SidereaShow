@@ -5,6 +5,7 @@
 //! any memory is reserved, and every problem is reported as an [`Error`] with a readable message.
 
 mod fits;
+mod xisf;
 
 use std::fs::File;
 use std::io::Read;
@@ -135,7 +136,8 @@ fn detect_format(path: &Path, head: &[u8]) -> Option<Format> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
         "fit" | "fits" | "fts" | "fz" => Some(Format::Fits),
-        "xisf" => Some(Format::Xisf),
+        // `.xish` is the header of a distributed XISF; the XISF reader explains that it is not supported.
+        "xisf" | "xish" => Some(Format::Xisf),
         "tif" | "tiff" => Some(Format::Tiff),
         "png" => Some(Format::Png),
         "jpg" | "jpeg" => Some(Format::Jpeg),
@@ -160,6 +162,7 @@ pub fn open(path: &Path) -> Result<Document, Error> {
     File::open(path)?.take(16).read_to_end(&mut head)?;
     match detect_format(path, &head) {
         Some(Format::Fits) => fits::open(path),
+        Some(Format::Xisf) => xisf::open(path),
         Some(other) => Err(not_supported_yet(other)),
         None => Err(Error::Unsupported(
             "This file type is not supported. Siderea Show opens FITS, XISF, TIFF, PNG and JPEG files.".into(),
@@ -173,6 +176,7 @@ pub fn open(path: &Path) -> Result<Document, Error> {
 pub fn read_image(doc: &Document, hdu: usize, plane: Option<usize>) -> Result<Image, Error> {
     match doc.format {
         Format::Fits => fits::read_image(doc, hdu, plane),
+        Format::Xisf => xisf::read_image(doc, hdu, plane),
         other => Err(not_supported_yet(other)),
     }
 }
