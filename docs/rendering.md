@@ -151,3 +151,26 @@ synthetisches Bild im Speicher:
 Das Budget von einer Sekunde ist damit mit großem Abstand eingehalten; nicht enthalten ist das Kopieren der RGBA-Bytes ins Frontend
 (SIDSHOW-11). Farbbilder rendern dreimal so viele Werte je Pixel; Gleitkomma-Bilder brauchen im Konstruktor einen zusätzlichen
 (einkernigen) Durchlauf für den Anzeigebereich, im echten Float-Master-Flat oben bereits enthalten.
+
+## Vorschaubilder und Blättern (SIDSHOW-14)
+
+**Vorschaubild** (`crates/session/src/thumbs.rs`): kein `Pyramid` des ganzen Bildes, keine LUTs in voller Größe. Das Bild wird gelesen, mit einem
+Boxmittel auf die Vorschaugröße (lange Kante 160, nie vergrößert) gebracht, und nur dieses kleine Bild (eine Pyramide von einer Ebene) wird mit
+dem Stretch des Bildes gezeichnet. Normierung und Statistik kommen aus dem Bild in voller Größe (Gründe in `docs/ipc.md`). Ein Bayer-Rohbild
+wird auf dem Raster der Farbpixel (je 2×2 Mosaikpixel eins) verkleinert und erscheint in Farbe, ohne dass das Bild debayert wird.
+Eine 6248×4176-Vorschau (Master-Flat, Bayer, Release, Dekodieren eingeschlossen): rund 50–65 ms.
+
+**Blättern mit Vorabladen**, gemessen auf dem Mac (Apple Silicon, Release-Build) an 26-MP-Master-Flats (6248×4176, Float, Bayer): Test
+`with_real_samples_a_step_with_the_prefetch_takes_under_150_ms_in_colour` in `crates/session/src/library.rs`
+(`SIDEREA_SHOW_SAMPLES=re-local/samples cargo test --release -p show-session real_samples -- --nocapture`). Jeder Schritt wartet vorher, bis der
+Prefetch fertig ist (wie ein Nutzer, der einen Moment auf das Bild schaut); gemessen wird von „Datei anfordern“ bis „Kachel 1600×1000 gezeichnet“.
+
+| Schritt | übergeben (`open_index`) | eingesetzt (`Session::show`) | gezeichnet (1600×1000) |
+|---|---|---|---|
+| 4 Schritte vor und zurück (Debayer an, Farbe) | 0,03–0,07 ms | 0,18–0,24 ms | 8–29 ms |
+| Kalt öffnen (kein Prefetch, erste Datei) | – | – | 150–250 ms |
+
+Der Schritt liegt damit bei 8–29 ms (Ziel < 150 ms). Ohne das Debayer im Prefetch kostete jeder Schritt bei einem Bayer-Bild rund 100 ms mehr
+(`Shown::derive` debayerte beim Einsetzen). Der Test bricht ab, wenn ein Schritt 150 ms übersteigt oder das Übergeben mehr als 50 ms braucht
+(dann wurde dekodiert). Hinzu kommen im Fenster der IPC-Weg von `open_index` (ein kleines JSON) und die Übertragung der Kachel (`render_view`,
+1600×1000×4 = 6,4 MB als Binärantwort, siehe `docs/gui-toolkit.md`).

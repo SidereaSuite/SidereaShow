@@ -20,7 +20,8 @@ On Windows and Linux **Ctrl+0**, **Ctrl+1**, **Ctrl++** and **Ctrl+−** work li
 | **D** | Debayer: colour or raw (raw frames with a Bayer pattern) |
 | **I** | Info line on or off |
 | **P** | Show or hide the panel |
-| **←** and **→** | Previous and next file of the folder |
+| **←** and **→** | Previous and next file of the folder; no wrap-around (also with the focus in the filmstrip) |
+| **Home** and **End** | First and last file of the folder |
 | **F** | Full-screen presentation on or off |
 | **Esc** | Leave the presentation, close this help |
 | **F1** or **?** | Open this help (**F1** also works while a text field has the focus) |

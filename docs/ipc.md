@@ -12,7 +12,7 @@ JSON-Felder sind **camelCase**. Spätere Tickets erweitern die Liste (Header, Hi
 | Command | Argumente | Ergebnis |
 |---|---|---|
 | `open_path` | `path: string, epoch: number, requestId: number` | `DocumentDto` |
-| `open_index` | `index: number, epoch: number, requestId: number` | `DocumentDto` |
+| `open_index` | `index: number, epoch: number, requestId: number` | `DocumentDto` (Pfeiltasten, Home/End, Klick auf eine Kachel) |
 | `folder` | – | `FolderDto` |
 | `thumbnail` | `index: number, folderGen: number` | **Binär:** leer, 8 Nullbytes oder Breite, Höhe + RGBA (siehe unten) |
 | `request_thumbnails` | `start: number, end: number, folderGen: number` | – |
@@ -57,11 +57,11 @@ Der Zustand der Ansicht (Auto, Linked, Kanalwahl, Debayer) bleibt; Auto-Stretch 
 macOS-Begleitdateien `._…`, **natürlich sortiert**: `Light_2` vor `Light_10`, Groß-/Kleinschreibung egal) und die Position der aktuellen:
 `FolderDto { index, folderGen, files: [{ path, fileName }] }`. Ohne offene Datei ist die Liste leer.
 
-`folderGen` ist die **Ordner-Generation**: Sie zählt hoch, sobald die Liste ersetzt oder umgeordnet wird (anderer Ordner, eine Datei, die die Liste nicht kannte und einsortiert wurde, ein Neu-Einlesen mit anderem Ergebnis). Ein erneutes Einlesen mit gleicher Liste ändert sie nicht. Ein Index gilt nur zusammen mit der Generation, aus der er stammt. Die Liste wird nur bei `open_path` neu gelesen, nicht bei `open_index`; Dateien, die während des Blätterns dazukommen, erscheinen erst nach dem nächsten `open_path` (SIDSHOW-14 kann ein erneutes Einlesen anbieten).
+`folderGen` ist die **Ordner-Generation**: Sie zählt hoch, sobald die Liste ersetzt oder umgeordnet wird (anderer Ordner, eine Datei, die die Liste nicht kannte und einsortiert wurde, ein Neu-Einlesen mit anderem Ergebnis). Ein erneutes Einlesen mit gleicher Liste ändert sie nicht. Ein Index gilt nur zusammen mit der Generation, aus der er stammt. Die Liste wird nur bei `open_path` neu gelesen, nicht bei `open_index`; Dateien, die während des Blätterns dazukommen, erscheinen erst nach dem nächsten `open_path`. Das Fenster ruft `folder` nach jedem `open_path` (auch einem gescheiterten) und bei einem `superseded` der Vorschaubild-Aufrufe auf; beim Blättern ersetzt es nur `index`, bis die Antwort da ist (`browsingTo` in `app/src/state.ts`), damit ein spätes Einlesen die Position nicht zurücksetzt.
 
 `open_index(i)` öffnet die Datei an Position `i` (das Fenster rechnet `i` aus `folder.index ± 1` selbst, es gibt kein Umbrechen am Ende). Die
 Position wandert auch dann, wenn die Datei kaputt ist: das Fenster zeigt den Fehlerzustand, der nächste Schritt geht von dort weiter. Eine
-Datei, deren **Inhalt** sich als kaputt erwiesen hat (beim Vorabladen oder bei einem früheren Öffnen), liefert beim Blättern ihren Fehler sofort (ohne neu zu lesen), bis sich die Datei ändert. Ein Öffnen über `open_path` liest die Datei dagegen immer neu. Ein Lesefehler (Datei nicht erreichbar, Cloud-Platzhalter noch nicht geladen) wird nie gemerkt.
+Datei, deren **Inhalt** sich als kaputt erwiesen hat (beim Vorabladen oder bei einem früheren Öffnen), liefert beim Blättern ihren Fehler sofort (ohne neu zu lesen), bis sich die Datei ändert: das Command `open_index` benutzt dafür `Library::load_browsing`. Ein Öffnen über `open_path` (Dialog, Ablegen, „Öffnen mit“) liest die Datei dagegen immer neu (`Library::load`). Ein Lesefehler (Datei nicht erreichbar, Cloud-Platzhalter noch nicht geladen) wird nie gemerkt.
 
 ### `thumbnail`, `request_thumbnails`, `thumbnail-ready`
 
@@ -78,7 +78,7 @@ Jedes fertige (oder gescheiterte) Vorschaubild meldet das Event `thumbnail-ready
 | `u32 LE width`, `u32 LE height`, dann `width · height · 4` Bytes RGBA | das Vorschaubild, oberste Zeile zuerst |
 
 Bis zu 512 Vorschaubilder bleiben im Speicher (LRU); ein verdrängtes ist wieder „leer“ und wird mit `request_thumbnails` neu erbeten.
-Ein Vorschaubild dekodiert die Datei, zeichnet und lässt das Bild wieder los. Liegt es schon im Cache, wird das Bild wiederverwendet. Es läuft höchstens ein Hintergrund-Dekodieren zugleich (Vorabladen oder Vorschaubild), ein Öffnen im Fenster hat Vorrang. Ein Vorschaubild, das an einem Lesefehler scheiterte, wird bei der nächsten Anfrage erneut versucht; eines, dessen Datei kaputt ist, nicht.
+Ein Vorschaubild geht den **billigen Weg** (`crates/session/src/thumbs.rs`): die Datei wird gelesen (`read_image`, Ebene 0 eines Würfels), mit einem Boxmittel auf die Vorschaugröße verkleinert und gezeichnet, dann werden die Samples wieder losgelassen. Es entsteht keine Pyramide, keine Stretch-Tabelle und keine Statistik des ganzen Bildes im Speicher, und der Cache bekommt nichts. Die Statistik für den Auto-STF kommt aus dem Bild **in voller Größe** (dieselbe Stichprobe wie in der Hauptansicht), nicht aus dem verkleinerten: das Mitteln würde das Rauschen und damit die MAD schrumpfen lassen und vor allem die Vorschau heller und härter stretchen als das Bild. Die Normierung (Anzeigebereich, bei Float-Daten 0…Maximum) nimmt ebenfalls das volle Bild; ob ein Bild schon gestreckt ist, wird am vollen Bild entschieden. **Bayer-Rohbilder** (Muster im Header) werden in Farbe gezeichnet: ein 2×2-Block des Mosaiks ist ein Farbpixel, die Vorschau entsteht auf diesem Raster (ein 6248×4176-Mosaik wird 160×106), ohne das Bild zu debayern; die Statistik nimmt die Stichprobe der R-, G- und B-Plätze. Liegt das Bild schon im Cache, wird es für die Vorschau wiederverwendet (derselbe Weg, ab dem verkleinern). Es läuft höchstens ein Hintergrund-Dekodieren zugleich (Vorabladen oder Vorschaubild), ein Öffnen im Fenster hat Vorrang. Ein Vorschaubild, das an einem Lesefehler scheiterte, wird bei der nächsten Anfrage erneut versucht; eines, dessen Datei kaputt ist, nicht.
 
 ### `get_settings`, `set_settings`
 
@@ -199,7 +199,7 @@ außerhalb der Sperre das Bild dazu gebaut und nur eingesetzt, wenn die Version 
 vom selben Schnappschuss keine verloren: die spätere baut auf dem Zustand der früheren auf, und das Bild der früheren wird verworfen (sie antwortet `"superseded"`).
 Ein neu dekodiertes Bild setzt `Session::show_if` ein (`wanted` wird vor jedem Ableiten gefragt, ein überholter Open rechnet also kein Debayer mehr): es leitet das Bild außerhalb der Sperre mit dem Zustand **des Augenblicks vor dem Tausch** ab und rechnet neu, wenn sich der
 Zustand währenddessen geändert hat; ein Wechsel der Datei zählt die Version ebenfalls hoch, ein überholtes Bild einer Änderung wird deshalb nie über die neue Datei gelegt.
-**Speicher:** Das debayerte Bild (drei Ebenen plus Pyramide, etwa das Vierfache des Mosaiks) lebt nur in der angezeigten `Shown` und zählt **nicht** zum Cache-Budget, solange es angezeigt wird; beim Tausch sind altes und neues Bild kurz beide da. Es wird weder vorabgeladen noch gemerkt: ein Bayer-Bild kostet beim Einsetzen das Debayer (26 MP: rund 100 ms, Release). Das Zählen im Cache und das Vorabrechnen im Prefetch sind eine Folgearbeit an `crates/session/src/{cache,library}.rs`.
+**Speicher:** Das debayerte Bild (drei Ebenen plus Pyramide, etwa das Vierfache des Mosaiks) entsteht auf zwei Wegen. Beim **Öffnen** (Dialog, Ablegen, `open_path`) und beim Einschalten von Debayer entsteht es in der angezeigten `Shown` und zählt **nicht** zum Cache-Budget, solange es angezeigt wird (beim Tausch sind altes und neues Bild kurz beide da); das kostet beim Einsetzen das Debayer (26 MP: rund 100 ms, Release). Der **Prefetch** dagegen debayert die Nachbarn, **bevor** sie in den Cache kommen (`Loaded::with_debayer`): das Bild hängt als `derived` am `Loaded`, `Shown::derive` nimmt es, statt neu zu rechnen, und `Loaded::bytes()` zählt es mit, das Budget sieht also Mosaik und Farbbild zusammen (26 MP Bayer: rund 140 MB + 420 MB je Eintrag, drei Einträge passen in die 2 GiB). Der Prefetch richtet sich nach dem Debayer-Schalter des Fensters (`Library::set_prefetch_debayer`, vom Command `set_debayer` gesetzt, Standard an): bei „aus“ werden die Nachbarn nur roh dekodiert. Es wird nur vorbereitet, was ein Muster **im Header** hat; ein vom Nutzer gewähltes Muster gilt nur für das eine Bild auf dem Schirm und wird nie auf einen Nachbarn übertragen (Regel aus SIDSHOW-12).
 
 Tests: `crates/session/src/view.rs` (`two_changes_made_from_the_same_snapshot_both_stay…`, `a_file_is_shown_with_the_state_of_the_moment_it_is_installed…`,
 `a_change_made_while_the_new_file_is_being_prepared_is_not_lost`, ein Mehr-Thread-Test).
@@ -213,16 +213,16 @@ sie wandern auch bei einem Fehler zur angefragten Datei, so lässt sich über ei
 
 **Library neben der Session:** `AppState` hält die Session (das Bild auf dem Schirm) hinter dem kurzen Mutex und die `Library` (Ordnerliste, Cache,
 Vorabladen, Vorschaubilder) daneben. Die `Library` synchronisiert sich selbst und hält ihre Sperren nie über ein Dekodieren. Ein Öffnen läuft in drei
-Schritten: `Library::scan` und `Library::load` (langsam, außerhalb jeder Sperre; `load` liefert das Bild aus dem Cache, wenn die Datei unverändert ist),
-dann die Prüfung „noch die neueste Anfrage?“ und `Library::arrive` (beides unter der Session-Sperre, als `commit` von `Session::show`) und der Tausch (Position setzen,
-Nachbarn ±1 zum Vorabladen vormerken, nur Speicherarbeit). Eine überholte Anfrage ändert deshalb weder das Bild noch die Position.
+Schritten: `Library::scan` und `Library::load` bzw. `load_browsing` (langsam, außerhalb jeder Sperre; liefert das Bild aus dem Cache, wenn die Datei unverändert ist),
+dann die Prüfung „noch die neueste Anfrage?“ und `Library::mark_shown` + `Library::arrive` (beides unter der Session-Sperre, als `commit` von `Session::show`) und der Tausch (das Bild als „auf dem Schirm“ vermerken, Position setzen,
+Nachbarn ±1 zum Vorabladen vormerken, nur Speicherarbeit). Nur ein **eingesetztes** Bild wird als „auf dem Schirm“ vermerkt und ist damit vor dem Verdrängen im Cache geschützt: ein überholtes Laden (`load` allein) ändert das nicht. Eine überholte Anfrage ändert deshalb weder das Bild noch die Position.
 
 **Cache und Vorabladen:** Der Cache hält dekodierte Bilder (Schlüssel: Pfad, HDU, Ebene und der Dateistempel: Größe, Änderungszeit und auf Unix Inode, Gerät und Änderungszeit des Inodes `ctime`, auf Windows die Erstellzeit; so fällt auch ein gleich großes Überschreiben mit zurückgesetzter Änderungszeit auf, ohne Dateiinhalt zu lesen), Standard 3 Stück und
 höchstens 2 GiB Samples; es fliegt das am längsten unbenutzte Bild, nur das Bild **auf dem Schirm** nie (andere Ebenen und HDUs derselben Datei sind gewöhnliche Einträge, ein Würfel füllt den Cache also nicht). Ein Hintergrund-Thread dekodiert die
 Nachbarn (der in Blätterrichtung zuerst) und trägt sie nur in den Cache ein, nie in die Session. Zieht der Nutzer weiter, werden nicht
 begonnene Nachbarn verworfen und ein gerade fertig werdender, der kein Ziel mehr ist, weggeworfen (ein Dekodieren lässt sich nicht
 unterbrechen). Öffnet der Nutzer eine Datei, die gerade vorgeladen wird, wartet er auf dieses Ergebnis, statt ein zweites Mal zu dekodieren.
-Ein Öffnen hat Vorrang vor Vorabladen und Vorschaubildern. Eine Datei mit kaputtem Inhalt wird mit Fehlertext und Dateistempel
+Ein Öffnen hat Vorrang vor Vorabladen und Vorschaubildern und wartet **nie** auf Hintergrundarbeit: der Prefetch nimmt zuerst den gemeinsamen Hintergrund-Platz (`bg`, höchstens ein Hintergrund-Dekodieren) und beansprucht die Datei erst dann; eine Datei, auf die ein Öffnen wartet, ist also nie hinter einem Vorschaubild-Dekodieren „reserviert“. Eine Datei mit kaputtem Inhalt wird mit Fehlertext und Dateistempel
 gemerkt; Vorabladen und Vorschaubilder lesen sie nicht erneut, ein Öffnen über `open_path` schon. Bilder, die den Cache verlassen, gibt der Vorabladen-Thread frei, nicht der Aufrufer unter der Session-Sperre.
 
 **Nur lesend:** Die Session und die Library lesen Dateien und Ordner und schreiben nie hinein; die einzige geschriebene Datei ist

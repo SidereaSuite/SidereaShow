@@ -21,6 +21,10 @@ export type CommandId =
   | "toggleInfoLine"
   | "help"
   | "about"
+  | "previous"
+  | "next"
+  | "first"
+  | "last"
   | PatternCommand;
 
 const commandIds: readonly string[] = [
@@ -36,6 +40,10 @@ const commandIds: readonly string[] = [
   "toggleInfoLine",
   "help",
   "about",
+  "previous",
+  "next",
+  "first",
+  "last",
   ...PATTERNS.map((pattern) => `debayerPattern:${pattern}`),
 ] satisfies string[];
 
@@ -49,5 +57,5 @@ export function patternOf(id: CommandId): PatternName | null {
   return id.startsWith("debayerPattern:") ? (id.slice("debayerPattern:".length) as PatternName) : null;
 }
 
-/** Whether holding the key may repeat the command: zooming yes, a switch no (a held key would flip it at key-repeat rate). */
-export const repeats = (id: CommandId): boolean => id.startsWith("zoom");
+/** Whether holding the key may repeat the command: zooming and stepping to the next or previous file yes, a switch no (a held key would flip it at key-repeat rate). */
+export const repeats = (id: CommandId): boolean => id.startsWith("zoom") || id === "next" || id === "previous";

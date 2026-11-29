@@ -203,6 +203,7 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
       </svg>
       <p class="sentence">{{ state.error.message }}</p>
       <p class="file mono">{{ state.error.file }}</p>
+      <p v-if="(state.folder?.files.length ?? 0) > 1" class="hint">Press ← or → to go on with the other files.</p>
       <button class="btn" @click="openDialog()">Open another file…</button>
     </div>
 

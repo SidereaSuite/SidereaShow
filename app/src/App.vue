@@ -11,7 +11,8 @@ import Toolbar from "./components/Toolbar.vue";
 import { parseMenuId, repeats } from "./logic/commands";
 import { commandForKey, passesTextField } from "./logic/keys";
 import { isMac } from "./logic/platform";
-import { overlayOpen, runCommand, state } from "./state";
+import { overlayOpen, runCommand, state, thumbnailReady } from "./state";
+import type { ThumbnailReadyDto } from "./types";
 
 // The panel is part of the grid: a dragged width goes in as a custom property, the default is the token --side.
 const mainStyle = computed(() => (state.panelWidth === null ? {} : { "--panel-w": `${state.panelWidth}px` }));
@@ -32,6 +33,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 let unlisten: UnlistenFn | undefined;
+let unlistenThumbnails: UnlistenFn | undefined;
 onMounted(async () => {
   window.addEventListener("keydown", onKeydown);
   try {
@@ -40,6 +42,8 @@ onMounted(async () => {
       const command = parseMenuId(event.payload);
       if (command) runCommand(command);
     });
+    // The backend makes the thumbnails of the filmstrip in the background and says when one is there.
+    unlistenThumbnails = await listen<ThumbnailReadyDto>("thumbnail-ready", (event) => thumbnailReady(event.payload));
   } catch {
     // Not running inside Tauri.
   }
@@ -47,6 +51,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
   unlisten?.();
+  unlistenThumbnails?.();
 });
 </script>
 
@@ -57,7 +62,7 @@ onBeforeUnmount(() => {
     <div class="main" :class="{ nopanel: !state.panelOpen }" :style="mainStyle">
       <div class="stage">
         <ImageView />
-        <Filmstrip :visible="false" />
+        <Filmstrip />
       </div>
       <SidePanel v-if="state.panelOpen" />
     </div>

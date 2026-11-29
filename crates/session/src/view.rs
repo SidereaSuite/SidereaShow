@@ -74,14 +74,6 @@ impl ViewState {
         }
     }
 
-    /// What a thumbnail uses: Auto on, and no debayer (a preview is not worth a full debayer of a 26 MP frame).
-    pub(crate) fn for_thumbnail() -> ViewState {
-        ViewState {
-            debayer: false,
-            ..ViewState::new(true)
-        }
-    }
-
     /// The state for the next image: what is about one image only (the choice on an already stretched one, a picked pattern) goes.
     /// Another HDU or plane of the same document keeps the picked pattern, and the choice on a stretched image when the next one is
     /// stretched too.
@@ -200,7 +192,11 @@ impl Shown {
         let source = match (pattern, previous) {
             (None, _) => Arc::clone(loaded.source()),
             (Some(p), Some(prev)) if prev.debayered == Some(p) => Arc::clone(&prev.source),
-            (Some(p), _) => Arc::new(Source::new(debayer_bilinear(loaded.image(), p))),
+            // Made ahead of time by the prefetch, or now.
+            (Some(p), _) => match loaded.debayered(p) {
+                Some(ready) => Arc::clone(ready),
+                None => Arc::new(Source::new(debayer_bilinear(loaded.image(), p))),
+            },
         };
         let auto = state.auto_for(loaded);
         let stretch = if auto {
@@ -604,6 +600,38 @@ mod tests {
 
     fn centre(session: &Session) -> Vec<f32> {
         session.pixel_at(8.5, 8.5).unwrap().raw
+    }
+
+    #[test]
+    fn a_debayered_image_made_ahead_of_time_is_the_one_that_is_shown() {
+        let dir = TempDir::new();
+        let loaded = Arc::new(
+            Loaded::load(&bayer_file(&dir, "a.fits", &[RGGB]))
+                .unwrap()
+                .with_debayer(),
+        );
+        let ready = loaded
+            .debayered(BayerPattern::Gbrg)
+            .expect("the debayered image was made");
+        let session = Session::new();
+        session.show(Arc::clone(&loaded), || true).unwrap();
+        let shown = session.snapshot().unwrap();
+        assert!(Arc::ptr_eq(&shown.source, ready), "it was made again");
+        assert_eq!(centre(&session), vec![3000.0, 2000.0, 1000.0]);
+        // Switching Debayer off shows the mosaic, on again the ready image.
+        session.set_debayer(false, None).unwrap().unwrap();
+        assert!(!Arc::ptr_eq(&session.snapshot().unwrap().source, ready));
+        session.set_debayer(true, None).unwrap().unwrap();
+        assert!(Arc::ptr_eq(&session.snapshot().unwrap().source, ready));
+    }
+
+    #[test]
+    fn a_mosaic_without_a_pattern_in_the_header_has_nothing_ready() {
+        let dir = TempDir::new();
+        let loaded = Loaded::load(&mono_file(&dir, "a.fits"))
+            .unwrap()
+            .with_debayer();
+        assert!(!loaded.has_debayered());
     }
 
     #[test]

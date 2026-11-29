@@ -64,6 +64,8 @@ pub struct ThumbEvent {
 }
 
 type Loader = dyn Fn(&Path) -> Result<Loaded, SessionError> + Send + Sync;
+/// Decodes a file for its thumbnail alone (the second argument is the long edge of the thumbnail).
+type ThumbLoader = dyn Fn(&Path, u32) -> Result<Thumb, SessionError> + Send + Sync;
 type Listener = dyn Fn(ThumbEvent) + Send + Sync;
 
 /// How often a background thread that gives way to the window looks again.
@@ -96,6 +98,7 @@ struct State {
 struct Inner {
     config: LibraryConfig,
     loader: Box<Loader>,
+    thumb_loader: Box<ThumbLoader>,
     state: Mutex<State>,
     /// Wakes the prefetch thread.
     work: Condvar,
@@ -119,6 +122,8 @@ struct Inner {
     decodes: AtomicUsize,
     closed: AtomicBool,
     prefetch_alive: AtomicBool,
+    /// The prefetch debayers the mosaics it decodes (see [`Library::set_prefetch_debayer`]).
+    prefetch_debayer: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -177,16 +182,27 @@ pub struct Library {
 
 impl Library {
     pub fn new(config: LibraryConfig) -> Library {
-        Self::with_loader(config, Box::new(Loaded::load))
+        Self::with_loaders(config, Box::new(Loaded::load), Box::new(thumbs::decode))
     }
 
     /// A library that decodes with `loader` (tests count and delay the decodes with it).
+    #[cfg(test)]
     pub(crate) fn with_loader(config: LibraryConfig, loader: Box<Loader>) -> Library {
+        Self::with_loaders(config, loader, Box::new(thumbs::decode))
+    }
+
+    /// A library that decodes windows and prefetches with `loader` and thumbnails with `thumb_loader`.
+    pub(crate) fn with_loaders(
+        config: LibraryConfig,
+        loader: Box<Loader>,
+        thumb_loader: Box<ThumbLoader>,
+    ) -> Library {
         let inner = Arc::new(Inner {
             cache: Mutex::new(Cache::new(config.cache_capacity, config.byte_budget)),
             thumbs: Mutex::new(ThumbStore::new(config.thumbnail_capacity)),
             config,
             loader,
+            thumb_loader,
             state: Mutex::new(State::default()),
             work: Condvar::new(),
             finished: Condvar::new(),
@@ -201,6 +217,7 @@ impl Library {
             decodes: AtomicUsize::new(0),
             closed: AtomicBool::new(false),
             prefetch_alive: AtomicBool::new(false),
+            prefetch_debayer: AtomicBool::new(true),
         });
         // A thread that cannot be started leaves its feature off; opening files still works.
         let worker = Arc::clone(&inner);
@@ -254,8 +271,12 @@ impl Library {
             if let Some(loaded) = lock(&inner.cache).default_of(path, &stamp, true) {
                 break loaded;
             }
+            // The decode we waited for found the file broken: browsing takes that answer instead of reading the file once more.
+            if browsing && let Some(message) = lock(&inner.errors).get(path, &stamp) {
+                return Err(SessionError::Remembered(message));
+            }
         };
-        inner.set_shown(CacheKey::of(path, &loaded, &stamp));
+        inner.note_stamp(&CacheKey::of(path, &loaded, &stamp));
         Ok(loaded)
     }
 
@@ -306,7 +327,7 @@ impl Library {
                 loaded
             }
         };
-        inner.set_shown(CacheKey::of(&path, &loaded, &stamp));
+        inner.note_stamp(&CacheKey::of(&path, &loaded, &stamp));
         Ok(loaded)
     }
 
@@ -339,7 +360,12 @@ impl Library {
             }
             None => {}
         }
-        let mut index = state.folder.iter().position(|p| same_path(p, path));
+        // An exact match first: on a case-sensitive volume `A.fits` and `a.fits` are two files.
+        let mut index = state
+            .folder
+            .iter()
+            .position(|p| p == path)
+            .or_else(|| state.folder.iter().position(|p| same_path(p, path)));
         if index.is_none() {
             // Opened by a name the listing does not have (an odd extension, a file that just appeared).
             state.folder.push(path.to_path_buf());
@@ -393,6 +419,9 @@ impl Library {
     pub fn open(&self, path: &Path) -> Result<Arc<Loaded>, SessionError> {
         let listing = Self::scan(path);
         let result = self.load(path);
+        if let Ok(loaded) = &result {
+            self.mark_shown(loaded);
+        }
         self.arrive(path, listing);
         result
     }
@@ -406,8 +435,29 @@ impl Library {
             ))
         })?;
         let result = self.load_browsing(&path);
+        if let Ok(loaded) = &result {
+            self.mark_shown(loaded);
+        }
         self.arrive(&path, None);
         result.map(|loaded| (path, loaded))
+    }
+
+    /// Whether the prefetch also debayers the mosaics it decodes. It follows the Debayer switch of the window: with Debayer on, the
+    /// neighbour of a Bayer frame is shown in colour, so its debayered image is made while the user looks at the current one; with
+    /// Debayer off the neighbours are decoded as they are. On by default, as Debayer is.
+    pub fn set_prefetch_debayer(&self, on: bool) {
+        self.inner.prefetch_debayer.store(on, Ordering::SeqCst);
+    }
+
+    /// Records that the window now shows `loaded`: only the image on screen is safe from eviction, so a load that is overtaken and
+    /// never installed must not call this. The app calls it, then [`Library::arrive`], under the lock that installs the image.
+    pub fn mark_shown(&self, loaded: &Loaded) {
+        let path = &loaded.document().path;
+        let stamp = lock(&self.inner.state).stamps.get(path).cloned();
+        let stamp = stamp.or_else(|| FileStamp::of(path).ok());
+        if let Some(stamp) = stamp {
+            lock(&self.inner.state).shown = Some(CacheKey::of(path, loaded, &stamp));
+        }
     }
 
     pub fn folder(&self) -> FolderInfo {
@@ -566,14 +616,14 @@ impl Inner {
             && self.prefetching.load(Ordering::SeqCst) == 0
     }
 
-    /// Notes which image the window shows now and when its file was read.
-    fn set_shown(&self, key: CacheKey) {
+    /// Notes when the file of a loaded image was read. This is a fact about the file, not about the screen: which image is shown is
+    /// [`Library::mark_shown`].
+    fn note_stamp(&self, key: &CacheKey) {
         let mut state = lock(&self.state);
         if state.stamps.len() >= STAMPS_KEPT && !state.stamps.contains_key(&key.path) {
             state.stamps.clear();
         }
         state.stamps.insert(key.path.clone(), key.stamp.clone());
-        state.shown = Some(key);
     }
 
     /// Hands images that left the cache to the prefetch thread to free, so the caller (which may hold the window's session lock)
@@ -630,7 +680,18 @@ impl Inner {
         explicit: bool,
     ) -> Result<Arc<Loaded>, SessionError> {
         self.decodes.fetch_add(1, Ordering::SeqCst);
-        let result = (self.loader)(path).map(Arc::new);
+        // A prefetch also makes the debayered image, here and not on a later open: it runs in the background while the window is idle,
+        // and the cache counts the image with it.
+        let debayer = !explicit && self.prefetch_debayer.load(Ordering::SeqCst);
+        let result = (self.loader)(path)
+            .map(|loaded| {
+                if debayer {
+                    loaded.with_debayer()
+                } else {
+                    loaded
+                }
+            })
+            .map(Arc::new);
         match &result {
             Ok(loaded) => {
                 lock(&self.errors).remove(path, stamp);
@@ -712,7 +773,10 @@ impl Inner {
     }
 
     fn prefetch_one(&self, path: &Path) {
-        // The user may have moved on while this waited in the queue.
+        // A thumbnail decode in progress goes first (one background decode at a time). The slot is taken before the file is claimed:
+        // a claimed file is one an open of it would wait for, and an open must never wait for background work.
+        let _bg = lock(&self.bg);
+        // The user may have moved on while this waited in the queue or for the slot.
         if !self.is_target(path) {
             return;
         }
@@ -726,11 +790,7 @@ impl Inner {
         let Some(claim) = self.claim(path, &stamp, false) else {
             return;
         };
-        // A thumbnail decode in progress goes first (one background decode at a time); the target may be gone by then.
-        let _bg = lock(&self.bg);
-        if self.is_target(path) {
-            let _ = self.decode(path, &stamp, false);
-        }
+        let _ = self.decode(path, &stamp, false);
         drop(claim);
     }
 
@@ -801,8 +861,7 @@ impl Inner {
         // One background decode at a time, and the image is gone again when this returns.
         let _bg = lock(&self.bg);
         self.decodes.fetch_add(1, Ordering::SeqCst);
-        let loaded = Arc::new((self.loader)(path)?);
-        thumbs::render(&loaded, self.config.thumbnail_edge)
+        (self.thumb_loader)(path, self.config.thumbnail_edge)
     }
 
     fn notify(&self, path: &Path, failed: bool) {
@@ -829,6 +888,7 @@ impl Inner {
 mod tests {
     use super::*;
     use crate::testutil::{SIMPLE, TempDir, broken_fits, cube_fits, hdu, u16_fits};
+    use show_core::ViewRequest;
     use std::sync::atomic::AtomicBool;
 
     const WAIT: Duration = Duration::from_secs(20);
@@ -889,21 +949,34 @@ mod tests {
             })
         }
 
+        /// Records the call and holds it back while its file is the gated one.
+        fn enter(&self, path: &Path) {
+            lock(&self.calls).push(path.to_path_buf());
+            if lock(&self.gated).as_deref() == Some(path) {
+                self.entered.store(true, Ordering::SeqCst);
+                let mut open = lock(&self.open);
+                while !*open {
+                    open = self
+                        .opened
+                        .wait(open)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            }
+        }
+
         fn loader(self: &Arc<Self>) -> Box<Loader> {
             let probe = Arc::clone(self);
             Box::new(move |path| {
-                lock(&probe.calls).push(path.to_path_buf());
-                if lock(&probe.gated).as_deref() == Some(path) {
-                    probe.entered.store(true, Ordering::SeqCst);
-                    let mut open = lock(&probe.open);
-                    while !*open {
-                        open = probe
-                            .opened
-                            .wait(open)
-                            .unwrap_or_else(PoisonError::into_inner);
-                    }
-                }
+                probe.enter(path);
                 Loaded::load(path)
+            })
+        }
+
+        fn thumb_loader(self: &Arc<Self>) -> Box<ThumbLoader> {
+            let probe = Arc::clone(self);
+            Box::new(move |path, edge| {
+                probe.enter(path);
+                thumbs::decode(path, edge)
             })
         }
 
@@ -1517,6 +1590,71 @@ mod tests {
         assert!(took < Duration::from_millis(150), "next took {took:?}");
     }
 
+    /// The whole step of the arrow keys on real 26 MP master flats (Bayer GBRG, 6248 x 4176): the library hands over the prefetched
+    /// image, the session shows it (debayered, stretched) and the window's tile is drawn at 1600 x 1000. Prints the timings; they
+    /// are the numbers in `docs/rendering.md`. Skipped without `SIDEREA_SHOW_SAMPLES`.
+    #[test]
+    fn with_real_samples_a_step_with_the_prefetch_takes_under_150_ms_in_colour() {
+        let Some(folder) = std::env::var_os("SIDEREA_SHOW_SAMPLES") else {
+            eprintln!("SIDEREA_SHOW_SAMPLES is not set: skipping");
+            return;
+        };
+        let Some(files) = Library::scan(&PathBuf::from(folder).join("x.fits")) else {
+            return;
+        };
+        let flats: Vec<&PathBuf> = files
+            .iter()
+            .filter(|p| p.to_string_lossy().contains("CL-FILTER"))
+            .collect();
+        if flats.len() < 4 {
+            eprintln!("fewer than four master flats among the samples: skipping");
+            return;
+        }
+        let library = Library::new(config());
+        let session = crate::Session::new();
+        let request = ViewRequest {
+            x0: 0.0,
+            y0: 0.0,
+            scale: 1600.0 / 6248.0,
+            out_w: 1600,
+            out_h: 1000,
+            channel: show_core::ChannelView::Rgb,
+        };
+        let first = Instant::now();
+        let loaded = library.open(flats[0]).unwrap();
+        session.show(loaded, || true).unwrap();
+        session.render(&request).unwrap();
+        eprintln!("cold open, shown and drawn: {:?}", first.elapsed());
+        let index = files.iter().position(|p| p == flats[0]).unwrap();
+        // Forward three times, then back twice: each step waits for the prefetch of the neighbours first, as a user who looks
+        // at each frame for a moment does.
+        let mut worst = Duration::ZERO;
+        for target in [index + 1, index + 2, index + 3, index + 2, index + 1] {
+            assert!(library.wait_prefetch_idle(Duration::from_secs(300)));
+            let step = Instant::now();
+            let (_, loaded) = library.open_index(target).unwrap();
+            let handed = step.elapsed();
+            let shown = session.show(loaded, || true).unwrap();
+            let installed = step.elapsed();
+            let drawn = shown.render(&request).unwrap();
+            let total = step.elapsed();
+            eprintln!(
+                "step to {target}: handed over {handed:?}, installed {installed:?}, drawn {total:?} ({} bytes)",
+                drawn.len()
+            );
+            // A decode would take hundreds of milliseconds: the image came from the cache.
+            assert!(
+                handed < Duration::from_millis(50),
+                "handing over took {handed:?}"
+            );
+            worst = worst.max(total);
+        }
+        assert!(
+            worst < Duration::from_millis(150),
+            "the slowest step took {worst:?}"
+        );
+    }
+
     // ---- fix round 1 -------------------------------------------------------------------------------------------------
 
     #[test]
@@ -1619,6 +1757,8 @@ mod tests {
         let first = library.open(&path).unwrap();
         assert_eq!(first_sample(&first), 100.0);
         let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        // Linux stamps inodes with a coarse clock (one tick, a few milliseconds before kernel 6.13): the rewrite needs a tick of its own.
+        std::thread::sleep(Duration::from_millis(30));
         std::fs::write(&path, u16_fits(8, 8, |_, _| 200)).unwrap();
         std::fs::OpenOptions::new()
             .write(true)
@@ -1650,7 +1790,7 @@ mod tests {
         let dir = TempDir::new();
         let files = make_folder(&dir, 6);
         let probe = Probe::new(Some(files[4].clone()));
-        let library = Library::with_loader(config(), probe.loader());
+        let library = Library::with_loaders(config(), probe.loader(), probe.thumb_loader());
         library.open(&files[1]).unwrap();
         assert!(library.wait_prefetch_idle(WAIT));
         // The thumbnail thread starts decoding file 4 and is held inside the decoder.
@@ -1678,7 +1818,7 @@ mod tests {
         let in_a = make_folder(&a, 6);
         let in_b = make_folder(&b, 2);
         let probe = Probe::new(Some(in_a[0].clone()));
-        let library = Library::with_loader(no_prefetch(), probe.loader());
+        let library = Library::with_loaders(no_prefetch(), probe.loader(), probe.thumb_loader());
         library.open(&in_a[3]).unwrap();
         library.request_thumbnails(0..6, generation(&library));
         probe.wait_entered();
@@ -1699,7 +1839,11 @@ mod tests {
         let dir = TempDir::new();
         let files = make_folder(&dir, 3);
         let probe = Probe::new(Some(files[2].clone()));
-        let library = Arc::new(Library::with_loader(no_prefetch(), probe.loader()));
+        let library = Arc::new(Library::with_loaders(
+            no_prefetch(),
+            probe.loader(),
+            probe.thumb_loader(),
+        ));
         library.arrive(&files[0], Library::scan(&files[0]));
         let loading = {
             let library = Arc::clone(&library);
@@ -1845,6 +1989,189 @@ mod tests {
             wait_until(WAIT, || first.upgrade().is_none()),
             "the evicted image is still alive"
         );
+    }
+
+    // ---- SIDSHOW-10 re-review: what the window shows, and who waits for whom -----------------------------------------------
+
+    #[test]
+    fn a_load_that_is_never_installed_does_not_take_the_protection_of_the_image_on_screen() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 4);
+        let probe = Probe::new(Some(files[0].clone()));
+        let two = LibraryConfig {
+            cache_capacity: 2,
+            ..no_prefetch()
+        };
+        let library = Arc::new(Library::with_loader(two, probe.loader()));
+        // A slow open of file 0 is overtaken by file 1, which is installed.
+        let slow = {
+            let library = Arc::clone(&library);
+            let target = files[0].clone();
+            std::thread::spawn(move || library.load(&target).map(|l| width(&l)))
+        };
+        probe.wait_entered();
+        let on_screen = library.load(&files[1]).unwrap();
+        library.mark_shown(&on_screen);
+        library.arrive(&files[1], Library::scan(&files[1]));
+        probe.release();
+        // The slow one finishes and is rejected by the caller: it is not installed.
+        slow.join().unwrap().unwrap();
+        // The next load needs room: it must be the rejected image that goes, not the one on screen.
+        library.load(&files[2]).unwrap();
+        assert!(
+            library.is_cached(&files[1]),
+            "the image on screen was evicted"
+        );
+    }
+
+    #[test]
+    fn an_open_never_waits_behind_a_thumbnail_decode_for_a_file_the_prefetch_has_picked() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 6);
+        let probe = Probe::new(Some(files[5].clone()));
+        let library = Arc::new(Library::with_loaders(
+            config(),
+            probe.loader(),
+            probe.thumb_loader(),
+        ));
+        library.open(&files[1]).unwrap();
+        assert!(library.wait_prefetch_idle(WAIT));
+        // The thumbnail thread is inside a decode and holds the background slot.
+        library.request_thumbnails(5..6, generation(&library));
+        probe.wait_entered();
+        // Moving on makes file 3 a prefetch target; the prefetch has to wait for the slot.
+        library.open(&files[2]).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        // Now the user opens that very file: it must not wait for the thumbnail, nor for a prefetch that has not started.
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let opening = {
+            let library = Arc::clone(&library);
+            let target = files[3].clone();
+            std::thread::spawn(move || {
+                let _ = sender.send(library.load(&target).map(|l| width(&l)));
+            })
+        };
+        let answered = receiver.recv_timeout(Duration::from_secs(3));
+        probe.release();
+        opening.join().unwrap();
+        assert_eq!(
+            answered
+                .expect("the open waited behind the thumbnail")
+                .unwrap(),
+            23
+        );
+    }
+
+    // ---- SIDSHOW-14: debayer ahead of time ---------------------------------------------------------------------------------
+
+    const RGGB: &str = "BAYERPAT= 'RGGB    '";
+
+    /// `count` colour-camera frames `bayer_00.fits` ...: red sites 3000, green 2000, blue 1000.
+    fn make_bayer_folder(dir: &TempDir, count: usize) -> Vec<PathBuf> {
+        (0..count)
+            .map(|i| {
+                dir.write(
+                    &format!("bayer_{i:02}.fits"),
+                    &crate::testutil::u16_fits_with(
+                        32,
+                        32,
+                        |x, y| match (x % 2, y % 2) {
+                            (0, 0) => 3000,
+                            (1, 1) => 1000,
+                            _ => 2000,
+                        },
+                        &[RGGB],
+                    ),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_prefetch_debayers_a_bayer_neighbour_ahead_of_time() {
+        let dir = TempDir::new();
+        let files = make_bayer_folder(&dir, 4);
+        let library = Library::new(config());
+        let shown = library.open(&files[1]).unwrap();
+        assert!(
+            !shown.has_debayered(),
+            "an open shows the mosaic as decoded"
+        );
+        assert!(library.wait_prefetch_idle(WAIT));
+        assert!(library.load(&files[2]).unwrap().has_debayered());
+        assert!(library.load(&files[0]).unwrap().has_debayered());
+    }
+
+    #[test]
+    fn with_debayer_off_the_prefetch_keeps_the_raw_mosaic() {
+        let dir = TempDir::new();
+        let files = make_bayer_folder(&dir, 3);
+        let library = Library::new(config());
+        library.set_prefetch_debayer(false);
+        library.open(&files[1]).unwrap();
+        assert!(library.wait_prefetch_idle(WAIT));
+        assert!(library.is_cached(&files[2]));
+        assert!(!library.load(&files[2]).unwrap().has_debayered());
+    }
+
+    #[test]
+    fn a_mono_neighbour_is_not_debayered() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 3);
+        let library = Library::new(config());
+        library.open(&files[1]).unwrap();
+        assert!(library.wait_prefetch_idle(WAIT));
+        assert!(!library.load(&files[2]).unwrap().has_debayered());
+    }
+
+    #[test]
+    fn the_debayered_image_counts_in_the_cache_budget() {
+        let dir = TempDir::new();
+        let files = make_bayer_folder(&dir, 3);
+        let plain = Loaded::load(&files[0]).unwrap();
+        let with = Loaded::load(&files[0]).unwrap().with_debayer();
+        assert!(
+            with.bytes() > plain.bytes() * 3,
+            "three planes and their levels come on top of the mosaic"
+        );
+
+        // Room for the shown mosaic and one more mosaic, but not for a mosaic with its debayered image.
+        let tight = LibraryConfig {
+            byte_budget: plain.bytes() * 2 + plain.bytes() / 2,
+            cache_capacity: 10,
+            ..config()
+        };
+        let library = Library::new(tight);
+        library.open(&files[1]).unwrap();
+        assert!(library.wait_prefetch_idle(WAIT));
+        assert!(
+            !library.is_cached(&files[2]),
+            "a prefetch that does not fit with its debayered image is not kept"
+        );
+        // Without the debayered image the same neighbour fits.
+        library.set_prefetch_debayer(false);
+        library.open(&files[0]).unwrap();
+        assert!(library.wait_prefetch_idle(WAIT));
+        assert!(library.is_cached(&files[1]));
+        let (_, bytes) = library.cache_usage();
+        assert!(bytes <= plain.bytes() * 3, "counted {bytes}");
+    }
+
+    #[test]
+    fn the_cache_counts_what_a_prefetched_mosaic_really_holds() {
+        let dir = TempDir::new();
+        let files = make_bayer_folder(&dir, 3);
+        let library = Library::new(config());
+        let shown = library.open(&files[1]).unwrap();
+        assert!(library.wait_prefetch_idle(WAIT));
+        let neighbour = library.load(&files[2]).unwrap();
+        let (count, bytes) = library.cache_usage();
+        assert_eq!(count, 3);
+        assert!(
+            bytes >= shown.bytes() + neighbour.bytes(),
+            "{bytes} < the images it holds"
+        );
+        assert!(neighbour.bytes() > shown.bytes());
     }
 
     #[test]

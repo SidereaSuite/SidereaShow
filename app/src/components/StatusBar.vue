@@ -20,6 +20,7 @@ const hover = computed(() => state.hover);
       <span>{{ formatZoom(state.view.scale) }}</span>
     </template>
     <span v-else class="idle">No image</span>
+    <span v-if="state.notice" class="notice" :title="state.notice">{{ state.notice }}</span>
   </footer>
 </template>
 
@@ -46,6 +47,12 @@ const hover = computed(() => state.hover);
 }
 .problem {
   color: var(--danger);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.notice {
+  margin-left: auto;
+  color: var(--warning);
   overflow: hidden;
   text-overflow: ellipsis;
 }

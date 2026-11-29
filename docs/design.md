@@ -94,7 +94,13 @@ Von links: **Open** (Icon + Text), Dateiname (gekürzt in der Mitte, Tooltip mit
 - Kacheln 72 × 72 (Bild eingepasst, `--canvas`-Hintergrund, `--r`), 8 px Abstand, darunter der Dateiname (`--fs-xs`, `--muted`, eine Zeile,
   Mitte gekürzt). Die aktuelle Datei: 2-px-Rahmen `--accent`, Name in `--text`. Rechts „12 / 48“.
 - Scrollt mit, sodass die aktuelle Kachel sichtbar bleibt. Noch nicht berechnete Vorschau: `--raised`-Fläche mit Dateiendung.
-- Klick öffnet; ←/→ funktionieren auch, wenn der Fokus im Filmstreifen liegt.
+- Klick öffnet; ←/→ (und Home/End) funktionieren auch, wenn der Fokus im Filmstreifen liegt; kein Umbrechen an den Enden.
+- Die Kacheln sind virtualisiert: nur die im Fenster (mit Rand) gibt es als Elemente, nur für sie werden Vorschaubilder erbeten. Kein Scrollbalken
+  (Mausrad und Tasten scrollen), damit die 96 px reichen. Datei ohne lesbares Bild: Warnzeichen in `--danger` auf der `--raised`-Fläche.
+- Rechts bleibt „12 / 48“ stehen (scrollt nicht mit) mit einem Chevron-Knopf: er klappt den Streifen auf eine `--h-row` hohe Leiste (nur Position
+  und Knopf) zusammen; die Wahl steht in `settings.json` (`filmstripOpen`). Fehlerzustand im Bild nennt ←/→, wenn der Ordner weitere Dateien hat.
+- Beim Blättern bleibt die Ansicht (Zoom, Ausschnitt) stehen, wenn das nächste Bild dieselbe Größe hat; sonst Fit.
+- Eine Meldung, die kein Bildfehler ist (Einstellungen ließen sich nicht speichern), steht für 8 s rechts in der Statusleiste in `--warning`.
 
 ## Vollbild-Präsentation
 

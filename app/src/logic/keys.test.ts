@@ -22,6 +22,34 @@ describe("commandForKey", () => {
     expect(commandForKey(key("P", { shiftKey: true }), true)).toBe("togglePanel");
   });
 
+  it("browses the folder with the arrow keys, Home and End, on every platform", () => {
+    for (const mac of [false, true]) {
+      expect(commandForKey(key("ArrowLeft"), mac)).toBe("previous");
+      expect(commandForKey(key("ArrowRight"), mac)).toBe("next");
+      expect(commandForKey(key("Home"), mac)).toBe("first");
+      expect(commandForKey(key("End"), mac)).toBe("last");
+    }
+  });
+
+  it("leaves the arrow keys with a modifier to the system and to the controls that use them", () => {
+    for (const mods of [{ shiftKey: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true }] as Partial<KeyInput>[]) {
+      expect(commandForKey(key("ArrowRight", mods), false)).toBeNull();
+      expect(commandForKey(key("Home", mods), true)).toBeNull();
+    }
+  });
+
+  it("lets a held arrow key repeat, so a long press goes through the folder", () => {
+    expect(repeats("next")).toBe(true);
+    expect(repeats("previous")).toBe(true);
+    expect(repeats("first")).toBe(false);
+    expect(repeats("last")).toBe(false);
+  });
+
+  it("knows the browsing commands by their menu ids", () => {
+    expect(parseMenuId("next")).toBe("next");
+    expect(parseMenuId("last")).toBe("last");
+  });
+
   it("opens the help with F1 or a question mark, on every platform", () => {
     expect(commandForKey(key("F1"), false)).toBe("help");
     expect(commandForKey(key("F1"), true)).toBe("help");

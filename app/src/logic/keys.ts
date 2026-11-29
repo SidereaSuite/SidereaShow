@@ -1,7 +1,7 @@
 // The keys of the window (the native menu of the Mac has the same commands, see commands.ts).
 //
 //   Cmd/Ctrl+O  open     0  fit     1  100 %     + / −  zoom     A  Auto     L  Linked     D  Debayer     P  panel     I  info line
-//   F1 or ?  help
+//   F1 or ?  help     ← / →  previous and next file of the folder     Home / End  first and last file
 //
 // Tab is not a command: it moves the keyboard focus, so the image area is no focus trap (docs/design.md).
 //
@@ -26,6 +26,11 @@ export function commandForKey(event: KeyInput, mac: boolean): CommandId | null {
   // Ctrl on the Mac is no shortcut key of the app; Cmd on Windows and Linux does not exist.
   if (event.metaKey || (mac && event.ctrlKey)) return null;
   const key = event.key;
+  // Browsing takes no modifier: Shift, Ctrl and Cmd belong to the system and to the controls that use the arrows themselves.
+  if (!event.shiftKey && !event.ctrlKey) {
+    const step = browseCommand(key);
+    if (step) return step;
+  }
   if (event.ctrlKey) {
     if (key.toLowerCase() === "o" && !event.shiftKey) return "open";
     return zoomCommand(key);
@@ -46,6 +51,21 @@ export function commandForKey(event: KeyInput, mac: boolean): CommandId | null {
       return "help";
     default:
       return zoomCommand(key);
+  }
+}
+
+function browseCommand(key: string): CommandId | null {
+  switch (key) {
+    case "ArrowLeft":
+      return "previous";
+    case "ArrowRight":
+      return "next";
+    case "Home":
+      return "first";
+    case "End":
+      return "last";
+    default:
+      return null;
   }
 }
 

@@ -27,7 +27,9 @@ pub use settings::{SETTINGS_FILE, Settings};
 pub use thumbs::{Thumb, ThumbStatus};
 pub use view::{DebayerInfo, HistogramKind, Session, Shown, ViewInfo, ViewState};
 
-use show_core::{BayerPattern, Image, RenderError, SampleKind, StretchMode, default_params};
+use show_core::{
+    BayerPattern, Image, RenderError, SampleKind, StretchMode, debayer_bilinear, default_params,
+};
 use show_io::{Document, HduKind};
 use view::Source;
 
@@ -74,6 +76,14 @@ pub struct Loaded {
     stretched: bool,
     /// The header says the frame comes from a colour camera (`BAYERPAT`, or a pattern the reader understood).
     bayer_hint: bool,
+    /// The debayered image, when it was made ahead of time (the prefetch does that while the user looks at another file).
+    derived: Option<Derived>,
+}
+
+/// The debayered image of a mosaic and the pattern it was made with.
+struct Derived {
+    pattern: BayerPattern,
+    source: Arc<Source>,
 }
 
 impl std::fmt::Debug for Loaded {
@@ -132,7 +142,39 @@ impl Loaded {
             source: Arc::new(source),
             stretched,
             bayer_hint,
+            derived: None,
         })
+    }
+
+    /// Makes the debayered image now, so that showing this image later costs no debayer (the prefetch calls this for the neighbours
+    /// while the user looks at another file). Only a single-plane image with a pattern in the file can be prepared: a pattern the user
+    /// picks belongs to one image on screen and is never carried over to another file. The image counts in [`Loaded::bytes`].
+    #[must_use]
+    pub fn with_debayer(mut self) -> Loaded {
+        let image = self.image();
+        if self.derived.is_none()
+            && image.planes.len() == 1
+            && let Some(pattern) = image.cfa
+        {
+            let source = Source::new(debayer_bilinear(image, pattern));
+            self.derived = Some(Derived {
+                pattern,
+                source: Arc::new(source),
+            });
+        }
+        self
+    }
+
+    pub(crate) fn debayered(&self, pattern: BayerPattern) -> Option<&Arc<Source>> {
+        self.derived
+            .as_ref()
+            .filter(|d| d.pattern == pattern)
+            .map(|d| &d.source)
+    }
+
+    /// Whether the debayered image was made ahead of time.
+    pub fn has_debayered(&self) -> bool {
+        self.derived.is_some()
     }
 
     /// Both are images of the same opened document (another HDU or plane of one file).
@@ -148,9 +190,14 @@ impl Loaded {
         &self.doc
     }
 
-    /// Bytes of sample data this image holds (level 0 and the coarser pyramid levels); what the cache counts against its budget.
+    /// Bytes of sample data this image holds (level 0 and the coarser pyramid levels, and the debayered image if one was made ahead of
+    /// time); what the cache counts against its budget.
     pub fn bytes(&self) -> usize {
         self.source.pyramid().bytes()
+            + self
+                .derived
+                .as_ref()
+                .map_or(0, |d| d.source.pyramid().bytes())
     }
 
     /// The image as the file holds it (a Bayer frame is still a mosaic here).

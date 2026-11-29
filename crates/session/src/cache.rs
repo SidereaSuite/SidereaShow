@@ -14,8 +14,10 @@ use crate::{Loaded, first_image_hdu};
 ///
 /// Size and mtime alone miss a new file of the same length whose mtime is equal: capture tools that overwrite one name, `cp -p` /
 /// `rsync -t`, and FAT/exFAT cards with a 2 s mtime resolution. So the stamp adds, on Unix, inode, device and the change time
-/// (`ctime`, which a program cannot set and which moves with every write or replace); on Windows the creation time (a replaced
-/// file is a new file). All of it comes from the one `metadata()` call that reads the size; no file content is read.
+/// (`ctime`, which a program cannot set and which moves with every write or replace, also with a metadata-only change such as an
+/// extended attribute, which only costs one more decode); on Windows the creation time. That one is weaker: NTFS gives a file that
+/// is created or renamed onto a name just freed the old creation time (file system tunneling), so on Windows only size and mtime
+/// do the work until the file index or change time is added. All of it comes from the one `metadata()` call that reads the size; no file content is read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FileStamp {
     mtime: Option<SystemTime>,
@@ -377,6 +379,8 @@ mod tests {
         let path = dir.write("a.fits", &[1_u8; 4096]);
         let before = FileStamp::of(&path).unwrap();
         let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        // Linux stamps inodes with a coarse clock (one tick, a few milliseconds before kernel 6.13): the rewrite needs a tick of its own.
+        std::thread::sleep(std::time::Duration::from_millis(30));
         std::fs::write(&path, [2_u8; 4096]).unwrap();
         std::fs::OpenOptions::new()
             .write(true)

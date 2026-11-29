@@ -146,10 +146,15 @@ fn install(
     loaded: Result<Arc<Loaded>, SessionError>,
     arrive: impl FnOnce(&Library),
 ) -> CommandResult<DocumentDto> {
-    // The check and the install happen under the same lock that the newer request would install under.
+    // The check and the install happen under the same lock that the newer request would install under. Only an image that is really
+    // installed becomes "the image on screen" of the library (the one the cache never drops).
+    let on_screen = loaded.as_ref().ok().map(Arc::clone);
     let check = || {
         let wanted = !state.loads.is_superseded(epoch, id);
         if wanted {
+            if let Some(loaded) = &on_screen {
+                state.library.mark_shown(loaded);
+            }
             arrive(&state.library);
         }
         wanted
@@ -213,7 +218,8 @@ async fn open_index(
         let path = state.library.path_at(index).ok_or_else(|| {
             CommandError("There is no file at that position of the folder.".to_owned())
         })?;
-        let loaded = state.library.load(&path);
+        // Browsing: a file already found broken answers with its error at once instead of being read again.
+        let loaded = state.library.load_browsing(&path);
         install(&state, epoch, request_id, loaded, |library| {
             library.arrive(&path, None);
         })
@@ -412,6 +418,8 @@ async fn set_debayer(
     state: Shared<'_>,
 ) -> CommandResult<ViewStateDto> {
     let pattern = pattern.as_deref().map(parse_pattern).transpose()?;
+    // The neighbours are prepared the way the window will show them.
+    state.library.set_prefetch_debayer(enabled);
     change_view(state, move |session| session.set_debayer(enabled, pattern)).await
 }
 

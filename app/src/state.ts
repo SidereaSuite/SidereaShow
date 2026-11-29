@@ -6,11 +6,12 @@ import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { patternOf, type CommandId } from "./logic/commands";
 import { movePinned, shiftPinned, togglePinned, uniquePins } from "./logic/header";
+import { farthest, isCurrentGeneration, missing, stepTarget, type Step } from "./logic/filmstrip";
 import { createCoalescer, createLatest } from "./logic/latest";
 import { clampPanelWidth, panelWidthFromSetting, panelWidthToSetting } from "./logic/panel";
 import { createViewControl, optimisticDebayer } from "./logic/viewChange";
 import { actualSize, clampPan, fitView, imagePixel, zoomAt, type Size, type View } from "./logic/viewport";
-import type { ChannelName, DocumentDto, HeaderDto, PatternName, PixelDto, SettingsDto, ViewStateDto } from "./types";
+import type { ChannelName, DocumentDto, FolderDto, HeaderDto, PatternName, PixelDto, SettingsDto, ThumbnailReadyDto, ViewStateDto } from "./types";
 
 // Panel open and width live in settings.json of the app config folder (see "settings" below); only the folded sections stay here.
 const STORE_SECTIONS = "show.panel.sections";
@@ -46,6 +47,9 @@ function rememberedSections(): { stretch: boolean; header: boolean } {
   }
   return { stretch: true, header: true };
 }
+
+/** What the filmstrip knows of a thumbnail that is not pending: the pixels, or that the file could not be read. */
+export type ThumbEntry = { state: "failed" } | { state: "ready"; width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer> };
 
 export interface HoverPixel {
   x: number;
@@ -89,6 +93,14 @@ export const state = reactive({
   helpOpen: false,
   /** The About dialog is open (the App menu of the Mac, or the About button of the help). */
   aboutOpen: false,
+  /** The files of the folder of the open file and the position of the current one; null before the first file. */
+  folder: null as FolderDto | null,
+  /** The thumbnails the window holds, by index into `folder.files` (only for the generation of `folder`). */
+  thumbs: {} as Record<number, ThumbEntry>,
+  /** The filmstrip is unfolded (settings.json: `filmstripOpen`). */
+  filmstripOpen: true,
+  /** A short message that goes away by itself (a settings file that could not be written); it is no error of the image. */
+  notice: null as string | null,
 });
 
 const imageSize = (): Size | null => (state.doc ? { w: state.doc.image.width, h: state.doc.image.height } : null);
@@ -227,23 +239,170 @@ const loads = createLatest();
 export async function openFile(path: string): Promise<void> {
   const token = loads.next();
   state.loading = true;
+  browsingTo = null;
   try {
     const doc = await api.openPath(path, token);
     if (!loads.isCurrent(token)) return;
     showDocument(doc, doc.path === state.doc?.path);
+    void refreshFolder();
   } catch (error) {
     const message = api.errorText(error);
     if (!loads.isCurrent(token) || message === api.SUPERSEDED) return;
-    state.error = { message, file: baseName(path) };
-    state.doc = null;
-    headers.next();
-    state.header = null;
-    state.hover = null;
-    state.imageGeneration += 1;
-    void showTitle();
+    showFailure(message, baseName(path));
+    // The backend moved to the folder of this file all the same, so browsing goes on from here.
+    void refreshFolder();
   } finally {
     if (loads.isCurrent(token)) state.loading = false;
   }
+}
+
+/** The error state of the image area. The session may still hold the previous image, the window shows none. */
+function showFailure(message: string, file: string): void {
+  state.error = { message, file };
+  state.doc = null;
+  headers.next();
+  state.header = null;
+  state.hover = null;
+  state.imageGeneration += 1;
+  void showTitle();
+}
+
+// ---- folder and filmstrip ----------------------------------------------------------------------------------------------
+
+/** Most thumbnails the window holds; the ones farthest from the current file go first. */
+const THUMBS_KEPT = 400;
+
+/** The indices of the folder (this generation) that have been asked for; a tile asks only once. */
+let requested = new Set<number>();
+/** The position of a file that is being opened from the folder: until it is there, a folder read must not move the position back. */
+let browsingTo: number | null = null;
+/** The newest `folder` read; an older answer is dropped. */
+const folderReads = createLatest();
+
+/** Reads the folder of the open file. Another generation means another list: the thumbnails of the old one are dropped. */
+export async function refreshFolder(): Promise<void> {
+  const token = folderReads.next();
+  try {
+    const folder = await api.folder();
+    if (!folderReads.isCurrent(token)) return;
+    if (folder.folderGen !== state.folder?.folderGen) {
+      state.thumbs = {};
+      requested = new Set();
+    }
+    // The list of a big folder is read-only data: no reason to make it deeply reactive.
+    state.folder = { ...folder, index: browsingTo ?? folder.index, files: markRaw(folder.files) };
+  } catch {
+    // Not running inside Tauri: no folder, no filmstrip.
+  }
+}
+
+/** The file at `index` of the folder. The position moves at once (the strip shows it, the next key press goes on from it); the file follows. */
+async function openIndex(index: number): Promise<void> {
+  const folder = state.folder;
+  const entry = folder?.files[index];
+  if (!folder || !entry) return;
+  const token = loads.next();
+  state.loading = true;
+  folder.index = index;
+  browsingTo = index;
+  try {
+    const doc = await api.openIndex(index, token);
+    // Frames of one night have one size: the view (zoom, position) stays, so a star can be followed from frame to frame.
+    if (loads.isCurrent(token)) showDocument(doc, true);
+  } catch (error) {
+    const message = api.errorText(error);
+    if (!loads.isCurrent(token) || message === api.SUPERSEDED) return;
+    // The backend moved to this file although it could not show it: the position stays, and the next key goes on from here.
+    showFailure(message, entry.fileName);
+  } finally {
+    if (loads.isCurrent(token)) {
+      state.loading = false;
+      browsingTo = null;
+    }
+  }
+}
+
+/** Opens the file of a tile of the filmstrip (a click). */
+export const openFolderFile = (index: number): Promise<void> => openIndex(index);
+
+/** The files before and after the current one (the arrow keys, Home and End); nothing happens at the ends. */
+function browse(step: Step): void {
+  const folder = state.folder;
+  if (!folder) return;
+  const target = stepTarget(step, folder.index, folder.files.length);
+  if (target !== null) void openIndex(target);
+}
+
+/** Asks for the thumbnails of the tiles `[start, end)`: the ones the backend may have made already are read, the others are asked for. */
+export function requestThumbnailRange(start: number, end: number): void {
+  const folder = state.folder;
+  if (!folder) return;
+  const gen = folder.folderGen;
+  const wanted = missing(Math.max(0, start), Math.min(end, folder.files.length), (i) => state.thumbs[i] !== undefined || requested.has(i));
+  const first = wanted[0];
+  const last = wanted[wanted.length - 1];
+  if (first === undefined || last === undefined) return;
+  for (const i of wanted) requested.add(i);
+  api
+    .requestThumbnails(first, last + 1, gen)
+    .then(() => {
+      // What the backend had made before is not announced again: read it now. The rest comes with `thumbnail-ready`.
+      if (state.folder?.folderGen === gen) for (const i of wanted) void takeThumbnail(i, gen);
+    })
+    .catch((error) => {
+      // Not asked after all: the next scroll may ask again.
+      for (const i of wanted) requested.delete(i);
+      folderChanged(error);
+    });
+}
+
+/** The backend refused a call for a folder generation that is gone: read the folder again. */
+function folderChanged(error: unknown): void {
+  if (api.errorText(error) === api.SUPERSEDED) void refreshFolder();
+}
+
+/** Reads one thumbnail from the backend. Pending stays unknown (the event follows); an answer for a folder that has changed meanwhile is dropped. */
+async function takeThumbnail(index: number, gen: number): Promise<void> {
+  try {
+    const thumb = await api.thumbnail(index, gen);
+    if (state.folder?.folderGen !== gen || thumb.state === "pending" || state.thumbs[index]?.state === "ready") return;
+    state.thumbs[index] = thumb.state === "failed" ? { state: "failed" } : markRaw({ state: "ready", width: thumb.width, height: thumb.height, rgba: thumb.rgba });
+    letGoOfFarThumbnails();
+  } catch (error) {
+    folderChanged(error);
+  }
+}
+
+/** The event `thumbnail-ready`: a thumbnail of the folder generation the window knows is made, or failed. */
+export function thumbnailReady(event: ThumbnailReadyDto): void {
+  const folder = state.folder;
+  if (!folder || !isCurrentGeneration(event.folderGen, folder.folderGen) || event.index < 0 || event.index >= folder.files.length) return;
+  if (event.failed) state.thumbs[event.index] = { state: "failed" };
+  else void takeThumbnail(event.index, folder.folderGen);
+}
+
+function letGoOfFarThumbnails(): void {
+  const held = Object.keys(state.thumbs).map(Number);
+  for (const index of farthest(held, state.folder?.index ?? 0, THUMBS_KEPT)) {
+    delete state.thumbs[index];
+    requested.delete(index);
+  }
+}
+
+export function toggleFilmstrip(): void {
+  state.filmstripOpen = !state.filmstripOpen;
+  saveSettings({ filmstripOpen: state.filmstripOpen });
+}
+
+// ---- notice ------------------------------------------------------------------------------------------------------------
+
+let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** A short message in the status bar that goes away by itself: for what is no problem of the image (a settings file that could not be written). */
+export function showNotice(text: string, ms = 8000): void {
+  state.notice = text;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => (state.notice = null), ms);
 }
 
 /** The open dialog (Cmd/Ctrl+O, the Open button, File > Open). */
@@ -336,6 +495,7 @@ export async function loadSettings(): Promise<void> {
   state.panelWidth = panelWidthFromSetting(settings.panelWidth);
   state.pinned = uniquePins(settings.pinned);
   state.infoLine = settings.infoLine;
+  state.filmstripOpen = settings.filmstripOpen;
 }
 
 /** Changes settings and writes them. `delayed` waits for a quiet moment first, for changes that come in streams (dragging the width). */
@@ -344,7 +504,7 @@ function saveSettings(patch: Partial<SettingsDto>, delayed = false): void {
   settings = { ...settings, ...patch };
   clearTimeout(saveTimer);
   const write = (): void => {
-    if (settings) void api.setSettings(settings).catch((error) => (state.drawError = api.errorText(error)));
+    if (settings) void api.setSettings(settings).catch((error) => showNotice(api.errorText(error)));
   };
   if (delayed) saveTimer = setTimeout(write, 300);
   else write();
@@ -445,6 +605,12 @@ export function runCommand(id: CommandId): void {
       break;
     case "toggleDebayer":
       if (state.doc && hasBayer()) void setDebayer(!state.doc.view.debayer.enabled);
+      break;
+    case "previous":
+    case "next":
+    case "first":
+    case "last":
+      browse(id);
       break;
     default: {
       // A pattern from the View menu, for a frame the header does not call Bayer.

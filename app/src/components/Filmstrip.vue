@@ -1,16 +1,191 @@
 <script setup lang="ts">
-// The filmstrip of the folder (SIDSHOW-14). Until then it is a hidden placeholder: the layout has its row, the component its place.
-defineProps<{ visible: boolean }>();
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { scrollToShow, tileLeft, trackWidth, visibleRange } from "../logic/filmstrip";
+import FilmTile from "./FilmTile.vue";
+import { openFolderFile, requestThumbnailRange, state, toggleFilmstrip } from "../state";
+
+// The filmstrip of the folder (docs/design.md): a tile per file, the current one framed and kept in view, "n / m" at the right, folded
+// away with the chevron. Only the tiles near the viewport exist as elements, and only for those are thumbnails asked for.
+
+/** Tiles rendered beyond the viewport on each side, so scrolling does not show empty space. */
+const OVERSCAN = 4;
+/** Tiles whose thumbnails are asked for beyond the viewport on each side. */
+const PREFETCH = 8;
+
+const count = computed(() => state.folder?.files.length ?? 0);
+const shown = computed(() => count.value > 1);
+const index = computed(() => state.folder?.index ?? 0);
+
+const nav = ref<HTMLElement | null>(null);
+const strip = ref<HTMLElement | null>(null);
+const scrollLeft = ref(0);
+const width = ref(0);
+
+const rendered = computed(() => visibleRange(scrollLeft.value, width.value, count.value, OVERSCAN));
+const tiles = computed(() => {
+  const files = state.folder?.files ?? [];
+  const out: { i: number; name: string }[] = [];
+  for (let i = rendered.value.start; i < rendered.value.end; i += 1) out.push({ i, name: files[i]?.fileName ?? "" });
+  return out;
+});
+
+// Thumbnails for what is in view (and a margin), asked again whenever the view, the folder or the fold changes.
+watch(
+  () => [visibleRange(scrollLeft.value, width.value, count.value, PREFETCH), state.folder?.folderGen, state.filmstripOpen] as const,
+  ([range]) => requestThumbnailRange(range.start, range.end),
+  { immediate: true, flush: "post" },
+);
+
+// The strip follows the current file.
+let observer: ResizeObserver | undefined;
+function measure(): void {
+  const el = strip.value;
+  if (!el) return;
+  width.value = el.clientWidth;
+  scrollLeft.value = el.scrollLeft;
+}
+watch(
+  strip,
+  (el, previous) => {
+    if (previous) observer?.disconnect();
+    if (el) {
+      observer = new ResizeObserver(measure);
+      observer.observe(el);
+      measure();
+      keepCurrentInView();
+    }
+  },
+  { flush: "post" },
+);
+onBeforeUnmount(() => observer?.disconnect());
+
+function keepCurrentInView(): void {
+  const el = strip.value;
+  if (!el || width.value <= 0) return;
+  const target = scrollToShow(el.scrollLeft, el.clientWidth, index.value, count.value);
+  if (target !== el.scrollLeft) el.scrollLeft = target;
+  measure();
+}
+
+watch(
+  () => [index.value, count.value, state.filmstripOpen, width.value],
+  async () => {
+    // A key that moved the position while the focus was on a tile takes the focus along.
+    const hadFocus = nav.value?.contains(document.activeElement) ?? false;
+    await nextTick();
+    keepCurrentInView();
+    if (hadFocus) {
+      await nextTick();
+      nav.value?.querySelector<HTMLElement>('[aria-current="true"]')?.focus({ preventScroll: true });
+    }
+  },
+  { flush: "post" },
+);
+
+// The wheel scrolls the strip sideways.
+function onWheel(event: WheelEvent): void {
+  const el = strip.value;
+  if (!el || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+  event.preventDefault();
+  el.scrollLeft += event.deltaY;
+}
+
+const position = computed(() => `${index.value + 1} / ${count.value}`);
 </script>
 
 <template>
-  <nav v-if="visible" class="film" aria-label="Files in this folder"></nav>
+  <nav v-if="shown" ref="nav" class="film" :class="{ folded: !state.filmstripOpen }" aria-label="Files in this folder">
+    <div v-show="state.filmstripOpen" ref="strip" class="strip" @scroll.passive="measure" @wheel="onWheel">
+      <ul class="track" :style="{ width: `${trackWidth(count)}px` }">
+        <li v-for="tile in tiles" :key="tile.i" class="slot" :style="{ left: `${tileLeft(tile.i)}px` }" :aria-posinset="tile.i + 1" :aria-setsize="count">
+          <FilmTile :name="tile.name" :current="tile.i === index" :thumb="state.thumbs[tile.i]" @open="openFolderFile(tile.i)" />
+        </li>
+      </ul>
+    </div>
+    <div class="side">
+      <span class="count mono" aria-label="Position in the folder">{{ position }}</span>
+      <button class="fold" :aria-expanded="state.filmstripOpen" :aria-label="state.filmstripOpen ? 'Hide the filmstrip' : 'Show the filmstrip'" :title="state.filmstripOpen ? 'Hide the filmstrip' : 'Show the filmstrip'" @click="toggleFilmstrip()">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path v-if="state.filmstripOpen" d="M2 4.2 6 8l4-3.8" />
+          <path v-else d="M2 7.8 6 4l4 3.8" />
+        </svg>
+      </button>
+    </div>
+  </nav>
 </template>
 
 <style scoped>
 .film {
+  display: flex;
+  align-items: stretch;
   height: var(--filmstrip);
   background: var(--chrome);
   border-top: 1px solid var(--line);
+}
+.film.folded {
+  height: var(--h-row);
+  align-items: center;
+  justify-content: flex-end;
+}
+.strip {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* The wheel and the keys scroll it; a bar would eat into the 96 px of height. */
+  scrollbar-width: none;
+}
+.strip::-webkit-scrollbar {
+  display: none;
+}
+.track {
+  position: relative;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.slot {
+  position: absolute;
+  top: 6px;
+}
+.side {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 0 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.film:not(.folded) .side {
+  align-items: flex-start;
+  padding-top: 6px;
+}
+.count {
+  font-size: var(--fs-s);
+  height: var(--h-field);
+  display: inline-flex;
+  align-items: center;
+}
+.fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--h-field);
+  height: var(--h-field);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--icon);
+  cursor: pointer;
+}
+.fold:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+.fold:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 </style>
