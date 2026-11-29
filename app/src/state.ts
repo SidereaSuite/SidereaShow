@@ -85,6 +85,10 @@ export const state = reactive({
   histogramKind: "input" as "input" | "display",
   /** A problem while drawing (a view the renderer refused), shown in the status bar. */
   drawError: null as string | null,
+  /** The help pages cover the window (Help menu, the ? button, F1). */
+  helpOpen: false,
+  /** The About dialog is open (the App menu of the Mac, or the About button of the help). */
+  aboutOpen: false,
 });
 
 const imageSize = (): Size | null => (state.doc ? { w: state.doc.image.width, h: state.doc.image.height } : null);
@@ -400,7 +404,15 @@ export function toggleSection(name: "stretch" | "header"): void {
 
 /** One command of the menu bar or the keys. */
 export function runCommand(id: CommandId): void {
+  // The help and the About dialog sit above the window: what lies under them is not operated through the keys or the menu bar.
+  if ((state.helpOpen || state.aboutOpen) && id !== "help" && id !== "about") return;
   switch (id) {
+    case "help":
+      state.helpOpen = true;
+      break;
+    case "about":
+      state.aboutOpen = true;
+      break;
     case "open":
       void openDialog();
       break;

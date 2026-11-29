@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import { formatZoom, splitFileName } from "../logic/format";
 import { chord, isMac } from "../logic/platform";
-import { fit, hasBayer, isColour, openDialog, selectImage, setAuto, setDebayer, setLinked, showActualSize, state, togglePanel, zoomBy } from "../state";
+import { fit, hasBayer, isColour, openDialog, runCommand, selectImage, setAuto, setDebayer, setLinked, showActualSize, state, togglePanel, zoomBy } from "../state";
 
 const doc = computed(() => state.doc);
 const name = computed(() => splitFileName(doc.value?.fileName ?? ""));
@@ -98,6 +98,8 @@ function onPlane(event: Event): void {
         <path d="M11.8 5h1M11.8 7h1M11.8 9h1" stroke-linecap="round" />
       </svg>
     </button>
+    <!-- The Mac has Help in its menu bar; the other systems have no menu bar, so the help is a button here. -->
+    <button v-if="!isMac" class="btn icon" title="Help (F1)" aria-label="Help" @click="runCommand('help')">?</button>
   </header>
 </template>
 

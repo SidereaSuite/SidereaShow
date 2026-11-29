@@ -31,7 +31,7 @@ body:
     id: version
     attributes:
       label: App version
-      description: Shown in the status bar at the bottom of the window (also under About), for example `0.1.0`.
+      description: Shown under Help > About (on a Mac also in the app menu, About Siderea Show), for example `0.1.0`.
       placeholder: "0.1.0"
     validations:
       required: true

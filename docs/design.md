@@ -114,5 +114,16 @@ Von links: **Open** (Icon + Text), Dateiname (gekürzt in der Mitte, Tooltip mit
 
 ## Hilfe in der App
 
-Wie Planets: Markdown-Seiten unter `app/src/docs/pages/`, Ansicht im selben Design, erreichbar über **Help** (am Mac im Menü, sonst `?` in der
-Toolbar). Jede Funktion bringt ihre Seite mit.
+Wie Planets: Markdown-Seiten unter `app/src/docs/pages/` (Kopf `title`, `group`, `order`; der Dateiname ist der Slug), Ansicht im selben
+Design, erreichbar über **Help**: am Mac im Menü Help, sonst über `?` in der Toolbar; `F1` und `?` öffnen sie überall. Jede Funktion bringt
+ihre Seite mit.
+
+- **Überlagerung, kein zweites Fenster** (anders als bei Planets): die Hilfe deckt das Fenster ab, das darunterliegende ist `inert`. So
+  braucht sie keine Fensterrechte, funktioniert im Vollbild und teilt Theme und Zustand. Links Seitenliste nach `group`, sortiert nach
+  `order`, mit Suche; rechts der Text. Esc schließt (zuerst ein gefülltes Suchfeld leeren), die Kopfzeile hat **About** und **Close**.
+- **Markdown** rendert `marked`; rohes HTML wird als Text gezeigt, Bilder werden nicht geladen, Links sind Seitenlinks (`[Text](slug)`)
+  oder `https://`-Adressen, die der Browser öffnet.
+- **About-Dialog:** Name, Version (aus `package.json`, vom Release gegen `Cargo.toml` und `tauri.conf.json` geprüft), Lizenz
+  GPL-3.0-or-later mit Link, Quellcode (`SOURCE_URL` in `app/src/logic/about.ts`, die einzige Stelle) und **Third-party licenses**
+  (`third-party-licenses.html`, von `pnpm gen:licenses` vor `tauri dev` und `tauri build` geschrieben). Am Mac öffnet ihn App > About
+  Siderea Show, sonst der Button **About** in der Hilfe. Das Fehlerformular nennt ihn als Fundort der Version.

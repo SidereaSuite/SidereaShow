@@ -19,6 +19,8 @@ export type CommandId =
   | "toggleLinked"
   | "toggleDebayer"
   | "toggleInfoLine"
+  | "help"
+  | "about"
   | PatternCommand;
 
 const commandIds: readonly string[] = [
@@ -32,10 +34,12 @@ const commandIds: readonly string[] = [
   "toggleLinked",
   "toggleDebayer",
   "toggleInfoLine",
+  "help",
+  "about",
   ...PATTERNS.map((pattern) => `debayerPattern:${pattern}`),
 ] satisfies string[];
 
-/** What a menu item stands for, from the id it sends; null for an id that is not a command of the window (e.g. the disabled Help). */
+/** What a menu item stands for, from the id it sends; null for an id that is not a command of the window. */
 export function parseMenuId(id: string): CommandId | null {
   return commandIds.includes(id) ? (id as CommandId) : null;
 }

@@ -22,6 +22,14 @@ describe("commandForKey", () => {
     expect(commandForKey(key("P", { shiftKey: true }), true)).toBe("togglePanel");
   });
 
+  it("opens the help with F1 or a question mark, on every platform", () => {
+    expect(commandForKey(key("F1"), false)).toBe("help");
+    expect(commandForKey(key("F1"), true)).toBe("help");
+    expect(commandForKey(key("?", { shiftKey: true }), false)).toBe("help");
+    expect(commandForKey(key("?", { shiftKey: true }), true)).toBe("help");
+    expect(commandForKey(key("?", { metaKey: true, shiftKey: true }), true)).toBeNull();
+  });
+
   it("leaves Tab to the keyboard focus", () => {
     expect(commandForKey(key("Tab"), false)).toBeNull();
     expect(commandForKey(key("Tab"), true)).toBeNull();
@@ -73,7 +81,8 @@ describe("parseMenuId", () => {
     expect(parseMenuId("toggleDebayer")).toBe("toggleDebayer");
     expect(parseMenuId("toggleInfoLine")).toBe("toggleInfoLine");
     expect(parseMenuId("toggleStretch")).toBeNull();
-    expect(parseMenuId("help")).toBeNull();
+    expect(parseMenuId("help")).toBe("help");
+    expect(parseMenuId("about")).toBe("about");
     expect(parseMenuId("")).toBeNull();
   });
 });
@@ -89,7 +98,7 @@ describe("pattern commands and key repeat", () => {
   it("lets a held key repeat zooming but not flip a switch", () => {
     expect(repeats("zoomIn")).toBe(true);
     expect(repeats("zoomOut")).toBe(true);
-    for (const id of ["toggleAuto", "toggleLinked", "toggleDebayer", "togglePanel", "toggleInfoLine", "open"] as const) expect(repeats(id)).toBe(false);
+    for (const id of ["toggleAuto", "toggleLinked", "toggleDebayer", "togglePanel", "toggleInfoLine", "open", "help", "about"] as const) expect(repeats(id)).toBe(false);
   });
 });
 

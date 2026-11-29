@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import AboutDialog from "./components/AboutDialog.vue";
 import Filmstrip from "./components/Filmstrip.vue";
+import HelpView from "./components/HelpView.vue";
 import ImageView from "./components/ImageView.vue";
 import SidePanel from "./components/SidePanel.vue";
 import StatusBar from "./components/StatusBar.vue";
@@ -20,6 +22,8 @@ function takesTyping(target: EventTarget | null): boolean {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  // The help and the About dialog have their own keys; the viewer's keys do not reach the window under them.
+  if (state.helpOpen || state.aboutOpen) return;
   if (event.defaultPrevented || event.isComposing || takesTyping(event.target)) return;
   const command = commandForKey(event, isMac);
   if (!command || (event.repeat && !repeats(command))) return;
@@ -47,7 +51,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app">
+  <!-- inert: while the help or the About dialog is open, nothing behind it takes focus or clicks -->
+  <div class="app" :inert="state.helpOpen || state.aboutOpen">
     <Toolbar />
     <div class="main" :class="{ nopanel: !state.panelOpen }" :style="mainStyle">
       <div class="stage">
@@ -58,6 +63,8 @@ onBeforeUnmount(() => {
     </div>
     <StatusBar />
   </div>
+  <HelpView v-if="state.helpOpen" />
+  <AboutDialog v-if="state.aboutOpen" />
 </template>
 
 <style scoped>

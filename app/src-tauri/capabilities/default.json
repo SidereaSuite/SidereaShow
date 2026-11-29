@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window uses: events (menu, drag and drop), the window title and the open dialog",
+  "description": "What the main window uses: events (menu, drag and drop), the window title, the open dialog and opening links of the help and About pages in the browser",
   "windows": ["main"],
-  "permissions": ["core:event:default", "core:webview:default", "core:window:allow-set-title", "dialog:allow-open"]
+  "permissions": ["core:event:default", "core:webview:default", "core:window:allow-set-title", "dialog:allow-open", "opener:default"]
 }

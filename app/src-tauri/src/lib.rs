@@ -404,6 +404,7 @@ fn take_opened_files() -> Vec<String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // The Mac has a menu bar; Windows and Linux keep the window without one.
             if cfg!(target_os = "macos") {

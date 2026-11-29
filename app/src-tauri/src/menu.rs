@@ -16,8 +16,9 @@ pub fn install(app: &App) -> tauri::Result<()> {
         MenuItem::with_id(handle, id, text, true, accelerator)
     };
 
+    // About is our own item, not the system panel: the dialog of the window also names the licence and the third-party notice.
     let app_menu = SubmenuBuilder::new(handle, "Siderea Show")
-        .about(None)
+        .item(&item("about", "About Siderea Show", None)?)
         .separator()
         .services()
         .separator()
@@ -76,10 +77,8 @@ pub fn install(app: &App) -> tauri::Result<()> {
         .maximize()
         .build()?;
 
-    // The help pages arrive with SIDSHOW-17; until then the item only holds the place.
-    let help_item = MenuItem::with_id(handle, "help", "Siderea Show Help", false, None::<&str>)?;
     let help_menu = SubmenuBuilder::new(handle, "Help")
-        .item(&help_item)
+        .item(&item("help", "Siderea Show Help", None)?)
         .build()?;
 
     let menu = Menu::with_items(
