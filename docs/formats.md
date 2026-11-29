@@ -157,13 +157,16 @@ auch wenn es kein 2×2-Bayer-Muster ist (dann `None`).
 - **Verteilte XISF** (`location="path(…)"` oder `url(…)`, Header-Datei `.xish`) → `Unsupported`: „Distributed XISF files (separate header and data) are
   not supported.“
 - Alle Positionen und Größen werden gegen die Dateilänge geprüft, **bevor** Speicher reserviert wird (Anhang zu klein oder hinter dem Dateiende,
-  Datenblock kleiner als die Geometrie). Die angegebene unkomprimierte Größe muss zur Geometrie passen. Ein Bild darf höchstens 2³⁰ Samples
+  Datenblock kleiner als die Geometrie). Die angegebene unkomprimierte Größe muss zur Geometrie passen. Ein Bild darf höchstens 2²⁹ Samples
   (Breite × Höhe × Kanäle) haben, sonst `Malformed` („too large“); das fängt auch Geometrien, deren Produkt überläuft.
 - **Zip-Bombs:** Vor dem Entpacken wird geprüft, ob die angegebene Größe überhaupt aus den komprimierten Bytes entstehen kann — Höchstverhältnis
   `zlib` 1032 : 1, `lz4`/`lz4hc` 255 : 1, `zstd` 32768 : 1 (4-Byte-RLE-Block für 128 KiB) — und erst dann der Ausgabepuffer einmal in der angegebenen
-  Größe reserviert (`try_reserve`, Fehlschlag = `Malformed`). Die Decoder lesen nie mehr als diese Größe (`zlib`/`zstd` brechen bei „Größe + 1“ ab,
+  Größe reserviert (`try_reserve_exact`). Die Decoder lesen nie mehr als diese Größe (`zlib`/`zstd` brechen bei „Größe + 1“ ab,
   LZ4 schreibt in einen Puffer genau dieser Größe); `ruzstd` begrenzt das Fenster auf 128 MiB. Die angegebene Größe ist damit durch die
-  komprimierten Bytes und durch die 2³⁰-Sample-Grenze (höchstens 8 GiB bei Float64) begrenzt. Kaputte Daten, falsche Größen, ungültiges base64/hex, ungültiges XML,
+  komprimierten Bytes und durch die 2²⁹-Sample-Grenze (≈ 537 Mio. Samples, also z. B. 151 MP Mono oder ca. 170 MP RGB; höchstens 4 GiB bei Float64) begrenzt. Alle großen
+  Puffer (Entpackziel, Zurückmischen, `f32`-Ebenen) werden mit `try_reserve_exact` angelegt; schlägt das fehl, meldet `read_image`
+  `Unsupported("This image is too large to open (… samples).")` statt abzustürzen. Bytes hinter dem letzten zstd-Frame (Padding) werden ignoriert,
+  sobald die angegebene Größe erreicht ist. Gibt es `subblocks`, müssen deren komprimierte Größen in den vorhandenen Daten Platz haben. Kaputte Daten, falsche Größen, ungültiges base64/hex, ungültiges XML,
   mehrere Wurzelelemente, fehlende Wurzel `<xisf>` oder keine Bilder → `Malformed`.
 - Wird die Datei zwischen `open` und `read_image` verändert (andere Geometrie), meldet `read_image` einen Fehler.
 - Speicher beim Lesen: ein entpackter Block (z. B. 156 MB für 6248 × 4176 × 3 mit 16 Bit), bei Shuffling kurz eine zweite Kopie, dazu die `f32`-Ebenen.

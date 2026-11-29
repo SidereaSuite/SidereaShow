@@ -36,7 +36,7 @@ const ZSTD_MAX_RATIO: u64 = 32768;
 /// Slack on the ratio checks for headers and checksums of tiny streams.
 const RATIO_SLACK: u64 = 1024;
 /// Most samples (width x height x channels) of one image; the decoded planes need 4 bytes per sample.
-const MAX_SAMPLES: usize = 1 << 30;
+const MAX_SAMPLES: usize = 1 << 29;
 
 const DISTRIBUTED: &str = "Distributed XISF files (separate header and data) are not supported.";
 
@@ -149,6 +149,13 @@ struct Decl {
     compression: Option<Compression>,
     /// Bytes of the whole uncompressed sample block.
     block_bytes: usize,
+}
+
+impl Decl {
+    /// Width x height x channels; checked against the cap when the header is parsed.
+    fn samples(&self) -> usize {
+        self.width * self.height * self.channels
+    }
 }
 
 // ---- header ------------------------------------------------------------------------------------------------------
@@ -277,6 +284,8 @@ struct PendingProp {
 
 struct Parser {
     file_len: u64,
+    /// Most samples of one image; a parameter so tests can use a small cap.
+    max_samples: usize,
     /// A root element has been opened; a second one is an error.
     root_seen: bool,
     /// Index of the image whose inline/embedded text is kept (decoding); `None` while only opening.
@@ -297,10 +306,16 @@ fn local(name: &str) -> &str {
 }
 
 /// Parses the header into one declaration per `<Image>`. `keep` selects the image whose inline data is retained.
-fn parse(xml: &str, file_len: u64, keep: Option<usize>) -> Result<Vec<Decl>, Error> {
+fn parse(
+    xml: &str,
+    file_len: u64,
+    keep: Option<usize>,
+    max_samples: usize,
+) -> Result<Vec<Decl>, Error> {
     let mut reader = Reader::from_str(xml);
     let mut p = Parser {
         file_len,
+        max_samples,
         root_seen: false,
         keep,
         path: Vec::new(),
@@ -377,7 +392,12 @@ impl Parser {
                 )));
             }
             let number = self.images.len() + 1;
-            self.pending = Some(begin_image(&attrs, number, self.file_len)?);
+            self.pending = Some(begin_image(
+                &attrs,
+                number,
+                self.file_len,
+                self.max_samples,
+            )?);
         } else if is_path(path, &["xisf", "Image", "FITSKeyword"]) {
             if let (Some(p), Some(card)) = (&mut self.pending, fits_card(&attrs)) {
                 p.decl.hdu.header.push(card);
@@ -465,7 +485,12 @@ fn bad_geometry(g: &str) -> Error {
     ))
 }
 
-fn begin_image(a: &Attrs, number: usize, file_len: u64) -> Result<Pending, Error> {
+fn begin_image(
+    a: &Attrs,
+    number: usize,
+    file_len: u64,
+    max_samples: usize,
+) -> Result<Pending, Error> {
     let geometry = a
         .get("geometry")
         .ok_or_else(|| Error::Malformed("An image has no geometry attribute.".into()))?;
@@ -552,13 +577,13 @@ fn begin_image(a: &Attrs, number: usize, file_len: u64) -> Result<Pending, Error
     let too_large = || {
         Error::Malformed(format!(
             "Image {number} is too large: its geometry exceeds what Siderea Show reads \
-             ({MAX_SAMPLES} samples) or multiplies beyond what a file can hold."
+             ({max_samples} samples) or multiplies beyond what a file can hold."
         ))
     };
     let samples = [width, height, channels]
         .iter()
         .try_fold(1usize, |acc, &d| acc.checked_mul(d))
-        .filter(|&n| n <= MAX_SAMPLES)
+        .filter(|&n| n <= max_samples)
         .ok_or_else(too_large)?;
     let block_bytes = samples.checked_mul(sample.size()).ok_or_else(too_large)?;
 
@@ -895,10 +920,17 @@ fn property_card(p: PendingProp) -> Option<HeaderCard> {
 // ---- open --------------------------------------------------------------------------------------------------------
 
 pub(crate) fn open(path: &Path) -> Result<Document, Error> {
+    open_with(path, MAX_SAMPLES)
+}
+
+fn open_with(path: &Path, max_samples: usize) -> Result<Document, Error> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
     let xml = read_header_xml(&mut file, len, path)?;
-    let hdus = parse(&xml, len, None)?.into_iter().map(|d| d.hdu).collect();
+    let hdus = parse(&xml, len, None, max_samples)?
+        .into_iter()
+        .map(|d| d.hdu)
+        .collect();
     Ok(Document {
         path: path.to_path_buf(),
         format: Format::Xisf,
@@ -909,6 +941,15 @@ pub(crate) fn open(path: &Path) -> Result<Document, Error> {
 // ---- decoding ----------------------------------------------------------------------------------------------------
 
 pub(crate) fn read_image(doc: &Document, hdu: usize, plane: Option<usize>) -> Result<Image, Error> {
+    read_image_with(doc, hdu, plane, MAX_SAMPLES)
+}
+
+fn read_image_with(
+    doc: &Document,
+    hdu: usize,
+    plane: Option<usize>,
+    max_samples: usize,
+) -> Result<Image, Error> {
     let Some(known) = doc.hdus.get(hdu) else {
         return Err(Error::Malformed(format!(
             "The file has no image {hdu}; it has {} image(s).",
@@ -918,7 +959,7 @@ pub(crate) fn read_image(doc: &Document, hdu: usize, plane: Option<usize>) -> Re
     let mut file = File::open(&doc.path)?;
     let len = file.metadata()?.len();
     let xml = read_header_xml(&mut file, len, &doc.path)?;
-    let mut decls = parse(&xml, len, Some(hdu))?;
+    let mut decls = parse(&xml, len, Some(hdu), max_samples)?;
     if hdu >= decls.len() || decls[hdu].hdu.info != known.info {
         return Err(Error::Malformed(
             "The file was changed after it was opened; open it again.".into(),
@@ -943,7 +984,7 @@ pub(crate) fn read_image(doc: &Document, hdu: usize, plane: Option<usize>) -> Re
     match (&decl.source, &decl.compression, decl.planar) {
         // Plain planar data: read only the wanted planes straight from the file.
         (Source::Attachment { pos, .. }, None, true) => {
-            let mut raw = vec![0u8; plane_bytes];
+            let mut raw = zeroed::<u8>(plane_bytes, decl.samples())?;
             for &p in &wanted {
                 file.seek(SeekFrom::Start(pos + (p * plane_bytes) as u64))?;
                 file.read_exact(&mut raw).map_err(truncated)?;
@@ -993,13 +1034,13 @@ fn load_block(file: &mut File, decl: &Decl) -> Result<Vec<u8>, Error> {
     let block = match (&decl.source, &decl.compression) {
         (Source::Attachment { pos, .. }, None) => {
             file.seek(SeekFrom::Start(*pos))?;
-            let mut buf = vec![0u8; expected];
+            let mut buf = zeroed::<u8>(expected, decl.samples())?;
             file.read_exact(&mut buf).map_err(truncated)?;
             return Ok(buf);
         }
         (Source::Attachment { pos, size }, Some(c)) => {
             file.seek(SeekFrom::Start(*pos))?;
-            decompress(c, &mut *file, *size)?
+            decompress(c, &mut *file, *size, decl.samples())?
         }
         (Source::Text { encoding, text }, compression) => {
             let bytes = decode_text(*encoding, text)?;
@@ -1017,12 +1058,28 @@ fn load_block(file: &mut File, decl: &Decl) -> Result<Vec<u8>, Error> {
                 }
                 Some(c) => {
                     let len = bytes.len() as u64;
-                    decompress(c, io::Cursor::new(bytes), len)?
+                    decompress(c, io::Cursor::new(bytes), len, decl.samples())?
                 }
             }
         }
     };
     Ok(block)
+}
+
+/// The error for an image whose buffers cannot be allocated.
+fn too_large_to_open(samples: usize) -> Error {
+    Error::Unsupported(format!(
+        "This image is too large to open ({samples} samples)."
+    ))
+}
+
+/// A zero-filled vector of `n` items that reports an allocation failure instead of aborting.
+fn zeroed<T: Clone + Default>(n: usize, samples: usize) -> Result<Vec<T>, Error> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n)
+        .map_err(|_| too_large_to_open(samples))?;
+    v.resize(n, T::default());
+    Ok(v)
 }
 
 fn corrupt(e: impl std::fmt::Display) -> Error {
@@ -1054,7 +1111,12 @@ fn check_ratio(codec: Codec, compressed: u64, expected: u64) -> Result<(), Error
 }
 
 /// Decompresses all subblocks (or the one block) of `c` from `reader`, then undoes the byte shuffling.
-fn decompress<R: Read>(c: &Compression, mut reader: R, compressed: u64) -> Result<Vec<u8>, Error> {
+fn decompress<R: Read>(
+    c: &Compression,
+    mut reader: R,
+    compressed: u64,
+    samples: usize,
+) -> Result<Vec<u8>, Error> {
     let total = usize::try_from(c.uncompressed)
         .map_err(|_| corrupt("the declared size does not fit into memory"))?;
     let single = [(compressed, c.uncompressed)];
@@ -1064,12 +1126,18 @@ fn decompress<R: Read>(c: &Compression, mut reader: R, compressed: u64) -> Resul
         &c.subblocks
     };
     // Every claim is checked before memory is reserved, so a few bytes of file cannot ask for gigabytes.
+    let claimed = blocks
+        .iter()
+        .try_fold(0u64, |acc, &(csize, _)| acc.checked_add(csize));
+    if claimed.is_none_or(|n| n > compressed) {
+        return Err(corrupt("the subblocks need more bytes than the data holds"));
+    }
     for &(csize, usize_) in blocks {
         check_ratio(c.codec, csize, usize_)?;
     }
     let mut out: Vec<u8> = Vec::new();
     out.try_reserve_exact(total)
-        .map_err(|_| corrupt("there is not enough memory for the declared size"))?;
+        .map_err(|_| too_large_to_open(samples))?;
     if c.subblocks.is_empty() {
         decompress_one(c.codec, &mut reader, compressed, total, &mut out)?;
     } else {
@@ -1095,7 +1163,7 @@ fn decompress<R: Read>(c: &Compression, mut reader: R, compressed: u64) -> Resul
         )));
     }
     Ok(if c.shuffle {
-        unshuffle(&out, c.item_size)
+        unshuffle(&out, c.item_size, samples)?
     } else {
         out
     })
@@ -1120,7 +1188,8 @@ fn decompress_one<R: Read>(
             // A block may hold several concatenated frames (multi-threaded writers).
             let mut source = BufReader::new(reader.take(compressed));
             let mut produced = 0usize;
-            while !source.fill_buf().map_err(decode_error)?.is_empty() {
+            // Bytes behind the last frame (padding) are ignored once the declared size is complete.
+            while produced < expected && !source.fill_buf().map_err(decode_error)?.is_empty() {
                 let mut decoder =
                     ruzstd::decoding::StreamingDecoder::new(source).map_err(corrupt)?;
                 produced += read_limited(&mut decoder, expected - produced, expected, out)?;
@@ -1176,12 +1245,12 @@ fn read_limited<D: Read>(
 
 /// Undoes XISF byte shuffling: the file holds all first bytes of the items, then all second bytes, and so on;
 /// trailing bytes that do not fill an item are stored as they are.
-fn unshuffle(data: &[u8], item: usize) -> Vec<u8> {
+fn unshuffle(data: &[u8], item: usize, samples: usize) -> Result<Vec<u8>, Error> {
     if item <= 1 {
-        return data.to_vec();
+        return Ok(data.to_vec());
     }
     let items = data.len() / item;
-    let mut out = vec![0u8; data.len()];
+    let mut out = zeroed::<u8>(data.len(), samples)?;
     let (body, tail) = out.split_at_mut(items * item);
     body.par_chunks_mut(item * 8192)
         .enumerate()
@@ -1194,7 +1263,7 @@ fn unshuffle(data: &[u8], item: usize) -> Vec<u8> {
             }
         });
     tail.copy_from_slice(&data[items * item..]);
-    out
+    Ok(out)
 }
 
 fn decode_text(encoding: Encoding, text: &str) -> Result<Vec<u8>, Error> {
@@ -1284,33 +1353,34 @@ fn convert(raw: &[u8], decl: &Decl, offset: usize, stride: usize) -> Result<Vec<
     }
     let big = decl.big_endian;
     let (w, h) = (decl.width, decl.height);
-    Ok(match decl.sample {
-        Sample::U8 => convert_with::<1>(raw, w, h, offset, stride, big, |b| f32::from(b[0])),
-        Sample::U16 => convert_with::<2>(raw, w, h, offset, stride, big, |b| {
+    let mut out = zeroed::<f32>(w * h, decl.samples())?;
+    match decl.sample {
+        Sample::U8 => convert_with::<1>(raw, &mut out, w, offset, stride, big, |b| f32::from(b[0])),
+        Sample::U16 => convert_with::<2>(raw, &mut out, w, offset, stride, big, |b| {
             f32::from(u16::from_le_bytes(b))
         }),
-        Sample::U32 => convert_with::<4>(raw, w, h, offset, stride, big, |b| {
+        Sample::U32 => convert_with::<4>(raw, &mut out, w, offset, stride, big, |b| {
             u32::from_le_bytes(b) as f32
         }),
-        Sample::F32 => convert_with::<4>(raw, w, h, offset, stride, big, f32::from_le_bytes),
-        Sample::F64 => convert_with::<8>(raw, w, h, offset, stride, big, |b| {
+        Sample::F32 => convert_with::<4>(raw, &mut out, w, offset, stride, big, f32::from_le_bytes),
+        Sample::F64 => convert_with::<8>(raw, &mut out, w, offset, stride, big, |b| {
             f64::from_le_bytes(b) as f32
         }),
-    })
+    }
+    Ok(out)
 }
 
 /// Decodes samples of `N` bytes. The bytes of a big-endian sample are reversed first so `decode` always sees
 /// little-endian order. The caller has checked that `raw` holds every sample that is addressed.
 fn convert_with<const N: usize>(
     raw: &[u8],
+    out: &mut [f32],
     width: usize,
-    height: usize,
     offset: usize,
     stride: usize,
     big: bool,
     decode: impl Fn([u8; N]) -> f32 + Sync,
-) -> Vec<f32> {
-    let mut out = vec![0f32; width * height];
+) {
     out.par_chunks_mut(width).enumerate().for_each(|(r, row)| {
         let base = r * width * stride + offset;
         if stride == 1 {
@@ -1334,7 +1404,6 @@ fn convert_with<const N: usize>(
             }
         }
     });
-    out
 }
 
 #[cfg(test)]
@@ -1345,10 +1414,10 @@ mod tests {
     fn unshuffle_restores_items_and_keeps_the_tail() {
         // Items AB CD EF plus a tail byte Z, shuffled: A C E B D F Z.
         let shuffled = *b"ACEBDFZ";
-        assert_eq!(unshuffle(&shuffled, 2), b"ABCDEFZ");
-        assert_eq!(unshuffle(&shuffled, 1), shuffled);
-        assert_eq!(unshuffle(&[], 4), Vec::<u8>::new());
-        assert_eq!(unshuffle(&[1, 2, 3], 4), [1, 2, 3]);
+        assert_eq!(unshuffle(&shuffled, 2, 0).unwrap(), b"ABCDEFZ");
+        assert_eq!(unshuffle(&shuffled, 1, 0).unwrap(), shuffled);
+        assert_eq!(unshuffle(&[], 4, 0).unwrap(), Vec::<u8>::new());
+        assert_eq!(unshuffle(&[1, 2, 3], 4, 0).unwrap(), [1, 2, 3]);
     }
 
     /// More than two chunks of the parallel unshuffle plus a tail, compared with a naive reference.
@@ -1367,7 +1436,11 @@ mod tests {
                 }
             }
             shuffled[items * item..].copy_from_slice(&original[items * item..]);
-            assert_eq!(unshuffle(&shuffled, item), original, "item size {item}");
+            assert_eq!(
+                unshuffle(&shuffled, item, 0).unwrap(),
+                original,
+                "item size {item}"
+            );
         }
     }
 
@@ -1388,6 +1461,164 @@ mod tests {
         assert_eq!(decode_hex("00ff A0").unwrap(), [0, 255, 160]);
         for bad in ["0", "zz", "0g"] {
             assert!(decode_hex(bad).is_err(), "{bad}");
+        }
+    }
+
+    // ---- caps, allocation failures and real high-ratio streams ---------------------------------------------------
+
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    /// Writes a monolithic file whose header is `xml` (with `{POS}` replaced by the data position) followed by `data`.
+    fn write_file(xml: &str, data: &[u8]) -> PathBuf {
+        let probe = xml.replace("{POS}", &format!("{:012}", 0));
+        let header_len = probe.len().div_ceil(16) * 16;
+        let xml = xml.replace("{POS}", &format!("{:012}", 16 + header_len));
+        let mut bytes = b"XISF0100".to_vec();
+        bytes.extend_from_slice(&(header_len as u32).to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(xml.as_bytes());
+        bytes.resize(16 + header_len, 0);
+        bytes.extend_from_slice(data);
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let path =
+            std::env::temp_dir().join(format!("show-io-xisf-unit-{}-{n}.xisf", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn attachment_xml(
+        geometry: &str,
+        sample: &str,
+        compression: Option<&str>,
+        size: usize,
+    ) -> String {
+        let compression = compression.map_or(String::new(), |c| format!(" compression=\"{c}\""));
+        format!(
+            "<xisf version=\"1.0\"><Image geometry=\"{geometry}\" sampleFormat=\"{sample}\"{compression} \
+             location=\"attachment:{{POS}}:{size}\"/></xisf>"
+        )
+    }
+
+    fn compress(codec: Codec, data: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        match codec {
+            Codec::Zlib => {
+                let mut enc =
+                    flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+                enc.write_all(data).unwrap();
+                enc.finish().unwrap()
+            }
+            Codec::Lz4 | Codec::Lz4Hc => lz4_flex::block::compress(data),
+            Codec::Zstd => {
+                ruzstd::encoding::compress_to_vec(data, ruzstd::encoding::CompressionLevel::Fastest)
+            }
+        }
+    }
+
+    /// A real high-ratio stream (zeros) decodes under a lowered cap that equals its sample count, and the same file
+    /// is refused one sample below it, before anything is decoded.
+    #[test]
+    fn a_lowered_cap_accepts_exactly_the_cap_and_refuses_one_less() {
+        let samples = 2048 * 2048;
+        let zeros = vec![0u8; samples * 4];
+        for codec in [Codec::Zlib, Codec::Zstd, Codec::Lz4] {
+            let stream = compress(codec, &zeros);
+            assert!(
+                stream.len() * 200 < zeros.len(),
+                "{codec:?} stream is not a high-ratio one"
+            );
+            let xml = attachment_xml(
+                "2048:2048:1",
+                "Float32",
+                Some(&format!("{}:{}", codec.name(), zeros.len())),
+                stream.len(),
+            );
+            let path = write_file(&xml, &stream);
+            let doc = open_with(&path, samples).unwrap();
+            let img = read_image_with(&doc, 0, None, samples).unwrap();
+            assert_eq!(img.planes[0].len(), samples);
+            assert!(img.planes[0].iter().all(|&v| v == 0.0));
+            match open_with(&path, samples - 1) {
+                Err(Error::Malformed(m)) => assert!(m.contains("too large"), "{m}"),
+                other => panic!("{codec:?}: expected Malformed, got {other:?}"),
+            }
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    #[test]
+    fn the_default_cap_is_two_to_the_29th_samples() {
+        assert_eq!(MAX_SAMPLES, 1 << 29);
+        for (geometry, too_large) in [("536870913:1:1", true), ("536870912:1:1", false)] {
+            let path = write_file(&attachment_xml(geometry, "UInt8", None, 4), &[0; 4]);
+            let result = open(&path);
+            let _ = std::fs::remove_file(&path);
+            match result {
+                Err(Error::Malformed(m)) => assert_eq!(m.contains("too large"), too_large, "{m}"),
+                other => panic!("{geometry}: expected Malformed, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_allocation_is_an_unsupported_error_not_an_abort() {
+        match zeroed::<f32>(usize::MAX / 8, 7) {
+            Err(Error::Unsupported(m)) => {
+                assert_eq!(m, "This image is too large to open (7 samples).")
+            }
+            other => panic!("expected Unsupported, got {:?}", other.map(|v| v.len())),
+        }
+        assert!(matches!(unshuffle(&[0u8; 8], 2, 3), Ok(v) if v.len() == 8));
+        assert_eq!(zeroed::<u8>(4, 4).unwrap(), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn the_ratio_limit_is_exact_per_codec() {
+        for (codec, ratio) in [
+            (Codec::Zlib, ZLIB_MAX_RATIO),
+            (Codec::Lz4, LZ4_MAX_RATIO),
+            (Codec::Lz4Hc, LZ4_MAX_RATIO),
+            (Codec::Zstd, ZSTD_MAX_RATIO),
+        ] {
+            let limit = 10 * ratio + RATIO_SLACK;
+            assert!(check_ratio(codec, 10, limit).is_ok(), "{codec:?}");
+            assert!(check_ratio(codec, 10, limit + 1).is_err(), "{codec:?}");
+        }
+    }
+
+    #[test]
+    fn bytes_behind_the_last_zstd_frame_are_ignored() {
+        let raw: Vec<u8> = (0..16).collect();
+        let mut stream = compress(Codec::Zstd, &raw);
+        stream.extend_from_slice(&[0; 16]);
+        let xml = attachment_xml(
+            "4:4:1",
+            "UInt8",
+            Some(&format!("zstd:{}", raw.len())),
+            stream.len(),
+        );
+        let path = write_file(&xml, &stream);
+        let doc = open(&path).unwrap();
+        let img = read_image(&doc, 0, None).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let expected: Vec<f32> = (0..16).map(|v| v as f32).collect();
+        assert_eq!(img.planes[0], expected);
+    }
+
+    #[test]
+    fn subblocks_that_need_more_bytes_than_inline_data_holds_are_refused() {
+        let xml = "<xisf><Image geometry=\"4:4:1\" sampleFormat=\"UInt8\" compression=\"zlib:16\" \
+                   subblocks=\"100,8:100,8\" location=\"inline:hex\">0011223344556677</Image></xisf>";
+        let path = write_file(xml, &[]);
+        let doc = open(&path).unwrap();
+        let result = read_image(&doc, 0, None);
+        let _ = std::fs::remove_file(&path);
+        match result {
+            Err(Error::Malformed(m)) => assert!(m.contains("need more bytes"), "{m}"),
+            other => panic!("expected Malformed, got {other:?}"),
         }
     }
 }

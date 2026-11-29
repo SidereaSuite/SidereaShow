@@ -1305,7 +1305,8 @@ fn a_block_of_exactly_usize_max_bytes_is_an_error_not_a_panic() {
             assert!(msg.contains("too large"), "{codec:?} {store:?}: {msg}");
         }
     }
-    // A subblock that declares u64::MAX bytes.
+    // A subblock that declares u64::MAX bytes: the sum of the subblocks no longer matches the block (the overflow
+    // route itself is closed by the size cap above).
     let mut spec = Spec::new(2, 2, 1, Fmt::U8).codec(Codec::Zlib, false);
     spec.subblocks = Some("1,18446744073709551615".into());
     spec.compression_attr = Some("zlib:4".into());
