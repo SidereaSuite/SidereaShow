@@ -6,13 +6,15 @@ pub mod render;
 pub mod stats;
 pub mod stretch;
 
-pub use histogram::{HISTOGRAM_BINS, Histogram, histogram, histogram_display};
+pub use histogram::{
+    HISTOGRAM_BINS, Histogram, histogram, histogram_display, histogram_display_with, histogram_with,
+};
 pub use image::{BayerPattern, Image, RawScale, SampleKind};
 pub use render::{
-    ChannelView, MAX_OUTPUT_PIXELS, PixelValue, Pyramid, RenderError, ViewRequest, build_luts,
-    pixel_at, render_rgba, render_rgba_with,
+    ChannelView, MAX_OUTPUT_EDGE, MAX_OUTPUT_PIXELS, PixelValue, Pyramid, RenderError, ViewRequest,
+    build_luts, level_sizes, pixel_at, pixel_at_with, render_rgba, render_rgba_with,
 };
-pub use stats::{ChannelStats, Normaliser, channel_stats};
+pub use stats::{ChannelStats, Normaliser, channel_stats, channel_stats_with};
 pub use stretch::{StretchLut, StretchMode, StretchParams, apply, auto_stf, default_params, mtf};
 
 #[cfg(test)]

@@ -40,20 +40,31 @@ deckend (Alpha 255). `pixel_at` mit denselben Koordinaten trifft genau das Bildp
 | `scale` | Verfahren |
 |---|---|
 | ≥ 1 | **Nearest Neighbour** auf Ebene 0: das Bildpixel, das den Punkt enthält |
-| < 1 | Ebene `L` = größtes `L` mit `2^L ≤ 1 / scale` (die **gröbste Ebene, die nicht gröber ist als nötig**, höchstens die letzte vorhandene); darauf **bilinear** zwischen den Pixelmitten |
+| < 1 | Ebene `L` = größtes `L` mit `2^L ≤ 1 / scale` (die **gröbste Ebene, die nicht gröber ist als nötig**, höchstens die letzte vorhandene); darauf **flächengewichtetes Boxmittel** über die Fußspur des Ausgabepixels |
 
-Ein Ausgabepixel deckt auf Ebene `L` dann zwischen einem und zwei Ebenen-Pixeln ab; die bilineare Abtastung mittelt diese, statt eines
-herauszugreifen und die anderen zu überspringen. Beispiele: 50 % → Ebene 1 genau, jedes Ausgabepixel ist das Mittel eines
-2×2-Blocks; **30 % → Ebene 1** (1/0,3 = 3,3 ≥ 2), Schrittweite 1,67 Ebenen-Pixel; 25 % → Ebene 2 genau; 70 % → Ebene 0,
-Schrittweite 1,43 Pixel. Nicht endliche Nachbarn werden aus dem Mittel gelassen (das Pixel ist nur NaN, wenn alle vier es sind).
+Die Fußspur eines Ausgabepixels ist `[p − 0,5 / scale, p + 0,5 / scale]` je Achse (`p` der abgetastete Bildpunkt, auf das Bild
+begrenzt). Auf Ebene `L` ist sie zwischen einem und zwei Ebenen-Pixeln breit, trifft also höchstens drei davon; jedes Ebenen-Pixel
+zählt mit der **Länge seiner Überlappung** mit der Fußspur (ein Ebenen-Pixel deckt `2^L` Bildpixel ab, das letzte bei ungeraden Maßen
+weniger). Die Gewichte summieren sich zu 1 und sind je Achse getrennt vorberechnet; die Kosten je Ausgabepixel sind höchstens 3 × 3
+Lesezugriffe. Dadurch wird **kein Bildpixel übersprungen**, egal in welcher Phase (`x0`) die Ansicht liegt.
 
-Das ist ein Dreiecksfilter über höchstens zwei Ebenen-Pixel, kein vollständiger Boxfilter über die Fußspur. Das reicht für die
-Ansicht: ein Streifenmuster aus abwechselnd 0 und 200 ergibt bei 50 %, 30 %, 25 % und 10 % überall 100 ± 2 (Test
-`reduced_scales_do_not_alias`). Nur zwischen 50 % und 100 % bleibt ein Rest Aliasing bei einzelnen Pixel-Streifen, weil dort Ebene 0
-mit zwei Nachbarn gemittelt wird, die Fußspur aber nur 1 bis 2 Pixel breit ist.
+Beispiele: 50 % → Ebene 1, die Fußspur deckt genau ein Ebenen-Pixel, jedes Ausgabepixel ist das Mittel eines 2×2-Blocks; 30 % →
+Ebene 1, Fußspur 1,67 Ebenen-Pixel; 25 % → Ebene 2 genau; 70 % → Ebene 0, Fußspur 1,43 Bildpixel (Gewichte z. B. 1 : 0,43).
+Nicht endliche Pixel (NaN, ±∞) werden aus dem Mittel gelassen und die übrigen Gewichte neu normiert (das Ausgabepixel ist nur NaN,
+wenn kein Pixel der Fußspur endlich ist).
 
-Ist `scale` kleiner als `1 / 2^(letzte Ebene)` (unter etwa 3 % bei 26 MP), deckt ein Ausgabepixel mehr als zwei Pixel der letzten Ebene
-ab; das ist die Grenze der Pyramide und für eine Ansicht ohne Belang.
+Ein Boxmittel über 1,43 Pixel glättet ein Pixel-Streifenmuster nicht vollständig: Abwechselnd 0 und 200 ergibt bei 70 % je nach Phase
+60 bis 140 (statt 100), nie die vollen 0/200 und nie ein übersprungener Streifen. Knapp über 50 % (Fußspur knapp unter 2 Pixel) liegt
+das Ergebnis in jeder Phase bei 100 ± 2, ebenso bei 50 %, 30 %, 25 % und 10 % (Tests `scales_between_half_and_full_do_not_skip_pixels`,
+`a_scale_just_above_half_is_flat_in_every_phase`, `reduced_scales_do_not_alias`).
+
+**Grenzen:**
+
+- Ist `scale` kleiner als `1 / 2^(letzte Ebene)` (unter etwa 3 % bei 26 MP), deckt ein Ausgabepixel mehr als zwei Pixel der letzten
+  Ebene ab; es werden dann entsprechend mehr Ebenen-Pixel gemittelt, die Kosten bleiben durch die Ebenengröße begrenzt.
+- Am rechten und unteren Rand eines Bildes mit ungeraden Maßen mittelt `halve` die Pixel der **vorigen** Ebene gleich gewichtet
+  (Mittel von Mitteln); bei Ebene ≥ 2 weicht der äußerste Ebenen-Pixel deshalb leicht vom echten Boxmittel ab. Betroffen sind höchstens
+  `2^L` Bildpixel am Rand; sichtbar ist das nicht.
 
 ## Kanalansichten
 
@@ -88,7 +99,7 @@ zeilenweise, oberste Zeile zuerst; die Zeilen werden parallel über rayon gefül
 |---|---|
 | `scale` ≤ 0, NaN oder ∞ | `InvalidScale` |
 | `x0` oder `y0` nicht endlich | `InvalidOrigin` |
-| `out_w · out_h` > 64 000 000 (`MAX_OUTPUT_PIXELS`, 256 MB RGBA); geprüft **vor** jeder Allokation | `TooLarge` |
+| `out_w · out_h` > 64 000 000 (`MAX_OUTPUT_PIXELS`, 256 MB RGBA) oder `out_w`/`out_h` > 32 768 (`MAX_OUTPUT_EDGE`, begrenzt die Achsentabellen); geprüft **vor** jeder Allokation | `TooLarge` |
 | Bild ohne brauchbare Pixeldaten (siehe Pyramide) | `InvalidImage` |
 | weniger Tabellen als Ebenen (`render_rgba_with`) | `MissingLut` |
 
@@ -98,26 +109,45 @@ zeilenweise, oberste Zeile zuerst; die Zeilen werden parallel über rayon gefül
 
 `pixel_at(&Image, x, y)` liefert für die Bildkoordinate das **enthaltene** Pixel (`floor`, Ebene 0, nie die Pyramide) als `PixelValue`:
 `x`, `y` (Pixelindex), `raw` (physikalische Werte je Kanal — bei 16-bit-FITS mit BZERO 32768 also die Kamera-ADU, nie eine negative
-Zahl) und `norm` (0…1 vom Anzeigebereich, ohne Stretch). Außerhalb des Bildes, bei NaN/∞ oder bei zu kurzer Ebene: `None`. Nicht
-endliche Messwerte bleiben in `raw` und `norm` NaN. Bei Gleitkomma-Bildern liest `pixel_at(&Image, …)` den Anzeigebereich aus allen
-Pixeln; für die Maus-Abfrage deshalb `Pyramid::pixel_at` nehmen (oder `pixel_at_with` mit einem fertigen `Normaliser`).
+Zahl) und `norm` (0…1 vom Anzeigebereich, ohne Stretch). Außerhalb des Bildes, bei NaN/∞, ohne Ebenen oder bei zu kurzer Ebene: `None`. Nicht
+endliche Messwerte bleiben in `raw` und `norm` NaN. **Achtung:** bei Gleitkomma-Bildern liest `pixel_at(&Image, …)` den Anzeigebereich aus allen
+Pixeln (bei 60 MP über 100 ms); für die Maus-Abfrage deshalb `Pyramid::pixel_at` nehmen (oder `pixel_at_with` mit einem fertigen `Normaliser`).
 
 ## Messung (Release)
 
-`cargo test --release -p show-core -- --ignored --nocapture first_picture`: synthetisches 6248 × 4176 U16-Mono-Bild (26,1 MP, Rauschen
-plus leichter Gradient), Apple M4 Pro (12 Kerne), drei Läufe nacheinander. Kriterium der Abnahme: gesamt < 1 s; der
-Test schlägt in Release sonst fehl.
+Apple M4 Pro (12 Kerne), Release-Build, jeweils drei Läufe nacheinander (der Mac war nicht leer: eine zweite Session baute parallel,
+die Werte streuen deshalb um einige ms). Kriterium der Abnahme: **Datei öffnen, Statistik, Auto-STF und erstes Fit-Bild 2560 × 1440
+zusammen unter 1 s**; beide Tests schlagen in Release sonst fehl.
+
+**1. Ende zu Ende mit echtem FITS** — `crates/io/tests/first_picture.rs`:
+`cargo test --release -p show-io --test first_picture -- --ignored --nocapture`
+
+Der erste Test schreibt ein synthetisches 6248 × 4176 BITPIX-16-FITS mit BZERO 32768 (52 MB, Rauschen plus leichter Gradient) in den
+Temp-Ordner und liest es mit `show_io::open` + `read_image`; der zweite nimmt dieselbe Strecke für die größte FITS in
+`$SIDEREA_SHOW_SAMPLES` (übersprungen, wenn nicht gesetzt). Gemessen wurde mit dem Master-Flat-Ordner (6248 × 4176, 104 MB, Float).
+Die Datei liegt im Seitencache (frisch geschrieben bzw. zuvor gelesen); ein kalter Plattenzugriff ist nicht enthalten.
+
+| Schritt | synthetisch, 16 bit (ms) | echtes Master-Flat, 104 MB (ms) |
+|---|---|---|
+| `open` (Header) | 0,1 | 0,1 – 0,3 |
+| `read_image` | 12,5 – 13,7 | 20 – 32 |
+| `Pyramid::new` (6 Ebenen) | 6,1 – 7,1 | 11 – 16 |
+| `channel_stats` + `auto_stf` | 7,5 – 7,6 | 13 – 14 |
+| erstes Fit-Bild 2560 × 1440 (`render_rgba`, inkl. Tabellen) | 4,6 – 7,3 | 6,2 – 7,8 |
+| **Summe** | **32 – 35** | **52 – 69** |
+
+**2. Nur der Rechenkern** — `crates/core/src/render.rs`, ohne Lesen (`cargo test --release -p show-core -- --ignored --nocapture first_picture`),
+synthetisches Bild im Speicher:
 
 | Schritt | Messung (ms) |
 |---|---|
-| `Pyramid::new` (6 Ebenen) | 4,9 – 6,1 |
-| `channel_stats` | 6,2 – 6,8 |
-| `auto_stf` | < 0,02 |
-| erstes Fit-Bild 2560 × 1440 (`render_rgba`, inkl. Tabellen) | 2,2 – 2,6 |
-| **Summe** | **13,5 – 15,1** |
-| danach ein Rendern bei 100 % (2560 × 1440, `render_rgba_with`, Tabellen fertig) | 1,7 |
+| `Pyramid::new` | 5,2 – 6,5 |
+| `channel_stats` | 7,0 – 7,7 |
+| `auto_stf` | < 0,01 |
+| erstes Fit-Bild 2560 × 1440 (inkl. Tabellen) | 4,7 – 5,3 |
+| **Summe** | **17,6 – 18,8** |
+| danach ein Rendern bei 100 % (2560 × 1440, `render_rgba_with`, Tabellen fertig) | 2,5 – 2,9 |
 
-Nicht enthalten: das Lesen der Datei (Aufgabe von `show-io`, SIDSHOW-3) und das Kopieren der RGBA-Bytes ins Frontend (SIDSHOW-11).
-Das Budget von einer Sekunde bleibt damit fast vollständig für Lesen und Übertragung. Der Test mit Mono-U16 deckt den teuersten
-Kerndurchlauf für die gemessene Größe ab; Farbbilder rendern dreimal so viele Werte je Pixel, Gleitkomma-Bilder brauchen zusätzlich
-einen Durchlauf für den Anzeigebereich im Konstruktor.
+Das Budget von einer Sekunde ist damit mit großem Abstand eingehalten; nicht enthalten ist das Kopieren der RGBA-Bytes ins Frontend
+(SIDSHOW-11). Farbbilder rendern dreimal so viele Werte je Pixel; Gleitkomma-Bilder brauchen im Konstruktor einen zusätzlichen
+(einkernigen) Durchlauf für den Anzeigebereich, im echten Float-Master-Flat oben bereits enthalten.

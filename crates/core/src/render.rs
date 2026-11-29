@@ -13,6 +13,8 @@ use crate::stretch::{StretchLut, StretchParams};
 
 /// Largest accepted output size in pixels (64 M pixels = 256 MB of RGBA).
 pub const MAX_OUTPUT_PIXELS: u64 = 64_000_000;
+/// Largest accepted output width or height (the per-axis sample tables are sized by it).
+pub const MAX_OUTPUT_EDGE: u32 = 32_768;
 /// Coarser pyramid levels are built until the long edge is at most this many pixels.
 pub const PYRAMID_MIN_EDGE: usize = 256;
 
@@ -57,7 +59,7 @@ pub enum RenderError {
     InvalidScale,
     #[error("The view origin must be a finite number.")]
     InvalidOrigin,
-    #[error("The requested view is larger than 64 million pixels.")]
+    #[error("The requested view is larger than 64 million pixels or wider than 32768 pixels.")]
     TooLarge,
     #[error("The image has no usable pixel data.")]
     InvalidImage,
@@ -259,7 +261,10 @@ fn check_request(pyramid: &Pyramid, req: &ViewRequest) -> Result<(), RenderError
     if !req.x0.is_finite() || !req.y0.is_finite() {
         return Err(RenderError::InvalidOrigin);
     }
-    if u64::from(req.out_w) * u64::from(req.out_h) > MAX_OUTPUT_PIXELS {
+    if req.out_w > MAX_OUTPUT_EDGE
+        || req.out_h > MAX_OUTPUT_EDGE
+        || u64::from(req.out_w) * u64::from(req.out_h) > MAX_OUTPUT_PIXELS
+    {
         return Err(RenderError::TooLarge);
     }
     if !pyramid.valid {
@@ -268,61 +273,79 @@ fn check_request(pyramid: &Pyramid, req: &ViewRequest) -> Result<(), RenderError
     Ok(())
 }
 
-/// Sample positions along one axis of the output: two neighbouring source indices and the weight of the second.
+/// The source pixels (index in the sampled level, weight) that make up one output pixel along one axis. Empty:
+/// the output pixel lies outside the image. The weights of a non-empty tap sum to 1.
 #[derive(Clone, Copy)]
-struct Tap {
-    i0: usize,
-    i1: usize,
-    w: f32,
-    inside: bool,
+struct AxisTap {
+    first: usize,
+    len: usize,
 }
 
-const OUTSIDE: Tap = Tap {
-    i0: 0,
-    i1: 0,
-    w: 0.0,
-    inside: false,
-};
+struct Axis {
+    taps: Vec<AxisTap>,
+    entries: Vec<(usize, f32)>,
+}
+
+impl Axis {
+    fn entries(&self, tap: AxisTap) -> &[(usize, f32)] {
+        &self.entries[tap.first..tap.first + tap.len]
+    }
+}
+
+/// Overlaps shorter than this (in level-0 pixels) are floating point noise at the edge of a footprint.
+const MIN_OVERLAP: f64 = 1e-9;
 
 /// Taps for `n` output pixels along one axis. `dim` is the level-0 size, `level_dim` the size of the level that is
-/// sampled, `factor` the level-0 pixels per level pixel. `smooth` samples bilinearly between level pixel centres,
-/// otherwise the level pixel containing the point (nearest).
-fn axis_taps(
+/// sampled, `factor` the level-0 pixels per level pixel. With `area`, every output pixel averages the level pixels
+/// under its footprint `[p - 0.5 / scale, p + 0.5 / scale]` (clipped to the image), each weighted by the length of
+/// its overlap with the footprint (a level pixel covers `factor` level-0 pixels, the last one fewer). Without, it is
+/// the single level pixel containing the point `p` (nearest neighbour).
+fn build_axis(
     origin: f64,
     scale: f64,
     n: u32,
     dim: usize,
     level_dim: usize,
     factor: f64,
-    smooth: bool,
-) -> Vec<Tap> {
-    (0..n)
-        .map(|k| {
-            let p = origin + (f64::from(k) + 0.5) / scale;
-            if !(p >= 0.0 && p < dim as f64) {
-                return OUTSIDE;
-            }
-            let last = level_dim - 1;
-            if smooth {
-                let q = p / factor - 0.5;
-                let q0 = q.floor();
-                Tap {
-                    i0: (q0.max(0.0) as usize).min(last),
-                    i1: ((q0 + 1.0).max(0.0) as usize).min(last),
-                    w: (q - q0) as f32,
-                    inside: true,
+    area: bool,
+) -> Axis {
+    let mut taps = Vec::with_capacity(n as usize);
+    let mut entries: Vec<(usize, f32)> = Vec::new();
+    let (extent, half, last) = (dim as f64, 0.5 / scale, level_dim - 1);
+    for k in 0..n {
+        let p = origin + (f64::from(k) + 0.5) / scale;
+        let first = entries.len();
+        if !(p >= 0.0 && p < extent) {
+            taps.push(AxisTap { first, len: 0 });
+            continue;
+        }
+        if area {
+            let (lo, hi) = ((p - half).max(0.0), (p + half).min(extent));
+            let from = ((lo / factor) as usize).min(last);
+            let to = ((hi / factor).ceil() as usize).clamp(from + 1, level_dim);
+            let mut total = 0.0_f64;
+            for j in from..to {
+                let overlap = hi.min((j + 1) as f64 * factor) - lo.max(j as f64 * factor);
+                if overlap > MIN_OVERLAP {
+                    entries.push((j, overlap as f32));
+                    total += overlap;
                 }
+            }
+            if entries.len() == first {
+                entries.push((from, 1.0));
             } else {
-                let i = (p as usize).min(last);
-                Tap {
-                    i0: i,
-                    i1: i,
-                    w: 0.0,
-                    inside: true,
-                }
+                let inv = (1.0 / total) as f32;
+                entries[first..].iter_mut().for_each(|e| e.1 *= inv);
             }
-        })
-        .collect()
+        } else {
+            entries.push(((p as usize).min(last), 1.0));
+        }
+        taps.push(AxisTap {
+            first,
+            len: entries.len() - first,
+        });
+    }
+    Axis { taps, entries }
 }
 
 /// The finest level that is not finer than needed: the largest `L` with `2^L ≤ 1 / scale`, at most `max_level`.
@@ -338,33 +361,23 @@ fn level_for_scale(scale: f64, max_level: usize) -> usize {
     level
 }
 
-/// Value at a column tap `x` and a row (offsets `r0`, `r1` into the plane, weight `wy` of the second row).
-/// Non-finite neighbours are left out of the average (NaN when none is finite).
+/// Weighted mean of the source pixels under one output pixel (`xs` columns, `ys` rows of a plane `width` wide).
+/// Non-finite pixels are left out and the remaining weights renormalised (NaN when none is finite).
 #[inline(always)]
-fn sample(plane: &[f32], x: &Tap, r0: usize, r1: usize, wy: f32) -> f32 {
-    let a = plane[r0 + x.i0];
-    if x.w == 0.0 && wy == 0.0 {
-        return a;
+fn sample(plane: &[f32], width: usize, xs: &[(usize, f32)], ys: &[(usize, f32)]) -> f32 {
+    if let ([(x, _)], [(y, _)]) = (xs, ys) {
+        return plane[y * width + x];
     }
-    let b = plane[r0 + x.i1];
-    let c = plane[r1 + x.i0];
-    let d = plane[r1 + x.i1];
-    if a.is_finite() && b.is_finite() && c.is_finite() && d.is_finite() {
-        let top = a + (b - a) * x.w;
-        let bottom = c + (d - c) * x.w;
-        return top + (bottom - top) * wy;
-    }
-    let weights = [
-        (1.0 - x.w) * (1.0 - wy),
-        x.w * (1.0 - wy),
-        (1.0 - x.w) * wy,
-        x.w * wy,
-    ];
     let (mut sum, mut total) = (0.0_f32, 0.0_f32);
-    for (v, w) in [a, b, c, d].into_iter().zip(weights) {
-        if v.is_finite() && w > 0.0 {
-            sum += v * w;
-            total += w;
+    for &(y, wy) in ys {
+        let row = &plane[y * width..(y + 1) * width];
+        for &(x, wx) in xs {
+            let v = row[x];
+            if v.is_finite() {
+                let w = wx * wy;
+                sum += v * w;
+                total += w;
+            }
         }
     }
     if total > 0.0 { sum / total } else { f32::NAN }
@@ -378,10 +391,10 @@ enum Plan {
     Luminance,
 }
 
-fn fill_row(row: &mut [u8], xs: &[Tap], mut pixel: impl FnMut(&Tap) -> [u8; 3]) {
-    for (out, tx) in row.as_chunks_mut::<4>().0.iter_mut().zip(xs) {
-        if tx.inside {
-            let [r, g, b] = pixel(tx);
+fn fill_row(row: &mut [u8], xs: &Axis, mut pixel: impl FnMut(&[(usize, f32)]) -> [u8; 3]) {
+    for (out, &tap) in row.as_chunks_mut::<4>().0.iter_mut().zip(&xs.taps) {
+        if tap.len > 0 {
+            let [r, g, b] = pixel(xs.entries(tap));
             *out = [r, g, b, 255];
         }
     }
@@ -407,28 +420,13 @@ pub fn render_rgba_with(
         return Err(RenderError::MissingLut);
     }
 
-    let smooth = req.scale < 1.0;
+    let area = req.scale < 1.0;
     let level = level_for_scale(req.scale, pyramid.coarse.len());
     let (planes, lw, lh) = pyramid.level(level);
     let factor = (1_u64 << level) as f64;
-    let xs = axis_taps(
-        req.x0,
-        req.scale,
-        req.out_w,
-        pyramid.base.width,
-        lw,
-        factor,
-        smooth,
-    );
-    let ys = axis_taps(
-        req.y0,
-        req.scale,
-        req.out_h,
-        pyramid.base.height,
-        lh,
-        factor,
-        smooth,
-    );
+    let (base_w, base_h) = (pyramid.base.width, pyramid.base.height);
+    let xs = build_axis(req.x0, req.scale, req.out_w, base_w, lw, factor, area);
+    let ys = build_axis(req.y0, req.scale, req.out_h, base_h, lh, factor, area);
 
     let plan = match (planes_n, req.channel) {
         (1, _) => Plan::Grey(0),
@@ -442,23 +440,27 @@ pub fn render_rgba_with(
 
     let mut out = vec![0_u8; out_w * out_h * 4];
     out.par_chunks_mut(out_w * 4)
-        .zip(ys.par_iter())
-        .for_each(|(row, ty)| {
-            if !ty.inside {
+        .zip(ys.taps.par_iter())
+        .for_each(|(row, &ty)| {
+            if ty.len == 0 {
                 return;
             }
-            let (r0, r1) = (ty.i0 * lw, ty.i1 * lw);
-            let value =
-                |c: usize, tx: &Tap| luts[c].map(norm.norm(sample(&planes[c], tx, r0, r1, ty.w)));
+            let rows = ys.entries(ty);
+            let value = |c: usize, cols: &[(usize, f32)]| {
+                luts[c].map(norm.norm(sample(&planes[c], lw, cols, rows)))
+            };
             match plan {
-                Plan::Grey(c) => fill_row(row, &xs, |tx| {
-                    let g = value(c, tx);
+                Plan::Grey(c) => fill_row(row, &xs, |cols| {
+                    let g = value(c, cols);
                     [g, g, g]
                 }),
-                Plan::Rgb => fill_row(row, &xs, |tx| [value(0, tx), value(1, tx), value(2, tx)]),
-                Plan::Luminance => fill_row(row, &xs, |tx| {
-                    let sum =
-                        u16::from(value(0, tx)) + u16::from(value(1, tx)) + u16::from(value(2, tx));
+                Plan::Rgb => fill_row(row, &xs, |cols| {
+                    [value(0, cols), value(1, cols), value(2, cols)]
+                }),
+                Plan::Luminance => fill_row(row, &xs, |cols| {
+                    let sum = u16::from(value(0, cols))
+                        + u16::from(value(1, cols))
+                        + u16::from(value(2, cols));
                     let g = ((sum + 1) / 3) as u8;
                     [g, g, g]
                 }),
@@ -467,15 +469,17 @@ pub fn render_rgba_with(
     Ok(out)
 }
 
+/// Slow for float images (scans every pixel for the display range): use [`Pyramid::pixel_at`] for mouse moves.
 /// Values of the pixel containing the image point `(x, y)` (level-0 coordinates), or `None` outside the image.
-/// Scans the image for its display range when it holds floats; with a [`Pyramid`] use [`Pyramid::pixel_at`].
 pub fn pixel_at(image: &Image, x: f64, y: f64) -> Option<PixelValue> {
     pixel_at_with(image, &Normaliser::new(image), x, y)
 }
 
 /// [`pixel_at`] with a prebuilt normaliser.
 pub fn pixel_at_with(image: &Image, norm: &Normaliser, x: f64, y: f64) -> Option<PixelValue> {
-    if !(x >= 0.0 && y >= 0.0 && x < image.width as f64 && y < image.height as f64) {
+    if image.planes.is_empty()
+        || !(x >= 0.0 && y >= 0.0 && x < image.width as f64 && y < image.height as f64)
+    {
         return None;
     }
     let (ix, iy) = (x as usize, y as usize);
@@ -630,11 +634,7 @@ mod tests {
     /// Alternating columns 0 / 200 average to 100 at every reduced scale; picking single pixels would not.
     #[test]
     fn reduced_scales_do_not_alias() {
-        let (w, h) = (1200, 800);
-        let plane: Vec<f32> = (0..w * h)
-            .map(|i| if (i % w) % 2 == 0 { 0.0 } else { 200.0 })
-            .collect();
-        let p = Pyramid::new(Arc::new(image(SampleKind::U8, w, h, vec![plane])));
+        let p = stripes(1200, 800);
         for scale in [0.5, 0.3, 0.25, 0.1] {
             let out = greys(&render(
                 &p,
@@ -679,10 +679,11 @@ mod tests {
         let plane: Vec<f32> = (0..w * h).map(|i| (i / w) as f32 * 100.0).collect();
         let p = Pyramid::new(Arc::new(image(SampleKind::F32, w, h, vec![plane])));
         assert_eq!(p.level_size(1), Some((151, 2)));
-        // Output centre (x, y) = (1.5, 2.5) samples level 1 at q_y = 0.75: 0.25 * mean(0, 100) + 0.75 * 200 = 162.5
-        // of the display range 0..200, i.e. 255 * 162.5 / 200 = 207.2.
+        // Output centre (1.5, 2.5), footprint rows 1.5..3 (clipped to the image): level pixel row 0 (mean(0, 100) = 50)
+        // overlaps 0.5, row 1 (the single row 200) overlaps 1 -> (0.5 * 50 + 1 * 200) / 1.5 = 150 of the display range
+        // 0..200, i.e. 255 * 150 / 200 = 191.25.
         let out = greys(&render(&p, &req(0.5, 1.5, 0.5, 1, 1, ChannelView::Rgb)));
-        assert_eq!(out, vec![207]);
+        assert_eq!(out, vec![191]);
     }
 
     /// Review focus 4: the pyramid adds a third of level 0, never more than half, and shares level 0.
@@ -953,6 +954,155 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn stripes(w: usize, h: usize) -> Pyramid {
+        let plane: Vec<f32> = (0..w * h)
+            .map(|i| {
+                if (i % w).is_multiple_of(2) {
+                    0.0
+                } else {
+                    200.0
+                }
+            })
+            .collect();
+        Pyramid::new(Arc::new(image(SampleKind::U8, w, h, vec![plane])))
+    }
+
+    /// Between 50 % and 100 % the output pixel covers 1 to 2 source pixels. An area-weighted box over that footprint
+    /// has no phase in which a column is skipped. A box wider than one stripe cannot be flat on 1-pixel stripes: the
+    /// darkest window holds one dark column plus the rest bright, e.g. at 70 % (footprint 1.43) `0.43 * 200 / 1.43 = 60`,
+    /// i.e. at most 40 away from the mean 100. The old 2-tap bilinear reached 14 and 186 here.
+    #[test]
+    fn scales_between_half_and_full_do_not_skip_pixels() {
+        let p = stripes(1200, 800);
+        for (scale, max_dev) in [(0.7, 41), (0.6, 22)] {
+            for x0 in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let out = greys(&render(
+                    &p,
+                    &req(100.0 + x0, 100.0, scale, 96, 8, ChannelView::Rgb),
+                ));
+                for (k, &v) in out.iter().enumerate() {
+                    assert!(
+                        (i32::from(v) - 100).abs() <= max_dev,
+                        "scale {scale}, x0 {x0}, output pixel {k}: {v}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Just below 50 % the footprint is just under two source pixels: every phase averages one even and one odd column.
+    #[test]
+    fn a_scale_just_above_half_is_flat_in_every_phase() {
+        let p = stripes(1200, 800);
+        for x0 in [0.0, 0.5, 0.9, 1.3] {
+            let out = greys(&render(
+                &p,
+                &req(100.0 + x0, 100.0, 0.5001, 64, 4, ChannelView::Rgb),
+            ));
+            for (k, &v) in out.iter().enumerate() {
+                assert!(
+                    (i32::from(v) - 100).abs() <= 2,
+                    "x0 {x0}, output pixel {k}: {v}"
+                );
+            }
+        }
+    }
+
+    /// 4x4 grid at 50 %, origin (1, 0): output centre (2, 1), footprint x 1..3, y 0..2 -> pixels 16, 32, 80, 96.
+    /// Origin (0.5, 0): centre (1.5, 1), footprint x 0.5..2.5 (weights 1/4, 1/2, 1/4), y 0..2 -> 32, 48, 64 columns.
+    #[test]
+    fn a_fractional_origin_below_full_scale_weights_by_area() {
+        let p = Pyramid::new(grid4());
+        let one = |x0, y0| greys(&render(&p, &req(x0, y0, 0.5, 1, 1, ChannelView::Rgb)))[0];
+        assert_eq!(one(1.0, 0.0), 56);
+        assert_eq!(one(0.5, 0.0), 48);
+        // Origin (0.5, 0.25): footprint x 0.5..2.5, y 0.25..2.25 -> weights 1/4 : 1/2 : 1/4 over columns 0..2 and
+        // 3/8 : 1/2 : 1/8 over rows 0..2; summed directly.
+        let (xs, ys) = (
+            [(0, 0.25), (1, 0.5), (2, 0.25)],
+            [(0, 0.375), (1, 0.5), (2, 0.125)],
+        );
+        let want: f64 = ys
+            .iter()
+            .flat_map(|&(y, wy)| {
+                xs.iter()
+                    .map(move |&(x, wx)| wx * wy * (16 * (4 * y + x)) as f64)
+            })
+            .sum();
+        assert_eq!(one(0.5, 0.25), want.round() as u8);
+    }
+
+    #[test]
+    fn a_colour_image_below_full_scale_goes_through_the_pyramid() {
+        let img = Arc::new(image(
+            SampleKind::U8,
+            600,
+            400,
+            vec![
+                vec![50.0; 240_000],
+                vec![100.0; 240_000],
+                vec![150.0; 240_000],
+            ],
+        ));
+        let p = Pyramid::new(img);
+        assert!(p.level_count() > 1);
+        for scale in [0.7, 0.3] {
+            let out = render(&p, &req(10.0, 10.0, scale, 20, 10, ChannelView::Rgb));
+            for px in out.as_chunks::<4>().0 {
+                assert_eq!(px, &[50, 100, 150, 255], "scale {scale}");
+            }
+        }
+    }
+
+    /// Image 301 wide (odd): level 1 is 151 wide and its last pixel is column 300 alone. Origin 1, scale 0.5: output
+    /// pixel 149 has its centre at 300 and covers 299..301 -> weights 1/2 : 1/2 of level pixels 149 (mean of columns
+    /// 298, 299 = 298.5) and 150 (column 300) = 299.25 of 0..300 -> 254. Pixel 150 has its centre at 302, outside.
+    #[test]
+    fn the_last_column_of_an_odd_image_is_rendered_at_reduced_scale() {
+        let (w, h) = (301, 3);
+        let plane: Vec<f32> = (0..w * h).map(|i| (i % w) as f32).collect();
+        let p = Pyramid::new(Arc::new(image(SampleKind::F32, w, h, vec![plane])));
+        let out = render(&p, &req(1.0, 0.0, 0.5, 152, 1, ChannelView::Rgb));
+        let px = out.as_chunks::<4>().0;
+        assert_eq!((px[149][0], px[149][3]), (254, 255));
+        assert_eq!(px[150][3], 0);
+        assert_eq!(px[151][3], 0);
+    }
+
+    #[test]
+    fn luminance_treats_a_non_finite_channel_as_black() {
+        let img = Arc::new(image(
+            SampleKind::U8,
+            1,
+            1,
+            vec![vec![90.0], vec![f32::NAN], vec![30.0]],
+        ));
+        let p = Pyramid::new(img);
+        let out = render(&p, &req(0.0, 0.0, 1.0, 1, 1, ChannelView::Luminance));
+        assert_eq!(out, vec![40, 40, 40, 255]);
+    }
+
+    #[test]
+    fn absurdly_long_edges_are_rejected_before_any_allocation() {
+        let p = Pyramid::new(grid4());
+        let long = |w, h| {
+            render_rgba(
+                &p,
+                &req(0.0, 0.0, 1.0, w, h, ChannelView::Rgb),
+                &StretchParams::linear(),
+            )
+        };
+        assert_eq!(long(64_000_000, 1), Err(RenderError::TooLarge));
+        assert_eq!(long(1, 40_000), Err(RenderError::TooLarge));
+        assert!(long(32_768, 1).is_ok());
+    }
+
+    #[test]
+    fn pixel_at_of_an_image_without_planes_is_none() {
+        let empty = image(SampleKind::U8, 2, 2, vec![]);
+        assert!(pixel_at(&empty, 0.5, 0.5).is_none());
     }
 
     /// Release timing of the whole path to the first picture of a 26 MP 16-bit image (SIDSHOW-9 acceptance):
