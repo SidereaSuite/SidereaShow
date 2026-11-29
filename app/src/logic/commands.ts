@@ -18,6 +18,7 @@ export type CommandId =
   | "toggleAuto"
   | "toggleLinked"
   | "toggleDebayer"
+  | "toggleInfoLine"
   | PatternCommand;
 
 const commandIds: readonly string[] = [
@@ -30,6 +31,7 @@ const commandIds: readonly string[] = [
   "toggleAuto",
   "toggleLinked",
   "toggleDebayer",
+  "toggleInfoLine",
   ...PATTERNS.map((pattern) => `debayerPattern:${pattern}`),
 ] satisfies string[];
 

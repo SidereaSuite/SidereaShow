@@ -4,6 +4,7 @@
 //! Readers never panic on malformed input: sizes taken from a header are checked against the file length before
 //! any memory is reserved, and every problem is reported as an [`Error`] with a readable message.
 
+mod derived;
 mod fits;
 mod raster;
 mod xisf;
@@ -15,6 +16,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+pub use derived::{Derived, derive};
 pub use show_core::{BayerPattern, Image, RawScale, SampleKind};
 
 /// File format of a [`Document`].

@@ -111,3 +111,28 @@ export interface SettingsDto {
   autoStretch: boolean;
   theme: string;
 }
+
+/** One header card as `get_header` sends it: the value is text, `kind` tells how to draw and copy it. */
+export interface CardDto {
+  key: string;
+  value: string;
+  kind: "text" | "int" | "float" | "bool" | "empty";
+  comment: string | null;
+  source: "fits" | "fitsCompression" | "xisfProperty" | "exif" | "file";
+}
+
+/** A value worked out from the cards (pixel scale, field of view, ...). `utc` values are ISO times the window shows in local time. */
+export interface DerivedDto {
+  key: string;
+  value: string;
+  kind: "text" | "utc";
+  formula: string;
+  sources: string[];
+}
+
+/** The header of the image on screen: the HDU, all its cards in file order and the derived values. */
+export interface HeaderDto {
+  hdu: { index: number; name: string };
+  cards: CardDto[];
+  derived: DerivedDto[];
+}

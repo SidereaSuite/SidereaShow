@@ -52,7 +52,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         .item(&item("debayerPattern:GRBG", "GRBG", None)?)
         .item(&item("debayerPattern:GBRG", "GBRG", None)?)
         .build()?;
-    // The letter keys of the window (A, L, D, P) are not accelerators here: a plain letter in the menu would take the key from the
+    // The letter keys of the window (A, L, D, I, P) are not accelerators here: a plain letter in the menu would take the key from the
     // text fields and lists of the window. The items only make the actions findable and clickable.
     let view_menu = SubmenuBuilder::new(handle, "View")
         .item(&item("zoomFit", "Fit", Some("Cmd+0"))?)
@@ -66,6 +66,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         .item(&patterns)
         .separator()
         .item(&item("togglePanel", "Toggle Panel", None)?)
+        .item(&item("toggleInfoLine", "Info Line", None)?)
         .separator()
         .fullscreen()
         .build()?;

@@ -3,6 +3,7 @@
 //! Vue frontend (`app/src`), documented in `docs/ipc.md`.
 
 mod dto;
+mod header;
 mod latest;
 mod menu;
 
@@ -14,6 +15,7 @@ use dto::{
     ViewStateDto, document_dto, folder_dto, histogram_dto, parse_channel, parse_histogram_kind,
     parse_pattern, thumbnail_bytes, view_dto,
 };
+use header::{HeaderDto, header_dto};
 use latest::Latest;
 use serde::{Serialize, Serializer};
 use show_session::{Library, LibraryConfig, Loaded, Session, SessionError, Settings, Shown};
@@ -322,6 +324,20 @@ async fn get_histogram(kind: String, state: Shared<'_>) -> CommandResult<Option<
     .await
 }
 
+/// The cards of the image on screen (its HDU) with the values worked out from them, or `null` without an image. Cheap: a few
+/// hundred cards at most, nothing is decoded.
+#[tauri::command]
+fn get_header(state: Shared<'_>) -> Option<HeaderDto> {
+    let shown = state.snapshot()?;
+    let hdu = shown.summary().hdu;
+    shown
+        .document()
+        .hdus
+        .iter()
+        .find(|h| h.index == hdu)
+        .map(header_dto)
+}
+
 /// Runs a change of the view state off the main thread and answers with the new state. A change that a newer change or file took
 /// over before it was ready is answered with `"superseded"`; the state keeps it all the same (see `Session::update`).
 async fn change_view(
@@ -415,6 +431,7 @@ pub fn run() {
             pixel_at,
             get_view_state,
             get_histogram,
+            get_header,
             set_auto_stretch,
             set_linked,
             set_channel_view,

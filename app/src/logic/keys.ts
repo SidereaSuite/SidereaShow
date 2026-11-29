@@ -1,6 +1,6 @@
 // The keys of the window (the native menu of the Mac has the same commands, see commands.ts).
 //
-//   Cmd/Ctrl+O  open     0  fit     1  100 %     + / −  zoom     A  Auto     L  Linked     D  Debayer     P  panel
+//   Cmd/Ctrl+O  open     0  fit     1  100 %     + / −  zoom     A  Auto     L  Linked     D  Debayer     P  panel     I  info line
 //
 // Tab is not a command: it moves the keyboard focus, so the image area is no focus trap (docs/design.md).
 //
@@ -38,6 +38,8 @@ export function commandForKey(event: KeyInput, mac: boolean): CommandId | null {
       return "toggleDebayer";
     case "p":
       return "togglePanel";
+    case "i":
+      return "toggleInfoLine";
     default:
       return zoomCommand(key);
   }

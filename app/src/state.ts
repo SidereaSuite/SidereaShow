@@ -5,11 +5,12 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { patternOf, type CommandId } from "./logic/commands";
+import { movePinned, shiftPinned, togglePinned } from "./logic/header";
 import { createCoalescer, createLatest } from "./logic/latest";
 import { clampPanelWidth, panelWidthFromSetting, panelWidthToSetting } from "./logic/panel";
 import { createViewControl, optimisticDebayer } from "./logic/viewChange";
 import { actualSize, clampPan, fitView, imagePixel, zoomAt, type Size, type View } from "./logic/viewport";
-import type { ChannelName, DocumentDto, PatternName, PixelDto, SettingsDto, ViewStateDto } from "./types";
+import type { ChannelName, DocumentDto, HeaderDto, PatternName, PixelDto, SettingsDto, ViewStateDto } from "./types";
 
 // Panel open and width live in settings.json of the app config folder (see "settings" below); only the folded sections stay here.
 const STORE_SECTIONS = "show.panel.sections";
@@ -74,6 +75,12 @@ export const state = reactive({
   /** Null: the default width of the CSS token --side. */
   panelWidth: null as number | null,
   sections: rememberedSections(),
+  /** The header of the image on screen (cards and derived values); null without an image. */
+  header: null as HeaderDto | null,
+  /** The pinned header keys in pin order (`derived:<name>` for a derived value), from settings.json. */
+  pinned: [] as string[],
+  /** The info line on the image is on. */
+  infoLine: false,
   /** Which histogram the Stretch section plots. */
   histogramKind: "input" as "input" | "display",
   /** A problem while drawing (a view the renderer refused), shown in the status bar. */
@@ -184,6 +191,22 @@ function showDocument(doc: DocumentDto, keepView: boolean): void {
   const sameSize = before && before.image.width === doc.image.width && before.image.height === doc.image.height;
   if (!keepView || !sameSize) fit();
   void showTitle();
+  void loadHeader();
+}
+
+/** The newest header request; the header of a file that has been replaced meanwhile is dropped. */
+const headers = createLatest();
+
+/** Asks for the header of the image on screen. The panel keeps the old rows until the new ones are there. */
+async function loadHeader(): Promise<void> {
+  const token = headers.next();
+  try {
+    const header = await api.getHeader();
+    if (headers.isCurrent(token)) state.header = header;
+  } catch {
+    // Not running inside Tauri, or the image went away: no header rather than a stale one.
+    if (headers.isCurrent(token)) state.header = null;
+  }
 }
 
 /** The newest open or select; the answer of an older one is dropped, as the backend does not install it either. */
@@ -205,6 +228,8 @@ export async function openFile(path: string): Promise<void> {
     if (!loads.isCurrent(token) || message === api.SUPERSEDED) return;
     state.error = { message, file: baseName(path) };
     state.doc = null;
+    headers.next();
+    state.header = null;
     state.hover = null;
     state.imageGeneration += 1;
     void showTitle();
@@ -301,6 +326,8 @@ export async function loadSettings(): Promise<void> {
   }
   state.panelOpen = settings.panelOpen;
   state.panelWidth = panelWidthFromSetting(settings.panelWidth);
+  state.pinned = [...settings.pinned];
+  state.infoLine = settings.infoLine;
 }
 
 /** Changes settings and writes them. `delayed` waits for a quiet moment first, for changes that come in streams (dragging the width). */
@@ -326,6 +353,33 @@ export function togglePanel(): void {
 export function setPanelWidth(width: number | null): void {
   state.panelWidth = width === null ? null : clampPanelWidth(width);
   saveSettings({ panelWidth: panelWidthToSetting(state.panelWidth) }, true);
+}
+
+// ---- header pins and info line -----------------------------------------------------------------------------------------
+
+/** Pins or unpins a header key (or `derived:<name>`); the pins are global and stay for the next start. */
+export function togglePin(key: string): void {
+  setPinned(togglePinned(state.pinned, key));
+}
+
+/** Moves the pin at `from` before the pin at `before` (a drag in the Pinned group). */
+export function movePin(from: number, before: number): void {
+  setPinned(movePinned(state.pinned, from, before));
+}
+
+/** Moves a pin one place up or down (Alt+arrows on a focused pinned row). */
+export function shiftPin(key: string, delta: -1 | 1): void {
+  setPinned(shiftPinned(state.pinned, key, delta));
+}
+
+function setPinned(pinned: string[]): void {
+  state.pinned = pinned;
+  saveSettings({ pinned });
+}
+
+export function toggleInfoLine(): void {
+  state.infoLine = !state.infoLine;
+  saveSettings({ infoLine: state.infoLine });
 }
 
 export function toggleSection(name: "stretch" | "header"): void {
@@ -361,6 +415,9 @@ export function runCommand(id: CommandId): void {
       break;
     case "toggleLinked":
       if (state.doc && isColour() && state.doc.view.auto) void setLinked(!state.doc.view.linked);
+      break;
+    case "toggleInfoLine":
+      toggleInfoLine();
       break;
     case "toggleDebayer":
       if (state.doc && hasBayer()) void setDebayer(!state.doc.view.debayer.enabled);

@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { parseThumbnail, type ThumbnailBytes } from "./logic/thumbnail";
-import type { ChannelName, DocumentDto, FolderDto, HistogramDto, PatternName, PixelDto, SettingsDto, ViewRequestDto, ViewStateDto } from "./types";
+import type { ChannelName, DocumentDto, FolderDto, HeaderDto, HistogramDto, PatternName, PixelDto, SettingsDto, ViewRequestDto, ViewStateDto } from "./types";
 
 /** What a request rejects with when a newer one has arrived meanwhile. */
 export const SUPERSEDED = "superseded";
@@ -29,6 +29,8 @@ export const pixelAt = (x: number, y: number): Promise<PixelDto | null> => invok
 export const getViewState = (): Promise<ViewStateDto | null> => invoke("get_view_state");
 /** The histogram of the image on screen, `null` without one. */
 export const getHistogram = (kind: HistogramDto["kind"]): Promise<HistogramDto | null> => invoke("get_histogram", { kind });
+/** The header of the image on screen, `null` without one. */
+export const getHeader = (): Promise<HeaderDto | null> => invoke("get_header");
 // The view changes answer with the whole new view state, or reject with "superseded" when a newer change took over.
 export const setAutoStretch = (on: boolean): Promise<ViewStateDto> => invoke("set_auto_stretch", { on });
 export const setLinked = (on: boolean): Promise<ViewStateDto> => invoke("set_linked", { on });

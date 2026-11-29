@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import iconUrl from "../../../docs/design/icon/icon.svg?url";
 import * as api from "../api";
 import { formatZoom } from "../logic/format";
+import { infoText } from "../logic/infoLine";
 import { liveTransform, renderRequest, tileCssSize, wheelFactor, type Size, type View } from "../logic/viewport";
 import { fit, hoverAt, openDialog, panTo, renders, setBox, setDpr, showActualSize, state, zoomBy } from "../state";
 
@@ -167,6 +168,9 @@ function onDoubleClick(event: MouseEvent): void {
   else fit();
 }
 
+// The pinned header values as one line at the bottom left (I switches it off).
+const info = computed(() => (state.doc && state.infoLine ? infoText(state.pinned, state.header) : ""));
+
 const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.image.width} by ${state.doc.image.height} pixels` : "Image area"));
 </script>
 
@@ -208,6 +212,8 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
       <p class="hint">or drop it here</p>
       <button class="btn" @click="openDialog()">Open…</button>
     </div>
+
+    <div v-if="info" class="plate info" :title="info" aria-label="Image info">{{ info }}</div>
 
     <div v-if="state.doc" class="plate zoom">
       <button class="plate-btn" aria-label="Zoom out" @click="zoomBy(1 / 1.25)">−</button>
@@ -335,6 +341,16 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
   border-radius: var(--r-l);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
+}
+/* The info line: pinned header values, one line, cut with an ellipsis before it runs into the zoom plate. */
+.info {
+  left: 16px;
+  bottom: 16px;
+  max-width: calc(100% - 16px - 16px - 200px);
+  padding: 6px 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .zoom {
   right: 16px;
