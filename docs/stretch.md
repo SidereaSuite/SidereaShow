@@ -115,3 +115,33 @@ liegt nicht über dem Eingabewert, sondern über der Position `x` zwischen Schwa
 linear. So sind die Einträge bei 0 am dichtesten, wo die Kurve bei kleinem `mid` am steilsten ist. `map` liefert dasselbe wie `apply`
 (NaN → 0; bei leerem oder umgekehrtem Bereich die harte Schwelle) und weicht höchstens um **1** von `round(apply · 255)` ab — getestet bis
 `mid = 1e-7`.
+
+## Debayer
+
+`show_core::debayer_bilinear(&Image, BayerPattern) -> Image` macht aus einem Mosaik mit einer Ebene ein RGB-Bild (drei Ebenen R, G, B,
+gleiche Größe, `cfa: None`, `raw` und `nonlinear` bleiben). Das Muster übergibt der Aufrufer: `debayer(&Image) -> Option<Image>` nimmt
+`Image.cfa` (aus `BAYERPAT`, `XBAYROFF`/`YBAYROFF` und `ROWORDER`, siehe `docs/formats.md`) und liefert `None`, wenn kein Muster da ist
+oder das Bild schon drei Ebenen hat. Hat der Header kein Muster, bleibt das Bild mono, und die Oberfläche kann `debayer_bilinear` mit
+einem von Hand gewählten Muster aufrufen. Das Muster gilt relativ zur **angezeigten** Zeile 0 / Spalte 0 — die Verschiebung durch
+Offsets und Zeilenumkehr hat der Leser schon eingerechnet; wer ein Muster von Hand wählt, wählt es so, wie es im angezeigten Bild
+beginnt. Ein Bild, das kein Ein-Ebenen-Mosaik ist, kommt unverändert zurück (kein Panic).
+
+Verfahren, je Pixel nach der Farbe seines Filters:
+
+| Pixel ist | Grün | Rot | Blau |
+|---|---|---|---|
+| Rot | Mittel der 4 orthogonalen Nachbarn | eigener Wert | Mittel der 4 Diagonalen |
+| Blau | Mittel der 4 orthogonalen Nachbarn | Mittel der 4 Diagonalen | eigener Wert |
+| Grün | eigener Wert | Mittel der 2 Nachbarn in der Zeile bzw. Spalte, wo Rot sitzt | Mittel der 2 Nachbarn in der anderen Richtung |
+
+Am Rand werden fehlende Nachbarn **gespiegelt** (Index −1 wird 1, Index n wird n−2). Das erhält die Parität und damit die Filterfarbe
+des Nachbarn; bei Bildern mit einer Seite von nur einem Pixel gibt es keinen Nachbarn außer dem Pixel selbst. Eine flache Farbe wird
+exakt rekonstruiert (auch am Rand), eine lineare Rampe im Inneren ebenfalls. Gerechnet wird parallel je Zeile (rayon), ohne Kopie des
+Mosaiks.
+
+Tests (`crates/core/src/debayer.rs`): je Muster ein synthetisches Mosaik aus R=0,8, G=0,5, B=0,2 (Ergebnis gleich der Farbe, exakt),
+eine Rampe, ein um eine Zeile oder Spalte falsch gewähltes Muster (muss deutlich abweichen — ein Offset-Fehler macht den Test rot) und
+Randfälle bis 1×1.
+
+**Geschwindigkeit** (`cargo test --release -p show-core -- --ignored debayer`, Apple-Silicon-Mac): 26 MP (6248 × 4176) in rund
+**11 ms**, Vorgabe < 150 ms. Der Test ist `#[ignore]`, weil Zeitmessungen in Debug-Builds und auf CI-Maschinen nichts aussagen.
