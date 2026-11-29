@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Siderea Show — UI mockup</title>
+<!-- Static mockup of the main window (docs/design.md). Image, histogram and thumbnails are synthetic. -->
+<link rel="stylesheet" href="tokens.css">
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{background:var(--bg);color:var(--text);font:var(--fs)/1.35 var(--font);font-variant-numeric:tabular-nums;overflow:hidden}
+  button,input,select{font:inherit;color:inherit}
+  .mono{font-family:var(--font-mono)}
+  .app{display:grid;grid-template-rows:var(--toolbar) 1fr var(--status);height:100vh}
+  .app.present{grid-template-rows:1fr}
+  .app.present .main{grid-template-columns:1fr}
+  .app.present .toolbar,.app.present .status,.app.present .side,.app.present .film{display:none}
+
+  /* toolbar */
+  .toolbar{display:flex;align-items:center;gap:8px;padding:0 10px;background:var(--chrome);border-bottom:1px solid var(--line)}
+  .grow{flex:1}
+  .btn{height:var(--h-btn);display:inline-flex;align-items:center;gap:6px;padding:0 10px;border:1px solid var(--line-strong);
+    background:var(--raised);border-radius:var(--r);cursor:pointer}
+  .btn:hover{background:var(--raised-h)}
+  .btn.ghost{border-color:transparent;background:transparent}
+  .btn.icon{width:var(--h-btn);padding:0;justify-content:center}
+  .btn.on{background:var(--accent-soft);border-color:var(--accent-ink);color:var(--accent-ink)}
+  .btn:focus-visible,.seg button:focus-visible,input:focus-visible,select:focus-visible,.thumb:focus-visible,.row:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:var(--r);overflow:hidden;height:var(--h-btn)}
+  .seg button{border:0;background:var(--raised);padding:0 10px;cursor:pointer}
+  .seg button+button{border-left:1px solid var(--line)}
+  .seg button.on{background:var(--accent-soft);color:var(--accent-ink)}
+  .file{max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sel{height:var(--h-btn);background:var(--field);border:1px solid var(--line-strong);border-radius:var(--r);padding:0 6px}
+  .sep{width:1px;height:20px;background:var(--line-strong);opacity:.5}
+  .zoomv{min-width:46px;text-align:center}
+
+  /* main */
+  .main{display:grid;grid-template-columns:1fr var(--side);min-height:0}
+  .main.nopanel{grid-template-columns:1fr 0}
+  .main.nopanel .side{display:none}
+  .stage{display:grid;grid-template-rows:1fr var(--filmstrip);min-width:0;min-height:0}
+  .app.present .stage{grid-template-rows:1fr 0}
+  .view{position:relative;background:var(--canvas);overflow:hidden}
+  .app.present .view{background:#000}
+  .view canvas{position:absolute;inset:16px;width:calc(100% - 32px);height:calc(100% - 32px);object-fit:contain}
+  .plate{position:absolute;background:var(--canvas-chrome);color:var(--on-canvas);border-radius:var(--r-l);padding:6px 10px;
+    border:1px solid var(--canvas-line);backdrop-filter:blur(6px)}
+  .info{left:16px;bottom:16px;white-space:nowrap}
+  .app.present .info{left:50%;transform:translateX(-50%);font-size:15px}
+  .info.hidden{display:none}
+  .zoom{right:16px;bottom:16px;display:flex;gap:10px;color:var(--on-canvas-muted)}
+  .app.present .zoom{display:none}
+  .presentbar{display:none;top:16px;left:50%;transform:translateX(-50%);gap:14px;align-items:center}
+  .app.present .presentbar{display:flex}
+
+  /* filmstrip */
+  .film{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--chrome);border-top:1px solid var(--line);overflow-x:auto}
+  .thumb{flex:none;width:72px;cursor:pointer;text-align:center;border-radius:var(--r);padding:0;border:0;background:none}
+  .thumb canvas{display:block;width:72px;height:54px;border-radius:var(--r);background:var(--canvas);border:2px solid transparent}
+  .thumb.cur canvas{border-color:var(--accent)}
+  .thumb span{display:block;font-size:var(--fs-xs);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+  .thumb.cur span{color:var(--text)}
+  .count{margin-left:auto;padding-left:12px;color:var(--muted);white-space:nowrap}
+
+  /* side panel */
+  .side{background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;min-height:0}
+  .sec-h{display:flex;align-items:center;gap:6px;height:var(--h-row);padding:0 12px;background:var(--chrome);border-bottom:1px solid var(--line);
+    font-weight:600;cursor:pointer;user-select:none}
+  .sec-h .chev{color:var(--muted);width:12px}
+  .sec-b{padding:12px}
+  .collapsed+.sec-b{display:none}
+  .hist{position:relative}
+  .hist canvas{display:block;width:100%;height:84px;background:var(--field);border-radius:var(--r)}
+  .handles{position:relative;height:12px;margin-top:2px}
+  .handles i{position:absolute;top:0;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;transform:translateX(-6px)}
+  .h-black{border-bottom:9px solid #141414;filter:drop-shadow(0 0 1px var(--text))}
+  .h-mid{border-bottom:9px solid var(--muted)}
+  .h-white{border-bottom:9px solid var(--knob)}
+  .line{display:flex;align-items:center;gap:8px;margin-top:10px}
+  .lbl{color:var(--muted);min-width:64px}
+  .num{width:72px;height:var(--h-field);background:var(--field);border:1px solid var(--line-strong);border-radius:var(--r);padding:0 6px;text-align:right;font-family:var(--font-mono)}
+  .search{width:100%;height:var(--h-field);background:var(--field);border:1px solid var(--line-strong);border-radius:var(--r);padding:0 8px}
+  .grp{margin:12px 0 4px;color:var(--muted);font-size:var(--fs-s);text-transform:uppercase;letter-spacing:.04em}
+  .row{display:grid;grid-template-columns:18px 88px 1fr;align-items:baseline;gap:6px;min-height:24px;padding:3px 4px;border-radius:var(--r)}
+  .row:hover{background:var(--raised)}
+  .row.pin{background:var(--accent-soft)}
+  .row .star{cursor:pointer;color:var(--off);border:0;background:none;padding:0;font-size:13px;line-height:1;visibility:hidden}
+  .row:hover .star,.row:focus-within .star,.row.pin .star{visibility:visible}
+  .row.pin .star{color:var(--accent-ink)}
+  .k{font-family:var(--font-mono);overflow:hidden;text-overflow:ellipsis}
+  .v{font-family:var(--font-mono);overflow-wrap:anywhere}
+  .v small{display:block;font-family:var(--font);color:var(--muted);font-size:var(--fs-s)}
+  .row.missing .v{color:var(--off)}
+
+  /* status bar */
+  .status{display:flex;align-items:center;gap:14px;padding:0 12px;background:var(--chrome);border-top:1px solid var(--line);color:var(--muted);font-size:var(--fs-s);font-family:var(--font-mono);white-space:nowrap;overflow:hidden}
+  .note{position:fixed;left:24px;top:56px;background:var(--raised);border:1px solid var(--line-strong);border-radius:var(--r-l);padding:8px 10px;
+    font-size:var(--fs-s);color:var(--muted);max-width:280px;z-index:2}
+  .app.present ~ .note{display:none}
+  @media (prefers-reduced-motion:no-preference){.row,.btn{transition:background .12s}}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <header class="toolbar">
+    <button class="btn">Open</button>
+    <span class="file" title="/Astro/2026-11-21/M31/Light/M31_L_300s_0012.fits">M31_L_300s_0012.fits</span>
+    <select class="sel" aria-label="HDU"><option>HDU 1 / 1 · PRIMARY</option></select>
+    <span class="grow"></span>
+    <div class="seg" role="group" aria-label="Zoom mode"><button class="on">Fit</button><button>100 %</button></div>
+    <button class="btn icon ghost" aria-label="Zoom out">−</button><span class="zoomv">38 %</span><button class="btn icon ghost" aria-label="Zoom in">+</button>
+    <span class="grow"></span>
+    <select class="sel" aria-label="Stretch"><option>Auto-STF</option><option>Linear</option><option>Asinh</option><option>Log</option><option>Manual</option></select>
+    <button class="btn on" title="Linked channels (L)">Linked</button>
+    <button class="btn on" id="debayer" title="Debayer RGGB (D)">Debayer</button>
+    <span class="sep"></span>
+    <button class="btn" id="presentBtn" title="Present (F)">Present</button>
+    <button class="btn icon on" id="panelBtn" title="Panel (Tab)" aria-label="Toggle panel">▥</button>
+  </header>
+
+  <div class="main" id="main">
+    <div class="stage">
+      <div class="view" role="img" aria-label="M31_L_300s_0012.fits, 6248 by 4176 pixels">
+        <canvas id="img" width="1248" height="834"></canvas>
+        <div class="plate info" id="info"></div>
+        <div class="plate zoom"><span>−</span><span>38 %</span><span>+</span><span>Fit</span></div>
+        <div class="plate presentbar"><span>‹</span><span>12 / 48</span><span>›</span><button class="btn" id="exitBtn">Exit</button></div>
+      </div>
+      <nav class="film" id="film" aria-label="Files in this folder"></nav>
+    </div>
+
+    <aside class="side" aria-label="Inspector">
+      <div class="sec-h" data-sec><span class="chev">▾</span>Stretch</div>
+      <div class="sec-b">
+        <div class="hist"><canvas id="hist" width="592" height="168"></canvas></div>
+        <div class="handles" aria-hidden="true"><i class="h-black" style="left:9%"></i><i class="h-mid" style="left:14%"></i><i class="h-white" style="left:100%"></i></div>
+        <div class="line"><div class="seg"><button class="on">Input</button><button>Display</button></div></div>
+        <div class="line"><span class="lbl">Black</span><input class="num" value="0.0214"><span class="lbl" style="min-width:0">Mid</span><input class="num" value="0.0031"></div>
+        <div class="line"><span class="lbl">White</span><input class="num" value="1.0000"><span class="grow"></span><button class="btn ghost">Reset</button></div>
+        <div class="line"><span class="lbl">Channels</span><div class="seg"><button class="on">RGB</button><button>R</button><button>G</button><button>B</button><button>L</button></div></div>
+      </div>
+
+      <div class="sec-h" data-sec><span class="chev">▾</span>Header</div>
+      <div class="sec-b">
+        <input class="search" id="q" placeholder="Filter keywords" aria-label="Filter keywords">
+        <div id="hdr"></div>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="status">
+    <span>6248 × 4176</span><span>16 bit</span><span>Bayer RGGB → RGB</span><span>x 3120 y 2088</span><span>1832 ADU (0.0280)</span><span>38 %</span>
+  </footer>
+</div>
+<div class="note">Mockup · keys: <b>F</b> present, <b>Tab</b> panel, <b>I</b> info line, <b>T</b> theme. Click ☆ to pin a header value.</div>
+
+<script>
+// Seeded random numbers, so the synthetic sky looks the same on every load.
+let seed = 7;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+function drawSky(ctx, w, h, s) {
+  seed = s;
+  const g = ctx.createRadialGradient(w * .5, h * .5, 0, w * .5, h * .5, w * .7);
+  g.addColorStop(0, '#15161b'); g.addColorStop(1, '#07070a');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+  // galaxy: stacked rotated ellipses
+  ctx.save(); ctx.translate(w * .52, h * .5); ctx.rotate(-.62);
+  for (let i = 30; i > 0; i--) {
+    const r = i / 30;
+    ctx.fillStyle = `rgba(${235 - r * 60},${215 - r * 70},${190 - r * 40},${.05 + (1 - r) * .05})`;
+    ctx.beginPath(); ctx.ellipse(0, 0, w * .42 * r, h * .12 * r, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(40,30,30,.35)';
+  ctx.beginPath(); ctx.ellipse(0, h * .025, w * .3, h * .02, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // stars
+  for (let i = 0; i < w * h / 900; i++) {
+    const x = rnd() * w, y = rnd() * h, m = Math.pow(rnd(), 6), r = .5 + m * 2.6;
+    const tint = rnd();
+    ctx.fillStyle = tint < .2 ? '#ffd9b0' : tint > .85 ? '#cfe0ff' : '#ffffff';
+    ctx.globalAlpha = .35 + m * .65;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+drawSky(document.getElementById('img').getContext('2d'), 1248, 834, 7);
+
+// Histogram of a typical linear deep-sky frame: narrow peak near the dark end, long tail.
+(function () {
+  const c = document.getElementById('hist'), x = c.getContext('2d'), W = c.width, H = c.height;
+  const css = getComputedStyle(document.documentElement);
+  const curve = (mu, sig, k) => Array.from({ length: W }, (_, i) => {
+    const t = i / W;
+    return Math.log10(1 + 1e5 * Math.exp(-((t - mu) ** 2) / (2 * sig * sig)) + 40 * Math.exp(-t * 6) * k);
+  });
+  const draw = (vals, color, fill) => {
+    const max = 5.2;
+    x.beginPath(); x.moveTo(0, H);
+    vals.forEach((v, i) => x.lineTo(i, H - (v / max) * (H - 8)));
+    if (fill) { x.lineTo(W, H); x.closePath(); x.globalAlpha = .25; x.fillStyle = color; x.fill(); x.globalAlpha = 1; }
+    else { x.strokeStyle = color; x.lineWidth = 2; x.stroke(); }
+  };
+  draw(curve(.12, .018, 1), css.getPropertyValue('--ch-l'), true);
+  draw(curve(.125, .017, 1), css.getPropertyValue('--ch-r'));
+  draw(curve(.118, .016, 1), css.getPropertyValue('--ch-g'));
+  draw(curve(.11, .02, 1), css.getPropertyValue('--ch-b'));
+})();
+
+// Filmstrip
+(function () {
+  const film = document.getElementById('film');
+  for (let i = 8; i <= 17; i++) {
+    const b = document.createElement('button');
+    b.className = 'thumb' + (i === 12 ? ' cur' : '');
+    const n = String(i).padStart(4, '0');
+    b.innerHTML = `<canvas width="144" height="108"></canvas><span>M31_L_300s_${n}</span>`;
+    film.appendChild(b);
+    drawSky(b.querySelector('canvas').getContext('2d'), 144, 108, 7 + (i === 15 ? 3 : 0));
+  }
+  const c = document.createElement('span'); c.className = 'count'; c.textContent = '12 / 48'; film.appendChild(c);
+})();
+
+// Header panel with pins
+const cards = [
+  ['SIMPLE', 'T', 'conforms to FITS standard'], ['BITPIX', '16', '16-bit unsigned via BZERO'], ['NAXIS', '2', ''],
+  ['NAXIS1', '6248', ''], ['NAXIS2', '4176', ''], ['BZERO', '32768', ''], ['BSCALE', '1', ''],
+  ['OBJECT', "'M 31'", 'Target'], ['IMAGETYP', "'LIGHT'", ''], ['EXPTIME', '300.0', '[s] Exposure time'],
+  ['DATE-OBS', "'2026-11-21T22:41:07.512'", 'UTC start of exposure'], ['INSTRUME', "'ZWO ASI2600MC Pro'", ''],
+  ['TELESCOP', "'Esprit 100'", ''], ['FOCALLEN', '550', '[mm]'], ['XPIXSZ', '3.76', '[um]'], ['XBINNING', '1', ''],
+  ['GAIN', '100', ''], ['OFFSET', '50', ''], ['CCD-TEMP', '-10.0', '[C] Sensor temperature'], ['BAYERPAT', "'RGGB'", ''],
+  ['FILTER', "'L-Pro'", ''], ['RA', '10.6847', '[deg]'], ['DEC', '41.2687', '[deg]'], ['SWCREATE', "'N.I.N.A. 3.2'", '']
+];
+const derived = [
+  ['Pixel scale', '1.41″/px', 'from XPIXSZ, XBINNING, FOCALLEN'], ['Field of view', '146.8′ × 98.1′', 'pixel scale × NAXIS1/2'],
+  ['RA / Dec', '00h 42m 44s  +41° 16′ 07″', 'from RA, DEC'], ['Local time', '2026-11-21 23:41', 'DATE-OBS in local time']
+];
+const pins = ['OBJECT', 'EXPTIME', 'GAIN', 'CCD-TEMP'];
+const fmt = { OBJECT: v => v.replace(/'/g, ''), EXPTIME: v => `${parseFloat(v)} s`, GAIN: v => `Gain ${v}`, 'CCD-TEMP': v => `${v.replace('-', '−')} °C` };
+const all = [...derived, ...cards];
+
+function render() {
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  const match = r => !q || r.join(' ').toLowerCase().includes(q);
+  const row = (r, pinned) => `<div class="row${pinned ? ' pin' : ''}" tabindex="-1">
+      <button class="star" data-k="${r[0]}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${r[0]}">${pinned ? '★' : '☆'}</button>
+      <span class="k" title="${r[0]}">${r[0]}</span><span class="v">${r[1]}${r[2] ? `<small>${r[2]}</small>` : ''}</span></div>`;
+  let h = '';
+  const p = pins.map(k => all.find(r => r[0] === k)).filter(r => r && match(r));
+  if (p.length) h += '<div class="grp">Pinned</div>' + p.map(r => row(r, true)).join('');
+  const d = derived.filter(match);
+  if (d.length) h += '<div class="grp">Derived</div>' + d.map(r => row(r, pins.includes(r[0]))).join('');
+  const c = cards.filter(match);
+  if (c.length) h += '<div class="grp">Primary HDU · 24 cards</div>' + c.map(r => row(r, pins.includes(r[0]))).join('');
+  document.getElementById('hdr').innerHTML = h || '<p style="color:var(--muted)">No keyword matches.</p>';
+  document.getElementById('info').textContent = pins.map(k => {
+    const r = all.find(x => x[0] === k); return r ? (fmt[k] ? fmt[k](r[1]) : r[1].replace(/'/g, '')) : '—';
+  }).join('  ·  ');
+}
+document.getElementById('hdr').addEventListener('click', e => {
+  const k = e.target.closest('.star')?.dataset.k; if (!k) return;
+  const i = pins.indexOf(k); i < 0 ? pins.push(k) : pins.splice(i, 1); render();
+});
+document.getElementById('q').addEventListener('input', render);
+render();
+
+// Section folding, panel, presentation, info line, theme
+document.querySelectorAll('[data-sec]').forEach(h => h.addEventListener('click', () => {
+  h.classList.toggle('collapsed'); h.querySelector('.chev').textContent = h.classList.contains('collapsed') ? '▸' : '▾';
+}));
+const app = document.getElementById('app'), main = document.getElementById('main');
+const togglePanel = () => { main.classList.toggle('nopanel'); document.getElementById('panelBtn').classList.toggle('on'); };
+const togglePresent = () => app.classList.toggle('present');
+document.getElementById('panelBtn').onclick = togglePanel;
+document.getElementById('presentBtn').onclick = togglePresent;
+document.getElementById('exitBtn').onclick = togglePresent;
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input')) return;
+  if (e.key === 'f' || e.key === 'F') togglePresent();
+  else if (e.key === 'Escape') app.classList.remove('present');
+  else if (e.key === 'Tab') { e.preventDefault(); togglePanel(); }
+  else if (e.key === 'i' || e.key === 'I') document.getElementById('info').classList.toggle('hidden');
+  else if (e.key === 't' || e.key === 'T') {
+    const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'light' ? '' : 'light';
+  }
+});
+</script>
+</body>
+</html>

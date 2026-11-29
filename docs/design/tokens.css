@@ -1,0 +1,76 @@
+/* Siderea Show — design tokens. Single source of truth for colours, type and sizes; rules in docs/design.md.
+   Colours are Siderea Stack's "Carbon" palette, mapped onto the token names of Siderea Planets.
+   Dark is the default. Light applies with <html data-theme="light">. */
+:root{
+  color-scheme:dark;
+
+  /* surfaces: warm anthracite, so the image stays the brightest thing in the window */
+  --bg:#202020;          /* window background, gaps (Carbon: window) */
+  --chrome:#262626;      /* toolbar, status bar, filmstrip, panel section headers (Carbon: chrome) */
+  --panel:#242424;       /* right panel (Carbon: panel) */
+  --raised:#333333;      /* buttons, menus, segments (Carbon: raised) */
+  --raised-h:#3c3c3c;    /* hover of raised elements */
+  --field:#1a1a1a;       /* inputs, histogram plot background (Carbon: field) */
+  --line:#161616;        /* separators between regions and groups (Carbon: line) */
+  --line-strong:#85807a; /* outline of fields and secondary buttons, 3:1 or more (Carbon: border) */
+
+  /* text and icons */
+  --text:#e8e3dc;        /* labels and values */
+  --muted:#b0aaa2;       /* sub headings, header comments, status bar */
+  --off:#6e6963;         /* disabled controls */
+  --icon:#b3ada4;        /* icons at rest */
+
+  /* accent: orange, the only accent colour */
+  --accent:#f0963c;      /* selection, the one primary action, slider thumb, active filmstrip item */
+  --accent-h:#f5a95e;    /* hover of accent fills */
+  --on-accent:#1a1105;   /* text on accent fills */
+  --accent-ink:#f0963c;  /* accent used as text or outline on a surface */
+  --accent-soft:rgba(240,150,60,.18); /* selected segment, pinned row, menu hover (Carbon: selection) */
+  --knob:#fbe7cf;        /* slider and histogram handles */
+
+  /* status */
+  --ok:#8fc26a;
+  --danger:#ee7f75;
+  --warning:#f57c3a;
+
+  /* histogram curves: image data, not UI colours */
+  --ch-r:#ff7a6e;
+  --ch-g:#8fc26a;
+  --ch-b:#7aa8f0;
+  --ch-l:#e8e3dc;
+
+  /* image area: stays dark in both themes */
+  --canvas:#141414;                   /* background around the image, the darkest surface */
+  --canvas-chrome:rgba(32,32,32,.82); /* info line, zoom badge, pixel readout on top of the image */
+  --canvas-line:#3a3836;
+  --on-canvas:#e8e3dc;
+  --on-canvas-muted:#b0aaa2;
+
+  /* type */
+  --font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",sans-serif;
+  --font-mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+  --fs:13px;             /* base size */
+  --fs-s:12px;           /* sub headings, status bar, header comments */
+  --fs-xs:11px;          /* filmstrip captions, axis labels */
+
+  /* shape and size */
+  --r:5px;               /* buttons, segments, fields (Carbon: radius) */
+  --r-l:7px;             /* menus, cards, overlays on the image (Carbon: radiusLarge) */
+  --h-btn:28px;
+  --h-field:24px;
+  --h-row:28px;          /* header rows, list rows */
+  --toolbar:44px;
+  --status:28px;
+  --filmstrip:96px;
+  --side:320px;          /* right panel default width; dragged between 260 and 560 */
+}
+:root[data-theme="light"]{
+  color-scheme:light;
+  --bg:#f2efea; --chrome:#e9e5df; --panel:#edeae4; --raised:#ffffff; --raised-h:#f6f3ee; --field:#ffffff;
+  --line:#d6d1c9; --line-strong:#857e75;
+  --text:#2a2622; --muted:#524e48; --off:#a39d94; --icon:#5e5850;
+  --accent:#995615; --accent-h:#874b10; --on-accent:#ffffff; --accent-ink:#995615; --accent-soft:rgba(153,86,21,.16); --knob:#ffffff;
+  --ok:#3e7222; --danger:#92342c; --warning:#a84915;
+  --ch-r:#c8423a; --ch-g:#3e7222; --ch-b:#2f62b8; --ch-l:#2a2622;
+  /* the image area keeps its dark tokens */
+}

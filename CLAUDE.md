@@ -1,0 +1,88 @@
+# Siderea Show
+
+Ein schneller **Viewer** für FITS-, XISF- und andere Astronomie-Bilder in **Rust**: öffnen, gestreckt ansehen, Histogramm und Header
+lesen, einen Ordner durchblättern, im Vollbild zeigen. **Kein Bearbeiten** — die App verändert nie eine Datei. Gehört zur Suite um
+Siderea Stack und Siderea Planets und übernimmt deren Technik (Planets) und Farben (Stack).
+
+**Name:** Die App heißt **Siderea Show** (macOS, Windows, Linux). Repo und Ordner `SidereaShow`, Rust-Crates `show-*`, Tickets
+`SIDSHOW-N` in Jira, Bundle-ID `de.kuhlmay.siderea.show`.
+
+## Status
+
+**Planungsphase** (2026-11-29): Es gibt noch keinen Code. Verbindlich sind:
+
+- `docs/superpowers/specs/2026-11-29-siderea-show-design.md` — Absicht, Ziele, Nicht-Ziele, Architektur, getroffene Entscheidungen
+- `docs/design.md` — Oberfläche; Tokens in `docs/design/tokens.css`; Mockup `docs/design/mockup.html` (im Browser öffnen)
+
+Die Umsetzung läuft über Tickets in Jira **SIDSHOW**.
+
+## Tech Stack
+
+- Rust stable (Edition 2024), Cargo-Workspace, `unsafe_code` verboten (Workspace-Lint), Toolchain in `rust-toolchain.toml`
+- App-Shell: **Tauri 2** (Rust-Kern + Web-UI), Frontend **Vue 3 + TypeScript + Vite** (`pnpm`) — wie Siderea Planets
+- Plattformen: **macOS, Windows, Linux** aus derselben App `app/`; der Rechenkern (`crates/`) ist plattformunabhängig
+- Leser in reinem Rust (kein cfitsio): FITS inkl. kachelkomprimiert (`.fz`), XISF, TIFF/PNG/JPEG (`image`-Crate)
+- Parallelität über `rayon`, Fehler über `thiserror`
+
+## Dev-Commands (sobald der Code steht)
+
+```
+cargo test --workspace                       # Rechenkern, Leser, Session
+cargo clippy --workspace --all-targets       # soll ohne Warnungen laufen
+cargo fmt --all
+cargo deny check                             # Lizenzen, Advisories, Quellen (deny.toml)
+cd app && pnpm install && pnpm tauri dev     # App mit Hot-Reload
+cd app && pnpm build                         # Frontend bauen (vue-tsc + vite)
+cd app && pnpm test                          # Frontend-Tests (vitest)
+cd app && pnpm check:licenses                # npm-Lizenzen gegen die GPL-Liste
+actionlint                                   # Workflows prüfen
+```
+
+Nicht `target/debug/…` direkt starten: der Debug-Build erwartet den Vite-Server. Immer `pnpm tauri dev`.
+
+## Verzeichnisstruktur (geplant)
+
+```
+crates/core/    show-core: Bildtyp, Statistik, Histogramm, Stretch (Auto-STF, Linear, Asinh, Log), Debayer, Ausschnitt rendern — GUI-frei
+crates/io/      show-io: Leser FITS (+ .fz), XISF, TIFF/PNG/JPEG; einheitliches Metadatenmodell (HeaderCard)
+crates/session/ show-session: offene Datei, Ordnerliste, Vorabladen, Cache, Vorschaubilder, Einstellungen — GUI-frei
+app/            Tauri-App: app/src = Vue-Frontend, app/src-tauri = dünne Rust-Shell mit Commands
+docs/           Design-Spec, Oberflächen-Design, Formate, Stretch; später release.md
+scripts/        deploy-debug.sh, changelog-section.sh, make-icons.sh (aus Planets)
+.github/        ci.yml, release.yml (pages.yml erst, wenn das Repo öffentlich ist)
+re-local/       Lokal, nicht in Git: Beispieldateien (FITS/XISF verschiedener Kameras und Programme)
+.claude/        Lokal, nicht in Git: claude-kit (Hooks, Skills, Design)
+```
+
+## Vorbild Siderea Planets
+
+`../SidereaPlanets` ist die technische Vorlage (Lesezugriff in `.claude/kit/config.yaml` freigegeben):
+CI/Release-Workflows, `deny.toml`/`about.toml`, Lizenzskripte, Tauri-Konfiguration je Plattform, Updater, Hilfe-Ansicht aus Markdown,
+Histogramm-Karte, Deploy-Hook. Übernehmen und anpassen, **nicht** Planets' Bundle-ID, Updater-Schlüssel oder Secrets wiederverwenden.
+In Planets wird nichts geändert. Siderea Stack (`…/SidereaStack/DESIGN.md`) ist die Quelle der Carbon-Farben.
+
+## Repo und Release
+
+- GitHub: `github.com/SidereaSuite/SidereaShow`, **privat**, wird später öffentlich. Planets zieht später ebenfalls nach `SidereaSuite`.
+- Solange privat: Updater vorbereitet, aber aus (eine App kann aus einem privaten Repo nichts laden); keine GitHub Pages.
+- Release per Tag `v<version>` → `release.yml` baut, signiert (macOS) und legt einen Draft an. Pushen und Taggen nur nach Philipps OK.
+- Secrets (`APPLE_*`, `TAURI_SIGNING_*`) müssen im Repo bzw. in der Organisation neu hinterlegt werden.
+
+## Lizenz
+
+**GPL-3.0-or-later** (`LICENSE`). Neue Abhängigkeiten müssen GPL-kompatibel sein (`cargo deny check`, `pnpm check:licenses`).
+
+## Tickets und Commits
+
+- Jira-Projekt **SIDSHOW** auf <jira> (MCP `<jira-mcp>`). Akzeptanzkriterien stehen im Ticket, nicht im Repo.
+- Commits: `[TYPE] SIDSHOW-N - Message in English`, direkt auf `main` (siehe `.claude/kit/config.yaml`).
+
+## Konventionen
+
+- **Nur ansehen:** kein Code-Pfad schreibt in eine geöffnete Datei oder ihren Ordner.
+- Leser geben bei kaputten Dateien Fehler zurück, nie Panic; Größen aus dem Header werden vor dem Reservieren gegen die Dateigröße geprüft.
+- Rechenkern GUI-frei und per Unit-Test prüfbar; Tests mit im Test erzeugten Dateien, echte Beispiele in `re-local/` (Tests überspringen sich ohne sie).
+- Leistungsziele: 26-MP-FITS in < 1 s sichtbar, Blättern mit Vorabladen < 150 ms.
+- Oberfläche nur mit Tokens aus `docs/design/tokens.css`; Texte der App auf Englisch.
+- Zu jeder Funktion gehört eine Hilfeseite in der App (`app/src/docs/pages/`), im selben Commit gepflegt.
+- `clippy` ohne Warnungen, `cargo fmt`; kein `unsafe`.
