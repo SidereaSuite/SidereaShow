@@ -1,14 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Teaches the system the file types of Siderea Show; the desktop entry of the app lists them in MimeType (SIDSHOW-16).
-     image/fits is known to shared-mime-info (*.fits, *.fit, *.fts); this adds *.fz (FITS with tile compression) to it and the
-     type of XISF, which shared-mime-info does not have. -->
+     Current shared-mime-info knows FITS as application/fits (globs *.fits, *.fit, *.fts; image/fits and image/x-fits are its aliases).
+     This adds *.fz (FITS with tile compression) to it, without redeclaring the aliases, and the type of XISF, which
+     shared-mime-info does not have. -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
-  <mime-type type="image/fits">
+  <mime-type type="application/fits">
     <comment>FITS image</comment>
-    <alias type="application/fits"/>
-    <glob pattern="*.fits"/>
-    <glob pattern="*.fit"/>
-    <glob pattern="*.fts"/>
     <glob pattern="*.fz"/>
   </mime-type>
   <mime-type type="application/x-xisf">

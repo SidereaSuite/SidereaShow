@@ -32,9 +32,19 @@ export function openDroppedFiles(): void {
 }
 
 /**
+ * Opens a file that the system asked for. Unlike a drop, which the help and About ignore, this brings the window to the front for
+ * exactly this file, so the help or About over it closes and the image shows.
+ */
+export function openFromOutside(path: string): Promise<void> {
+  state.helpOpen = false;
+  state.aboutOpen = false;
+  return openFile(path);
+}
+
+/**
  * Files the system asks the app to open (double click or Open With in Finder, Explorer, a file manager; a second start): the ones
  * that came before the window listened and every one that comes later. The newest open wins (`openFile` supersedes older loads).
  */
 export function watchOpenedFiles(): Promise<void> {
-  return watch({ listen: (handler) => listen("files-opened", handler), take: api.takeOpenedFiles, open: openFile });
+  return watch({ listen: (handler) => listen("files-opened", handler), take: api.takeOpenedFiles, open: openFromOutside });
 }

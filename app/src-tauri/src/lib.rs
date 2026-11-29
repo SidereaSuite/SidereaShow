@@ -428,8 +428,10 @@ async fn set_debayer(
 pub fn run() {
     let builder = tauri::Builder::default();
     // First plugin, as its documentation asks: a second start hands its files to the running app and brings its window to the
-    // front instead of opening a second window (SIDSHOW-16).
-    #[cfg(desktop)]
+    // front instead of opening a second window (SIDSHOW-16). Not on the Mac: Launch Services keeps one instance of a bundle and
+    // delivers a second open as `RunEvent::Opened` to it, and the plugin's fixed socket would make every other build of Show
+    // (a dev run, another checkout) quit silently while one runs.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
         let cwd = PathBuf::from(cwd);
         opening::queue(

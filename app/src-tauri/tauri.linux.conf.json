@@ -11,7 +11,7 @@
       {
         "ext": ["fits"],
         "name": "FITS image (application/fits)",
-        "description": "FITS image",
+        "description": "Second MIME type of FITS for the MimeType line of the desktop entry (the bundler takes one per entry)",
         "mimeType": "application/fits"
       },
       {

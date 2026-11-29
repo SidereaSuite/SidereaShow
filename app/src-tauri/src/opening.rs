@@ -4,6 +4,7 @@
 //! `files-opened` event tells a window that is already listening. The window may not exist yet when the first request comes (the
 //! app was started by it), which is why the queue exists at all.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -37,32 +38,63 @@ pub fn queue(app: &AppHandle, paths: Vec<String>) {
 
 /// The files among the arguments of a start, without the program name: a path as it is, a `file://` address as a path, a relative
 /// path made absolute against `cwd` (the folder the start was made in). Options (`-x`, `--x`, the `-psn_…` of old macOS launches)
-/// are skipped, and so is everything that is not an existing file of a supported extension: the window would only show an error
-/// for it, and a stray argument must not replace the image on screen.
+/// are skipped until a lone `--`, after which every argument is a file (so `-dark.fits` can be opened from a terminal). Everything
+/// that is not an existing file of a supported extension is skipped too: the window would only show an error for it, and a stray
+/// argument must not replace the image on screen.
+///
+/// Arguments are `OsString`s, as the system gives them: a Linux file name need not be Unicode. The window takes paths as text, so a
+/// path that is not Unicode cannot be opened; it is skipped with a line on stderr instead of being mangled into another path.
 pub fn paths_from_args<I>(args: I, cwd: Option<&Path>) -> Vec<String>
 where
-    I: IntoIterator<Item = String>,
+    I: IntoIterator,
+    I::Item: Into<OsString>,
 {
-    args.into_iter()
-        .filter(|arg| !arg.is_empty() && !arg.starts_with('-'))
-        .filter_map(|arg| {
-            let path = if arg.starts_with("file://") {
-                tauri::Url::parse(&arg).ok()?.to_file_path().ok()?
-            } else {
-                PathBuf::from(arg)
-            };
-            let path = match cwd {
-                Some(cwd) if path.is_relative() => cwd.join(path),
-                _ => path,
-            };
-            openable(&path).then(|| path.to_string_lossy().into_owned())
-        })
-        .collect()
+    let mut options_ended = false;
+    let mut paths = Vec::new();
+    for arg in args {
+        let arg: OsString = arg.into();
+        let text = arg.to_str();
+        if !options_ended && text == Some("--") {
+            options_ended = true;
+            continue;
+        }
+        if arg.is_empty() || (!options_ended && text.is_some_and(|t| t.starts_with('-'))) {
+            continue;
+        }
+        let path = match text {
+            Some(address) if address.starts_with("file://") => {
+                match tauri::Url::parse(address)
+                    .ok()
+                    .and_then(|u| u.to_file_path().ok())
+                {
+                    Some(path) => path,
+                    None => continue,
+                }
+            }
+            _ => PathBuf::from(arg),
+        };
+        let path = match cwd {
+            Some(cwd) if path.is_relative() => cwd.join(path),
+            _ => path,
+        };
+        paths.extend(openable_text(path));
+    }
+    paths
 }
 
-/// An existing file that the viewer can read by its extension (the content is checked when it opens).
-fn openable(path: &Path) -> bool {
-    show_io::supported_extension(path) && path.is_file()
+/// The path as text when it is an existing file that the viewer can read by its extension (the content is checked when it opens).
+fn openable_text(path: PathBuf) -> Option<String> {
+    if !show_io::supported_extension(&path) {
+        return None;
+    }
+    let Some(text) = path.to_str() else {
+        eprintln!(
+            "Not opening {}: its name is not valid Unicode, which the window cannot take.",
+            path.display()
+        );
+        return None;
+    };
+    path.is_file().then(|| text.to_owned())
 }
 
 /// The files among the addresses of a macOS open request (only `file://` addresses are files).
@@ -70,15 +102,15 @@ fn openable(path: &Path) -> bool {
 pub fn paths_from_urls(urls: &[tauri::Url]) -> Vec<String> {
     urls.iter()
         .filter_map(|url| url.to_file_path().ok())
-        .filter(|path| openable(path))
-        .map(|path| path.to_string_lossy().into_owned())
+        .filter_map(openable_text)
         .collect()
 }
 
-/// The start of this process: its own arguments, relative to the working folder.
+/// The start of this process: its own arguments, relative to the working folder. `args_os`, not `args`: the latter panics on an
+/// argument that is not Unicode, which would keep the app from starting at all.
 pub fn startup_paths() -> Vec<String> {
     let cwd: Option<PathBuf> = std::env::current_dir().ok();
-    paths_from_args(std::env::args().skip(1), cwd.as_deref())
+    paths_from_args(std::env::args_os().skip(1), cwd.as_deref())
 }
 
 #[cfg(test)]
@@ -188,5 +220,32 @@ mod tests {
             tauri::Url::parse("https://example.org/a.fits").unwrap(),
         ];
         assert_eq!(paths_from_urls(&urls), [file]);
+    }
+
+    #[test]
+    fn after_a_lone_double_dash_every_argument_is_a_file() {
+        let dir = Scratch::new("dashes");
+        let file = dir.file("-dark.fits");
+        let found = paths_from_args(args(&["--flag", "--", "-dark.fits"]), Some(&dir.0));
+        assert_eq!(found, [file]);
+    }
+
+    /// A name that is not Unicode (Latin-1 file names on Linux) must neither panic nor come out as another path. Only Linux can
+    /// create such a file; elsewhere the file system refuses the name and the test has nothing to check.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_unicode_is_skipped() {
+        use std::os::unix::ffi::OsStringExt;
+        let dir = Scratch::new("latin1");
+        let mut name = dir.0.clone().into_os_string().into_vec();
+        name.extend_from_slice(b"/caf\xe9.fits");
+        let path = OsString::from_vec(name);
+        let created = fs::write(&path, b"x").is_ok();
+        assert!(paths_from_args([path], None).is_empty());
+        if !created {
+            eprintln!(
+                "note: this file system refuses non-Unicode names, only the no-panic half ran"
+            );
+        }
     }
 }
