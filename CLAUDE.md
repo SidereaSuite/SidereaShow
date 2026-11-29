@@ -52,7 +52,7 @@ crates/core/    show-core: Bildtyp, Statistik, Histogramm, Stretch (Auto-STF, Li
 crates/io/      show-io: Leser FITS (+ .fz), XISF, TIFF/PNG/JPEG; einheitliches Metadatenmodell (HeaderCard)
 crates/session/ show-session: offene Datei, Ordnerliste, Vorabladen, Cache, Vorschaubilder, Einstellungen — GUI-frei
 app/            Tauri-App: app/src = Vue-Frontend, app/src-tauri = dünne Rust-Shell mit Commands
-docs/           Design-Spec, Oberflächen-Design, Formate, Stretch; später release.md
+docs/           Design-Spec, Oberflächen-Design, Formate, Stretch, release.md (Secrets, Ablauf, Updater)
 scripts/        deploy-debug.sh, changelog-section.sh, make-icons.sh (aus Planets)
 .github/        ci.yml, release.yml (pages.yml erst, wenn das Repo öffentlich ist)
 re-local/       Lokal, nicht in Git: Beispieldateien (FITS/XISF verschiedener Kameras und Programme)
