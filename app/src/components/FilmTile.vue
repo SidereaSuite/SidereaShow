@@ -10,7 +10,7 @@ const props = defineProps<{ name: string; current: boolean; thumb: ThumbEntry | 
 defineEmits<{ open: [] }>();
 
 /** About as many characters as fit under a tile in --fs-xs. */
-const NAME_CHARS = 13;
+const NAME_CHARS = 12;
 
 const canvas = ref<HTMLCanvasElement | null>(null);
 const shortName = computed(() => middleTruncate(props.name, NAME_CHARS));
@@ -113,6 +113,7 @@ watch(() => props.thumb, draw, { flush: "post" });
   line-height: 14px;
   color: var(--muted);
   white-space: nowrap;
+  overflow: hidden;
 }
 .tile.current .name {
   color: var(--text);
