@@ -120,6 +120,7 @@ macro_rules! tiff_with {
 
 // ---- hand-made TIFF ----------------------------------------------------------------------------------------------
 
+#[derive(Clone)]
 struct Entry {
     tag: u16,
     ty: u16,
@@ -456,6 +457,7 @@ fn png_header_cards() {
     assert_eq!(file("Height"), Value::Int(2));
     assert_eq!(file("Bit depth"), Value::Int(8));
     assert_eq!(file("Color type"), Value::Text("Grayscale".into()));
+    assert_eq!(file("Compression"), Value::Text("Deflate".into()));
     assert_eq!(file("Software"), Value::Text("PixInsight 1.9".into()));
 }
 
@@ -512,6 +514,7 @@ fn jpeg_rgb_is_read_as_nonlinear_u8() {
     near(img.planes[2][13], 220.0);
     assert_eq!(text(&doc, "Format"), "JPEG");
     assert_eq!(int(&doc, "Bit depth"), 8);
+    assert_eq!(text(&doc, "Compression"), "JPEG (DCT)");
 }
 
 #[test]
@@ -984,10 +987,253 @@ fn tiff_strip_beyond_the_end_of_the_file_is_an_error() {
 }
 
 #[test]
-fn the_file_is_not_modified_by_reading() {
+fn the_file_and_its_folder_are_not_modified_by_reading() {
     let dir = TempDir::new();
     let bytes = png(2, 2, &[1, 2, 3, 4], ExtendedColorType::L8, None);
     let path = dir.write("ro.png", &bytes);
+    let listing = |p: &Path| {
+        let mut names: Vec<_> = std::fs::read_dir(p)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = (
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        listing(dir.path()),
+    );
     let _ = load(&path);
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    let after = (
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        listing(dir.path()),
+    );
+    assert_eq!(before, after);
+}
+
+// ---- JPEG completeness -------------------------------------------------------------------------------------------
+
+fn gray_jpeg(exif: Option<Vec<u8>>) -> Vec<u8> {
+    let data: Vec<u8> = (0..64u32 * 64).map(|i| (i * 7 % 251) as u8).collect();
+    jpeg(64, 64, &data, ExtendedColorType::L8, exif)
+}
+
+#[test]
+fn a_jpeg_with_a_large_trailer_opens() {
+    let dir = TempDir::new();
+    let mut bytes = gray_jpeg(None);
+    // Motion-photo style data after the end-of-image marker, including a stray FF D8 / FF D9.
+    bytes.extend([0xFF, 0xD8, 0xFF, 0xD9]);
+    bytes.extend((0..200_000u32).map(|i| (i % 253) as u8));
+    let (doc, img) = load(&dir.write("trailer.jpg", &bytes));
+    assert_eq!((img.width, img.height), (64, 64));
+    assert_eq!(doc.hdus[0].info.as_ref().unwrap().depth, 1);
+}
+
+#[test]
+fn a_truncated_jpeg_with_an_exif_thumbnail_marker_is_an_error() {
+    let dir = TempDir::new();
+    // The Exif block contains FF D9 like an embedded thumbnail does; the cut file has no end of its own.
+    let mut exif = exif_tiff();
+    exif.extend([0xFF, 0xD8, 0xFF, 0xD9, 0, 0, 0, 0]);
+    let bytes = gray_jpeg(Some(exif));
+    for cut in [
+        bytes.len() / 2,
+        bytes.len() - 3,
+        bytes.len() - 2,
+        bytes.len() - 1,
+    ] {
+        let err = load_err(&dir.write("cut.jpg", &bytes[..cut]));
+        assert!(matches!(err, Error::Malformed(_)), "cut {cut}: {err:?}");
+    }
+    // The whole file is fine.
+    assert!(open(&dir.write("whole.jpg", &bytes)).is_ok());
+}
+
+// ---- hostile Exif blocks -----------------------------------------------------------------------------------------
+
+/// Opens a PNG that carries `exif` and returns its document; a bad Exif block must never make `open` fail.
+fn open_with_exif(dir: &TempDir, name: &str, exif: &[u8]) -> Document {
+    let bytes = png(1, 1, &[5], ExtendedColorType::L8, Some(exif.to_vec()));
+    open(&dir.write(name, &bytes)).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn entry(tag: u16, ty: u16, count: u32, field: [u8; 4]) -> Entry {
+    Entry {
+        tag,
+        ty,
+        count,
+        value: field.to_vec(),
+    }
+}
+
+/// Little-endian Exif block: IFD 0 at offset 8, the Exif sub-IFD directly behind it (when `exif_ifd` is not empty).
+fn exif_of(ifd0: Vec<Entry>, exif_ifd: Vec<Entry>) -> Vec<u8> {
+    let mut out = b"II*\0".to_vec();
+    out.extend(8u32.to_le_bytes());
+    if exif_ifd.is_empty() {
+        out.extend(ifd(ifd0, 8));
+        return out;
+    }
+    let with_pointer = |ptr: u32| {
+        let mut v = ifd0.clone();
+        v.push(long(0x8769, &[ptr]));
+        v
+    };
+    let len = ifd(with_pointer(0), 8).len() as u32;
+    out.extend(ifd(with_pointer(8 + len), 8));
+    out.extend(ifd(exif_ifd, 8 + len));
+    out
+}
+
+fn has_card(doc: &Document, key: &str) -> bool {
+    card(doc, key).is_some()
+}
+
+#[test]
+fn exif_block_cut_at_any_length_never_fails_the_open() {
+    let dir = TempDir::new();
+    let exif = exif_tiff();
+    for n in 0..exif.len() {
+        let doc = open_with_exif(&dir, "cut.png", &exif[..n]);
+        assert_eq!(doc.hdus.len(), 1, "cut at {n}");
+    }
+    assert!(has_card(&open_with_exif(&dir, "whole.png", &exif), "Make"));
+}
+
+#[test]
+fn exif_offsets_and_counts_outside_the_block_are_ignored() {
+    let dir = TempDir::new();
+    // IFD 0 offset past the end of the block.
+    let mut far = b"II*\0".to_vec();
+    far.extend(0xFFFF_FFF0u32.to_le_bytes());
+    // Entry count 65535 with only a few bytes behind it.
+    let mut many = b"II*\0".to_vec();
+    many.extend(8u32.to_le_bytes());
+    many.extend(0xFFFFu16.to_le_bytes());
+    many.extend([1, 2, 3, 4]);
+    // Value offsets past the end, a huge count, and a count whose byte size overflows.
+    let bad_values = exif_of(
+        vec![
+            entry(0x010F, 2, 100, 0x00FF_FFF0u32.to_le_bytes()),
+            entry(0x0110, 2, 0xFFFF_FFFF, 0u32.to_le_bytes()),
+            entry(0x0131, 5, 0xFFFF_FFFF, 8u32.to_le_bytes()),
+        ],
+        vec![
+            entry(0x9003, 2, 20, 0x7FFF_FFFFu32.to_le_bytes()),
+            entry(0x829A, 5, 1, 0xFFFF_FFF8u32.to_le_bytes()),
+        ],
+    );
+    // The Exif pointer itself points outside.
+    let bad_pointer = exif_of(
+        vec![entry(0x010F, 2, 4, *b"Cam\0"), long(0x8769, &[0xFFFF_FFFF])],
+        Vec::new(),
+    );
+    for (name, block) in [
+        ("far.png", far),
+        ("many.png", many),
+        ("values.png", bad_values),
+    ] {
+        let doc = open_with_exif(&dir, name, &block);
+        for key in [
+            "Make",
+            "Model",
+            "Software",
+            "DateTimeOriginal",
+            "ExposureTime",
+            "ISO",
+        ] {
+            assert!(!has_card(&doc, key), "{name}: unexpected {key}");
+        }
+    }
+    // What is valid next to the bad pointer is still read.
+    let doc = open_with_exif(&dir, "pointer.png", &bad_pointer);
+    assert_eq!(text(&doc, "Make"), "Cam");
+}
+
+#[test]
+fn exif_pointer_to_ifd_0_itself_does_not_loop() {
+    let dir = TempDir::new();
+    let block = exif_of(
+        vec![entry(0x010F, 2, 4, *b"Cam\0"), long(0x8769, &[8])],
+        Vec::new(),
+    );
+    let doc = open_with_exif(&dir, "cycle.png", &block);
+    assert_eq!(text(&doc, "Make"), "Cam");
+    assert!(!has_card(&doc, "ISO"));
+}
+
+#[test]
+fn exif_zero_denominator_and_empty_values_give_no_card() {
+    let dir = TempDir::new();
+    let block = exif_of(
+        vec![entry(0x010F, 2, 0, [b'X', b'Y', 0, 0])],
+        vec![
+            rational(0x829A, 1, 0),
+            // ISO with no values: the 4 field bytes belong to nobody and must not be read as a value.
+            entry(0x8827, 3, 0, 800u32.to_le_bytes()),
+            ascii(0x9003, "2026:11:29 21:15:00"),
+        ],
+    );
+    let doc = open_with_exif(&dir, "zero.png", &block);
+    assert!(!has_card(&doc, "ExposureTime"));
+    assert!(!has_card(&doc, "ISO"));
+    assert!(!has_card(&doc, "Make"));
+    assert_eq!(text(&doc, "DateTimeOriginal"), "2026:11:29 21:15:00");
+}
+
+#[test]
+fn exif_big_endian_and_the_exif_marker_prefix_are_read() {
+    let dir = TempDir::new();
+    let be = |tag: u16, ty: u16, count: u32, field: [u8; 4]| {
+        let mut e = tag.to_be_bytes().to_vec();
+        e.extend(ty.to_be_bytes());
+        e.extend(count.to_be_bytes());
+        e.extend(field);
+        e
+    };
+    let mut block = b"MM\0*".to_vec();
+    block.extend(8u32.to_be_bytes());
+    block.extend(2u16.to_be_bytes());
+    block.extend(be(0x010F, 2, 4, *b"Cam\0"));
+    block.extend(be(0x8769, 4, 1, 38u32.to_be_bytes()));
+    block.extend(0u32.to_be_bytes());
+    block.extend(1u16.to_be_bytes());
+    block.extend(be(0x8827, 3, 1, [0x03, 0x20, 0, 0]));
+    block.extend(0u32.to_be_bytes());
+    let doc = open_with_exif(&dir, "be.png", &block);
+    assert_eq!(text(&doc, "Make"), "Cam");
+    assert_eq!(int(&doc, "ISO"), 800);
+
+    let mut prefixed = b"Exif\0\0".to_vec();
+    prefixed.extend(exif_tiff());
+    assert_exif_cards(&open_with_exif(&dir, "prefix.png", &prefixed));
+}
+
+// ---- sample types and the size policy ------------------------------------------------------------------------------
+
+#[test]
+fn tiff_float_16_is_read() {
+    let dir = TempDir::new();
+    // IEEE half floats 1.0, 2.0, -2.0, 0.5, stored little endian.
+    let data = [0x00, 0x3C, 0x00, 0x40, 0x00, 0xC0, 0x00, 0x38];
+    let mut entries = image_entries(4, 1, 16, 1, 1, &[(8, 8)]);
+    entries.push(short(339, &[3]));
+    let (doc, img) = load(&dir.write("f16.tif", &raw_tiff(entries, &data)));
+    assert_eq!(doc.hdus[0].info.as_ref().unwrap().sample, SampleKind::F32);
+    assert_eq!(img.planes, vec![vec![1.0, 2.0, -2.0, 0.5]]);
+    assert!(!img.nonlinear);
+}
+
+#[test]
+fn the_sample_cap_is_two_to_the_29th() {
+    let dir = TempDir::new();
+    // 23171 x 23171 = 536,895,241 samples, just over 2^29 = 536,870,912.
+    let over = raw_png(23_171, 23_171, 8, 0, &[], &[0, 1]);
+    let err = open(&dir.write("over.png", &over)).expect_err("over the cap");
+    assert!(err.to_string().contains("too large"), "{err}");
+    // 23170 x 23170 is within the cap; the header alone is accepted.
+    let within = raw_png(23_170, 23_170, 8, 0, &[], &[0, 1]);
+    assert!(open(&dir.write("within.png", &within)).is_ok());
 }

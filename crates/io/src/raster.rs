@@ -6,26 +6,26 @@
 //! floats as stored.
 //!
 //! `open` reads only the headers (cheap, no pixel decoding). Sizes are checked before anything is allocated: more than
-//! 2^30 samples is rejected, an uncompressed TIFF must fit into the file, and the decoders get an allocation limit.
+//! 2^29 samples is rejected, an uncompressed TIFF must fit into the file, and the decoders get an allocation limit.
 
 use crate::{
     CardSource, Document, Error, Format, Hdu, HduKind, HeaderCard, Image, ImageInfo, RawScale,
     SampleKind, Value,
 };
-use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageError, Limits};
+use image::{ColorType, ExtendedColorType, ImageDecoder, ImageError, Limits};
 use rayon::prelude::*;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
-use tiff::decoder::{Decoder, DecodingResult};
+use tiff::decoder::Decoder;
 use tiff::tags::Tag;
 
 /// Most samples (width x height x channels) of one image; the decoded planes need 4 bytes per sample.
-const MAX_SAMPLES: u64 = 1 << 30;
+const MAX_SAMPLES: u64 = 1 << 29;
 /// Allocation cap handed to the decoders (the raw decoded image, before the `f32` planes).
 const MAX_ALLOC: u64 = 4 << 30;
 /// A JPEG is decoded from memory, so its file size is capped.
-const MAX_JPEG_BYTES: u64 = 1 << 32;
+const MAX_JPEG_BYTES: u64 = 1 << 30;
 /// Chunks looked at while searching the PNG header for text; real files have a dozen.
 const MAX_PNG_HEADER_CHUNKS: usize = 1000;
 
@@ -36,8 +36,6 @@ const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// What the headers of a file say; enough to build the [`Hdu`] and to decode.
 struct Probe {
     info: ImageInfo,
-    /// Samples per pixel in the file, including alpha.
-    stride: usize,
     cards: Vec<HeaderCard>,
 }
 
@@ -221,16 +219,10 @@ pub(crate) fn read_image(doc: &Document, hdu: usize, plane: Option<usize>) -> Re
             plane.unwrap_or(0)
         )));
     }
-    let probe = probe(&doc.path, doc.format)?;
-    if probe.info != *info {
-        return Err(Error::Malformed(
-            "The file has changed since it was opened.".into(),
-        ));
-    }
     let decoded = match doc.format {
         Format::Png => decode_png(&doc.path)?,
         Format::Jpeg => decode_jpeg(&doc.path)?,
-        Format::Tiff => decode_tiff(&doc.path, &probe)?,
+        Format::Tiff => decode_tiff(&doc.path)?,
         Format::Fits | Format::Xisf => {
             return Err(Error::Unsupported("Not a raster image file.".into()));
         }
@@ -274,18 +266,140 @@ fn limits() -> Limits {
     limits
 }
 
-/// Splits interleaved samples into planes; `stride` samples per pixel, the first `channels` of them are kept.
-fn split_planes<T: Copy + Sync>(
-    raw: &[T],
+fn too_large_to_open(samples: usize) -> Error {
+    Error::Unsupported(format!(
+        "This image is too large to open ({samples} samples)."
+    ))
+}
+
+/// A zero-filled vector of `n` items that reports an allocation failure instead of aborting.
+fn zeroed<T: Clone + Default>(n: usize, samples: usize) -> Result<Vec<T>, Error> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n)
+        .map_err(|_| too_large_to_open(samples))?;
+    v.resize(n, T::default());
+    Ok(v)
+}
+
+/// Sample types of a decoded buffer; the bytes are in native byte order.
+#[derive(Clone, Copy)]
+enum Sample {
+    U8,
+    U16,
+    U32,
+    I16,
+    I32,
+    I64,
+    F16,
+    F32,
+    F64,
+}
+
+impl Sample {
+    fn size(self) -> usize {
+        match self {
+            Self::U8 => 1,
+            Self::U16 | Self::I16 | Self::F16 => 2,
+            Self::U32 | Self::I32 | Self::F32 => 4,
+            Self::I64 | Self::F64 => 8,
+        }
+    }
+
+    fn kind(self) -> SampleKind {
+        match self {
+            Self::U8 => SampleKind::U8,
+            Self::U16 => SampleKind::U16,
+            Self::U32 => SampleKind::U32,
+            Self::I16 => SampleKind::I16,
+            Self::I32 => SampleKind::I32,
+            Self::I64 => SampleKind::I64,
+            Self::F16 | Self::F32 => SampleKind::F32,
+            Self::F64 => SampleKind::F64,
+        }
+    }
+}
+
+/// Where the samples of a decoded byte buffer are.
+struct RawLayout {
+    sample: Sample,
+    /// Samples per pixel in an interleaved buffer, including alpha.
     stride: usize,
+    /// Planar buffer: bytes from the start of one plane to the next; `None` for interleaved samples.
+    plane_bytes: Option<usize>,
+    pixels: usize,
+    /// Planes of the model that are taken (1 or 3); alpha and anything after it is dropped.
     channels: usize,
-    conv: impl Fn(T) -> f32 + Sync,
-) -> Vec<Vec<f32>> {
-    (0..channels)
+}
+
+/// Converts the bytes of a decoded image into `f32` planes (one fallible allocation per plane).
+fn planes_from_raw(raw: &[u8], l: &RawLayout) -> Result<Vec<Vec<f32>>, Error> {
+    let size = l.sample.size();
+    let needed = match l.plane_bytes {
+        Some(pb) => pb
+            .checked_mul(l.channels - 1)
+            .and_then(|v| v.checked_add(l.pixels.checked_mul(size)?)),
+        None => l
+            .pixels
+            .checked_mul(l.stride)
+            .and_then(|v| v.checked_mul(size)),
+    };
+    if needed.is_none_or(|n| raw.len() < n) {
+        return Err(Error::Malformed(
+            "The image is damaged: it holds fewer pixels than its header says.".into(),
+        ));
+    }
+    match l.sample {
+        Sample::U8 => build_planes(raw, l, |b| f32::from(b[0])),
+        Sample::U16 => build_planes(raw, l, |b| f32::from(u16::from_ne_bytes([b[0], b[1]]))),
+        Sample::I16 => build_planes(raw, l, |b| f32::from(i16::from_ne_bytes([b[0], b[1]]))),
+        Sample::F16 => build_planes(raw, l, |b| half_to_f32(u16::from_ne_bytes([b[0], b[1]]))),
+        Sample::U32 => build_planes(raw, l, |b| {
+            u32::from_ne_bytes([b[0], b[1], b[2], b[3]]) as f32
+        }),
+        Sample::I32 => build_planes(raw, l, |b| {
+            i32::from_ne_bytes([b[0], b[1], b[2], b[3]]) as f32
+        }),
+        Sample::F32 => build_planes(raw, l, |b| f32::from_ne_bytes([b[0], b[1], b[2], b[3]])),
+        Sample::I64 => build_planes(raw, l, |b| {
+            i64::from_ne_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]) as f32
+        }),
+        Sample::F64 => build_planes(raw, l, |b| {
+            f64::from_ne_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]) as f32
+        }),
+    }
+}
+
+/// IEEE 754 half precision to `f32`.
+fn half_to_f32(bits: u16) -> f32 {
+    let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exponent = i32::from((bits >> 10) & 0x1F);
+    let fraction = f32::from(bits & 0x03FF);
+    match exponent {
+        0 => sign * fraction * 2f32.powi(-24),
+        0x1F if fraction == 0.0 => sign * f32::INFINITY,
+        0x1F => f32::NAN,
+        e => sign * (1.0 + fraction / 1024.0) * 2f32.powi(e - 15),
+    }
+}
+
+/// `raw` is long enough for `l` (checked by the caller), so the slices below are in bounds.
+fn build_planes(
+    raw: &[u8],
+    l: &RawLayout,
+    conv: impl Fn(&[u8]) -> f32 + Sync,
+) -> Result<Vec<Vec<f32>>, Error> {
+    let size = l.sample.size();
+    (0..l.channels)
         .map(|c| {
-            raw.par_chunks_exact(stride)
-                .map(|pixel| conv(pixel[c]))
-                .collect()
+            let mut plane = zeroed::<f32>(l.pixels, l.pixels.saturating_mul(l.channels))?;
+            plane.par_iter_mut().enumerate().for_each(|(i, out)| {
+                let at = match l.plane_bytes {
+                    Some(pb) => c * pb + i * size,
+                    None => (i * l.stride + c) * size,
+                };
+                *out = conv(&raw[at..at + size]);
+            });
+            Ok(plane)
         })
         .collect()
 }
@@ -391,6 +505,7 @@ impl<'a> ExifReader<'a> {
     }
 
     /// Start and length of the value: in the field itself when it fits into 4 bytes, else where the field points.
+    /// Only BYTE, ASCII, SHORT, LONG and RATIONAL values are located; any other type is skipped.
     fn locate(&self, e: &ExifEntry) -> Option<(usize, usize)> {
         let size = match e.ty {
             1 | 2 => 1,
@@ -400,6 +515,10 @@ impl<'a> ExifReader<'a> {
             _ => return None,
         };
         let len = e.count.checked_mul(size)?;
+        // An empty value has no bytes to read (the field then belongs to nobody).
+        if len == 0 {
+            return None;
+        }
         let start = if len <= 4 {
             e.field
         } else {
@@ -417,6 +536,7 @@ impl<'a> ExifReader<'a> {
         clean_ascii(&self.data[start..start + len])
     }
 
+    /// The first SHORT or LONG value (ISO and the Exif pointer have one; a longer list is read as its first item).
     fn unsigned(&self, e: &ExifEntry) -> Option<u32> {
         let (start, _) = self.locate(e)?;
         match e.ty {
@@ -553,7 +673,8 @@ fn png_header(path: &Path) -> Result<PngHeader, Error> {
     Ok(header)
 }
 
-fn probe_png(path: &Path) -> Result<Probe, Error> {
+/// The PNG header with its size already checked, plus the model's channel count and the colour type's name.
+fn png_geometry(path: &Path) -> Result<(PngHeader, usize, &'static str), Error> {
     let h = png_header(path)?;
     let (depth, color) = match h.color_type {
         0 => (1, "Grayscale"),
@@ -567,13 +688,12 @@ fn probe_png(path: &Path) -> Result<Probe, Error> {
             )));
         }
     };
-    let stride = match h.color_type {
-        2 => 3,
-        4 => 2,
-        6 => 4,
-        _ => 1,
-    };
     check_size(h.width, h.height, depth)?;
+    Ok((h, depth, color))
+}
+
+fn probe_png(path: &Path) -> Result<Probe, Error> {
+    let (h, depth, color) = png_geometry(path)?;
     let sample = if h.bit_depth == 16 {
         SampleKind::U16
     } else {
@@ -585,6 +705,7 @@ fn probe_png(path: &Path) -> Result<Probe, Error> {
         file_card("Height", Value::Int(h.height as i64)),
         file_card("Bit depth", Value::Int(i64::from(h.bit_depth))),
         file_card("Color type", text(color)),
+        file_card("Compression", text("Deflate")),
     ];
     // The decoder collects the Exif chunk while reading the headers.
     let file = File::open(path)?;
@@ -610,86 +731,151 @@ fn probe_png(path: &Path) -> Result<Probe, Error> {
             sample,
             compression: None,
         },
-        stride,
         cards,
     })
 }
 
-fn decode_png(path: &Path) -> Result<Decoded, Error> {
-    let file = File::open(path)?;
-    let mut decoder = image::codecs::png::PngDecoder::new(BufReader::new(file))
-        .map_err(|e| image_error(e, "PNG"))?;
-    decoder
-        .set_limits(limits())
-        .map_err(|e| image_error(e, "PNG"))?;
-    let img = DynamicImage::from_decoder(decoder).map_err(|e| image_error(e, "PNG"))?;
-    from_dynamic(&img)
-}
-
-/// Planes of a decoded 8- or 16-bit gray or RGB image; alpha is dropped.
-fn from_dynamic(img: &DynamicImage) -> Result<Decoded, Error> {
-    let u8s = |raw: &[u8], stride: usize, channels: usize| Decoded {
-        planes: split_planes(raw, stride, channels, f32::from),
-        kind: SampleKind::U8,
-    };
-    let u16s = |raw: &[u16], stride: usize, channels: usize| Decoded {
-        planes: split_planes(raw, stride, channels, f32::from),
-        kind: SampleKind::U16,
-    };
-    Ok(match img {
-        DynamicImage::ImageLuma8(b) => u8s(b.as_raw(), 1, 1),
-        DynamicImage::ImageLumaA8(b) => u8s(b.as_raw(), 2, 1),
-        DynamicImage::ImageRgb8(b) => u8s(b.as_raw(), 3, 3),
-        DynamicImage::ImageRgba8(b) => u8s(b.as_raw(), 4, 3),
-        DynamicImage::ImageLuma16(b) => u16s(b.as_raw(), 1, 1),
-        DynamicImage::ImageLumaA16(b) => u16s(b.as_raw(), 2, 1),
-        DynamicImage::ImageRgb16(b) => u16s(b.as_raw(), 3, 3),
-        DynamicImage::ImageRgba16(b) => u16s(b.as_raw(), 4, 3),
+/// Layout of the buffer an `image` decoder fills for this colour type (8- or 16-bit gray or RGB, alpha dropped).
+fn dynamic_layout(color: ColorType, pixels: usize) -> Result<RawLayout, Error> {
+    let (sample, stride, channels) = match color {
+        ColorType::L8 => (Sample::U8, 1, 1),
+        ColorType::La8 => (Sample::U8, 2, 1),
+        ColorType::Rgb8 => (Sample::U8, 3, 3),
+        ColorType::Rgba8 => (Sample::U8, 4, 3),
+        ColorType::L16 => (Sample::U16, 1, 1),
+        ColorType::La16 => (Sample::U16, 2, 1),
+        ColorType::Rgb16 => (Sample::U16, 3, 3),
+        ColorType::Rgba16 => (Sample::U16, 4, 3),
         _ => {
             return Err(Error::Unsupported(
                 "The decoder returned a pixel format that Siderea Show cannot show.".into(),
             ));
         }
+    };
+    Ok(RawLayout {
+        sample,
+        stride,
+        plane_bytes: None,
+        pixels,
+        channels,
     })
+}
+
+/// Decodes into a buffer that is allocated fallibly, then converts it to planes.
+fn decode_with<D: ImageDecoder>(mut decoder: D, what: &str) -> Result<Decoded, Error> {
+    decoder
+        .set_limits(limits())
+        .map_err(|e| image_error(e, what))?;
+    let (width, height) = decoder.dimensions();
+    let pixels = to_usize(u64::from(width) * u64::from(height))?;
+    let layout = dynamic_layout(decoder.color_type(), pixels)?;
+    let bytes = to_usize(decoder.total_bytes())?;
+    let mut buf = zeroed::<u8>(bytes, pixels.saturating_mul(layout.stride))?;
+    decoder
+        .read_image(&mut buf)
+        .map_err(|e| image_error(e, what))?;
+    Ok(Decoded {
+        planes: planes_from_raw(&buf, &layout)?,
+        kind: layout.sample.kind(),
+    })
+}
+
+fn decode_png(path: &Path) -> Result<Decoded, Error> {
+    png_geometry(path)?;
+    let file = File::open(path)?;
+    let decoder = image::codecs::png::PngDecoder::new(BufReader::new(file))
+        .map_err(|e| image_error(e, "PNG"))?;
+    decode_with(decoder, "PNG")
 }
 
 // ---- JPEG --------------------------------------------------------------------------------------------------------
 
-/// The decoder shows a truncated JPEG as a partly grey image; an end-of-image marker (FF D9) near the end of the
-/// file tells a complete file from a cut one (the marker cannot occur inside the entropy-coded data).
-fn check_jpeg_end(file: &mut File) -> Result<(), Error> {
-    const TAIL: u64 = 1 << 16;
-    let len = file.metadata()?.len();
-    file.seek(SeekFrom::Start(len.saturating_sub(TAIL)))?;
-    let mut tail = Vec::new();
-    file.by_ref().take(TAIL).read_to_end(&mut tail)?;
-    if tail.windows(2).any(|w| w == [0xFF, 0xD9]) {
-        Ok(())
-    } else {
-        Err(Error::Malformed("The JPEG file is truncated.".into()))
+/// True if the marker structure of the file is complete up to an end-of-image marker (FF D9). The decoder shows a
+/// truncated JPEG as a partly grey image, so this tells a complete file from a cut one. The segments are walked
+/// by their lengths, so an `FF D9` inside an embedded Exif thumbnail does not count, and data after the marker
+/// (motion-photo videos, trailers) is ignored.
+fn jpeg_is_complete(d: &[u8]) -> bool {
+    let mut i = 2; // after SOI
+    loop {
+        if d.get(i) != Some(&0xFF) {
+            return false;
+        }
+        // Fill bytes before a marker.
+        while d.get(i + 1) == Some(&0xFF) {
+            i += 1;
+        }
+        let Some(&marker) = d.get(i + 1) else {
+            return false;
+        };
+        i += 2;
+        match marker {
+            0xD9 => return true,
+            // Markers without a length: TEM, RSTn, SOI.
+            0x01 | 0xD0..=0xD8 => {}
+            _ => {
+                let (Some(&hi), Some(&lo)) = (d.get(i), d.get(i + 1)) else {
+                    return false;
+                };
+                let len = usize::from(u16::from_be_bytes([hi, lo]));
+                if len < 2 {
+                    return false;
+                }
+                i += len;
+                if marker == 0xDA {
+                    // Entropy-coded data runs to the next marker; FF 00 is a stuffed byte, FF Dn a restart.
+                    loop {
+                        match d.get(i) {
+                            None => return false,
+                            Some(&0xFF) => match d.get(i + 1) {
+                                None => return false,
+                                Some(0x00 | 0xD0..=0xD7) => i += 2,
+                                Some(_) => break,
+                            },
+                            Some(_) => i += 1,
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-fn jpeg_decoder(path: &Path) -> Result<image::codecs::jpeg::JpegDecoder<BufReader<File>>, Error> {
+type JpegDecoder = image::codecs::jpeg::JpegDecoder<io::Cursor<Vec<u8>>>;
+
+/// Reads the whole file (the decoder needs it in memory anyway), checks signature and completeness.
+fn jpeg_decoder(path: &Path) -> Result<JpegDecoder, Error> {
     let mut file = File::open(path)?;
     if file.metadata()?.len() > MAX_JPEG_BYTES {
         return Err(Error::Unsupported(
             "The JPEG file is too large to open.".into(),
         ));
     }
-    read_head(path, &mut file, Format::Jpeg)?;
-    check_jpeg_end(&mut file)?;
-    file.seek(SeekFrom::Start(0))?;
-    image::codecs::jpeg::JpegDecoder::new(BufReader::new(file)).map_err(|e| image_error(e, "JPEG"))
+    let mut data = Vec::new();
+    data.try_reserve_exact(usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX))
+        .map_err(|_| Error::Unsupported("The JPEG file is too large to open.".into()))?;
+    file.by_ref()
+        .take(MAX_JPEG_BYTES + 1)
+        .read_to_end(&mut data)?;
+    if !has_signature(Format::Jpeg, &data) {
+        return Err(wrong_signature(
+            path,
+            Format::Jpeg,
+            &data[..data.len().min(16)],
+        ));
+    }
+    if !jpeg_is_complete(&data) {
+        return Err(Error::Malformed("The JPEG file is truncated.".into()));
+    }
+    image::codecs::jpeg::JpegDecoder::new(io::Cursor::new(data)).map_err(|e| image_error(e, "JPEG"))
 }
 
-fn probe_jpeg(path: &Path) -> Result<Probe, Error> {
-    let mut decoder = jpeg_decoder(path)?;
+/// Dimensions, channel count and colour name of a JPEG, size already checked.
+fn jpeg_geometry(decoder: &JpegDecoder) -> Result<(u32, u32, usize, &'static str), Error> {
     let (width, height) = decoder.dimensions();
-    let (depth, stride, color) = match decoder.original_color_type() {
-        ExtendedColorType::L8 => (1, 1, "Grayscale"),
-        ExtendedColorType::Rgb8 => (3, 3, "RGB"),
-        ExtendedColorType::Cmyk8 => (3, 3, "CMYK (shown as RGB)"),
+    let (depth, color) = match decoder.original_color_type() {
+        ExtendedColorType::L8 => (1, "Grayscale"),
+        ExtendedColorType::Rgb8 => (3, "RGB"),
+        ExtendedColorType::Cmyk8 => (3, "CMYK (shown as RGB)"),
         other => {
             return Err(Error::Unsupported(format!(
                 "JPEG files with the colour layout {other:?} are not supported."
@@ -697,6 +883,12 @@ fn probe_jpeg(path: &Path) -> Result<Probe, Error> {
         }
     };
     check_size(u64::from(width), u64::from(height), depth)?;
+    Ok((width, height, depth, color))
+}
+
+fn probe_jpeg(path: &Path) -> Result<Probe, Error> {
+    let mut decoder = jpeg_decoder(path)?;
+    let (width, height, depth, color) = jpeg_geometry(&decoder)?;
     let exif = decoder
         .exif_metadata()
         .ok()
@@ -709,6 +901,7 @@ fn probe_jpeg(path: &Path) -> Result<Probe, Error> {
         file_card("Height", Value::Int(i64::from(height))),
         file_card("Bit depth", Value::Int(8)),
         file_card("Color type", text(color)),
+        file_card("Compression", text("JPEG (DCT)")),
     ];
     if let Some(s) = &exif.software {
         cards.push(card("Software", Value::Text(s.clone()), CardSource::Exif));
@@ -722,18 +915,14 @@ fn probe_jpeg(path: &Path) -> Result<Probe, Error> {
             sample: SampleKind::U8,
             compression: None,
         },
-        stride,
         cards,
     })
 }
 
 fn decode_jpeg(path: &Path) -> Result<Decoded, Error> {
-    let mut decoder = jpeg_decoder(path)?;
-    decoder
-        .set_limits(limits())
-        .map_err(|e| image_error(e, "JPEG"))?;
-    let img = DynamicImage::from_decoder(decoder).map_err(|e| image_error(e, "JPEG"))?;
-    from_dynamic(&img)
+    let decoder = jpeg_decoder(path)?;
+    jpeg_geometry(&decoder)?;
+    decode_with(decoder, "JPEG")
 }
 
 // ---- TIFF --------------------------------------------------------------------------------------------------------
@@ -744,13 +933,15 @@ struct TiffLayout {
     stride: usize,
     /// Planes of the model: 1 or 3.
     depth: usize,
-    kind: SampleKind,
+    sample: Sample,
     bits: u8,
     color: &'static str,
     sample_format: &'static str,
 }
 
-fn tiff_decoder(path: &Path) -> Result<(Decoder<BufReader<File>>, u64), Error> {
+type TiffDecoder = Decoder<BufReader<File>>;
+
+fn tiff_decoder(path: &Path) -> Result<(TiffDecoder, u64), Error> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
     read_head(path, &mut file, Format::Tiff)?;
@@ -787,15 +978,16 @@ fn tiff_layout(color: tiff::ColorType, sample_format: u16) -> Result<TiffLayout,
         }
     };
     // 1 = unsigned integer (also the default), 2 = signed integer, 3 = floating point.
-    let (kind, sample_format) = match (sample_format, bits) {
-        (1, 8) => (SampleKind::U8, "Unsigned integer"),
-        (1, 16) => (SampleKind::U16, "Unsigned integer"),
-        (1, 32) => (SampleKind::U32, "Unsigned integer"),
-        (2, 16) => (SampleKind::I16, "Signed integer"),
-        (2, 32) => (SampleKind::I32, "Signed integer"),
-        (2, 64) => (SampleKind::I64, "Signed integer"),
-        (3, 16 | 32) => (SampleKind::F32, "Floating point"),
-        (3, 64) => (SampleKind::F64, "Floating point"),
+    let (sample, sample_format) = match (sample_format, bits) {
+        (1, 8) => (Sample::U8, "Unsigned integer"),
+        (1, 16) => (Sample::U16, "Unsigned integer"),
+        (1, 32) => (Sample::U32, "Unsigned integer"),
+        (2, 16) => (Sample::I16, "Signed integer"),
+        (2, 32) => (Sample::I32, "Signed integer"),
+        (2, 64) => (Sample::I64, "Signed integer"),
+        (3, 16) => (Sample::F16, "Floating point"),
+        (3, 32) => (Sample::F32, "Floating point"),
+        (3, 64) => (Sample::F64, "Floating point"),
         _ => {
             return Err(Error::Unsupported(format!(
                 "TIFF files with {bits}-bit samples of this type are not supported."
@@ -805,7 +997,7 @@ fn tiff_layout(color: tiff::ColorType, sample_format: u16) -> Result<TiffLayout,
     Ok(TiffLayout {
         stride,
         depth,
-        kind,
+        sample,
         bits,
         color: name,
         sample_format,
@@ -828,13 +1020,13 @@ fn compression_name(code: u16) -> String {
     }
 }
 
-fn tiff_ascii(decoder: &mut Decoder<BufReader<File>>, tag: Tag) -> Option<String> {
+fn tiff_ascii(decoder: &mut TiffDecoder, tag: Tag) -> Option<String> {
     let value = decoder.find_tag(tag).ok().flatten()?.into_string().ok()?;
     clean_ascii(value.as_bytes())
 }
 
 /// Camera fields of the first image: Make, Model and Software live in IFD 0, the rest in the Exif sub-IFD.
-fn tiff_exif(decoder: &mut Decoder<BufReader<File>>) -> Exif {
+fn tiff_exif(decoder: &mut TiffDecoder) -> Exif {
     let mut exif = Exif {
         make: tiff_ascii(decoder, Tag::Make),
         model: tiff_ascii(decoder, Tag::Model),
@@ -872,8 +1064,11 @@ fn tiff_exif(decoder: &mut Decoder<BufReader<File>>) -> Exif {
     exif
 }
 
-fn probe_tiff(path: &Path) -> Result<Probe, Error> {
-    let (mut decoder, file_len) = tiff_decoder(path)?;
+/// Geometry, sample layout and compression code of the first image, with the size checks of this reader applied.
+fn tiff_geometry(
+    decoder: &mut TiffDecoder,
+    file_len: u64,
+) -> Result<(u32, u32, TiffLayout, u16), Error> {
     let (width, height) = decoder.dimensions().map_err(tiff_error)?;
     let color = decoder.colortype().map_err(tiff_error)?;
     let sample_format = decoder
@@ -897,6 +1092,12 @@ fn probe_tiff(path: &Path) -> Result<Probe, Error> {
             "The TIFF file is damaged: it is smaller ({file_len} bytes) than its {width} x {height} pixels need ({needed} bytes)."
         )));
     }
+    Ok((width, height, layout, compression))
+}
+
+fn probe_tiff(path: &Path) -> Result<Probe, Error> {
+    let (mut decoder, file_len) = tiff_decoder(path)?;
+    let (width, height, layout, compression) = tiff_geometry(&mut decoder, file_len)?;
     let exif = tiff_exif(&mut decoder);
     let mut cards = vec![
         file_card("Format", text("TIFF")),
@@ -916,90 +1117,78 @@ fn probe_tiff(path: &Path) -> Result<Probe, Error> {
             width: to_usize(u64::from(width))?,
             height: to_usize(u64::from(height))?,
             depth: layout.depth,
-            sample: layout.kind,
+            sample: layout.sample.kind(),
             compression: (compression != 1).then(|| compression_name(compression)),
         },
-        stride: layout.stride,
         cards,
     })
 }
 
-fn decode_tiff(path: &Path, probe: &Probe) -> Result<Decoded, Error> {
-    let (mut decoder, _) = tiff_decoder(path)?;
-    let color = decoder.colortype().map_err(tiff_error)?;
-    let sample_format = decoder
-        .find_tag_unsigned_vec::<u16>(Tag::SampleFormat)
-        .ok()
-        .flatten()
-        .and_then(|v| v.first().copied())
-        .unwrap_or(1);
-    let layout = tiff_layout(color, sample_format)?;
-    let mut result = DecodingResult::U8(Vec::new());
-    let buffer = decoder
-        .read_image_to_buffer(&mut result)
-        .map_err(tiff_error)?;
-    let pixels = probe.info.width * probe.info.height;
-    // A planar file stores its planes one after the other; the reader falls back to the first plane when all do not fit.
-    let planar = buffer.planes > 1;
-    if planar && result.as_buffer(0).as_bytes().len() < buffer.complete_len {
-        return Err(Error::Malformed(
-            "The TIFF image is too large to open.".into(),
-        ));
-    }
-    let take = layout.depth;
-
-    macro_rules! planes_of {
-        ($raw:expr, $conv:expr) => {
-            tiff_planes($raw, pixels, probe.stride, take, planar, $conv)?
-        };
-    }
-    let planes = match &result {
-        DecodingResult::U8(v) => planes_of!(v, f32::from),
-        DecodingResult::U16(v) => planes_of!(v, f32::from),
-        DecodingResult::U32(v) => planes_of!(v, |x: u32| x as f32),
-        DecodingResult::I16(v) => planes_of!(v, f32::from),
-        DecodingResult::I32(v) => planes_of!(v, |x: i32| x as f32),
-        DecodingResult::I64(v) => planes_of!(v, |x: i64| x as f32),
-        DecodingResult::F16(v) => planes_of!(v, f32::from),
-        DecodingResult::F32(v) => planes_of!(v, |x: f32| x),
-        DecodingResult::F64(v) => planes_of!(v, |x: f64| x as f32),
-        _ => {
-            return Err(Error::Unsupported(
-                "This sample type of TIFF files is not supported.".into(),
-            ));
-        }
+fn decode_tiff(path: &Path) -> Result<Decoded, Error> {
+    let (mut decoder, file_len) = tiff_decoder(path)?;
+    let (width, height, layout, _) = tiff_geometry(&mut decoder, file_len)?;
+    let pixels = to_usize(u64::from(width) * u64::from(height))?;
+    let samples = pixels.saturating_mul(layout.stride);
+    // A planar file is read as its planes one after the other, an interleaved one as it is.
+    let buffer = decoder.image_buffer_layout().map_err(tiff_error)?;
+    let plane_bytes = if buffer.planes > 1 {
+        Some(
+            buffer
+                .plane_stride
+                .ok_or_else(|| Error::Malformed("The TIFF file is damaged.".into()))?
+                .get(),
+        )
+    } else {
+        None
+    };
+    let mut raw = zeroed::<u8>(buffer.complete_len, samples)?;
+    decoder.read_image_bytes(&mut raw).map_err(tiff_error)?;
+    let raw_layout = RawLayout {
+        sample: layout.sample,
+        stride: layout.stride,
+        plane_bytes,
+        pixels,
+        channels: layout.depth,
     };
     Ok(Decoded {
-        planes,
-        kind: layout.kind,
+        planes: planes_from_raw(&raw, &raw_layout)?,
+        kind: layout.sample.kind(),
     })
 }
 
-/// Splits the decoded samples of a TIFF into `take` planes, for chunky (interleaved) and planar files.
-fn tiff_planes<T: Copy + Sync>(
-    raw: &[T],
-    pixels: usize,
-    stride: usize,
-    take: usize,
-    planar: bool,
-    conv: impl Fn(T) -> f32 + Sync,
-) -> Result<Vec<Vec<f32>>, Error> {
-    let short = || {
-        Error::Malformed(
-            "The TIFF file is damaged: it holds fewer pixels than its header says.".into(),
-        )
-    };
-    if planar {
-        (0..take)
-            .map(|c| {
-                let plane = raw.get(c * pixels..(c + 1) * pixels).ok_or_else(short)?;
-                Ok(plane.par_iter().map(|&x| conv(x)).collect())
-            })
-            .collect()
-    } else {
-        if raw.len() < pixels * stride {
-            return Err(short());
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A buffer that cannot be reserved is an `Err`, not an allocator abort.
+    #[test]
+    fn an_impossible_allocation_is_an_unsupported_error() {
+        match zeroed::<u8>(usize::MAX, 7) {
+            Err(Error::Unsupported(m)) => {
+                assert_eq!(m, "This image is too large to open (7 samples).")
+            }
+            other => panic!("expected Unsupported, got {:?}", other.map(|v| v.len())),
         }
-        Ok(split_planes(&raw[..pixels * stride], stride, take, conv))
+        assert_eq!(zeroed::<f32>(3, 3).unwrap(), vec![0.0; 3]);
+    }
+
+    #[test]
+    fn half_floats_convert_exactly() {
+        assert_eq!(half_to_f32(0x3C00), 1.0);
+        assert_eq!(half_to_f32(0xC000), -2.0);
+        assert_eq!(half_to_f32(0x0001), 2f32.powi(-24));
+        assert_eq!(half_to_f32(0x7BFF), 65504.0);
+        assert_eq!(half_to_f32(0x7C00), f32::INFINITY);
+        assert!(half_to_f32(0x7E00).is_nan());
+    }
+
+    #[test]
+    fn jpeg_markers_are_walked_not_searched() {
+        // SOI, APP1 (length 6) holding FF D9, then the file ends: no end of its own.
+        let cut = [0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x06, 0xFF, 0xD9, 0, 0];
+        assert!(!jpeg_is_complete(&cut));
+        let mut whole = cut.to_vec();
+        whole.extend([0xFF, 0xD9, 1, 2, 3]);
+        assert!(jpeg_is_complete(&whole));
     }
 }
