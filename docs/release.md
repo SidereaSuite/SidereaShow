@@ -77,10 +77,11 @@ gh secret set APPLE_API_ISSUER --repo SidereaSuite/SidereaShow              # Is
 gh secret set APPLE_API_KEY_CONTENT --repo SidereaSuite/SidereaShow < AuthKey_XXXXXXXXXX.p8
 ```
 
-**Updater-Schlüssel.** Ein eigenes Paar für Show, einmal erzeugen:
+**Updater-Schlüssel.** Ein eigenes Paar für Show, einmal erzeugen. `pnpm install` muss vorher in `app/` gelaufen sein, und das Kennwort
+darf nicht leer sein: die Secret-Prüfung des Workflows weist ein leeres `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` ab.
 
 ```bash
-cd app && pnpm tauri signer generate -w ~/.tauri/siderea-show.key           # fragt nach einem Kennwort
+cd app && pnpm install && pnpm tauri signer generate -w ~/.tauri/siderea-show.key   # fragt nach einem Kennwort (nicht leer lassen)
 gh secret set TAURI_SIGNING_PRIVATE_KEY --repo SidereaSuite/SidereaShow < ~/.tauri/siderea-show.key
 gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo SidereaSuite/SidereaShow
 ```
@@ -88,7 +89,7 @@ gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo SidereaSuite/SidereaShow
 Der Inhalt von `~/.tauri/siderea-show.key.pub` ist der öffentliche Schlüssel (nicht geheim). **Vor dem ersten Release** gehört er in
 `app/src-tauri/tauri.release.conf.json` bei `plugins.updater.pubkey` (ersetzt den Platzhalter `PLACEHOLDER-…`) und wird committet:
 `createUpdaterArtifacts` lässt Tauri den Schlüssel am Ende des Baus dekodieren, ein Platzhalter bricht also erst nach dem langen Bau ab.
-Der Workflow prüft das deshalb gleich zu Beginn und bricht mit einer Fehlermeldung ab. **Den privaten Schlüssel sichern:** geht er
+Der Workflow prüft das deshalb im ersten Job (`create-release`), noch vor dem Entwurf, und bricht mit einer Fehlermeldung ab. **Den privaten Schlüssel sichern:** geht er
 verloren, kann keine installierte App mehr ein Update annehmen. Die Secrets `TAURI_SIGNING_*` sind schon jetzt Pflicht, weil die
 Release-Bündel ab dem ersten Release signierte Updater-Dateien enthalten sollen.
 
@@ -119,7 +120,9 @@ toter Code. Vorbereitet ist nur, was der Bau braucht:
    `process:allow-restart`), wie bei Planets.
 4. `plugins.updater` (`endpoints` und `pubkey`) aus `tauri.release.conf.json` nach `app/src-tauri/tauri.conf.json` verschieben, damit
    auch `pnpm tauri dev` und die CI-Builds die Konfiguration sehen. Ohne echten öffentlichen Schlüssel lehnt jede gebaute App jedes
-   Update ab.
+   Update ab. Gleichzeitig die Platzhalter-Prüfung in `release.yml` (Schritt „Check the signing secrets and the updater public key“,
+   `grep -q PLACEHOLDER …`) auf `tauri.conf.json` umstellen oder entfernen; sie liest sonst weiter nur die Release-Konfiguration und
+   schützt nichts mehr. Das dann überflüssige `plugins.updater` aus `tauri.release.conf.json` entfernen.
 5. Oberfläche: „Check for Updates…“ im Menü der App und im About-Dialog, Hinweis bei einem neuen Release (Planets: `app/src/updater*.ts`,
    `app/src-tauri/src/update_commands.rs`). Das `.deb` aktualisiert sich nicht selbst, das AppImage schon.
 6. Mit einem Probe-Release testen: GitHub zählt eine Vorabversion nie als „latest“, `releases/latest/download/latest.json` findet sie
@@ -129,17 +132,20 @@ toter Code. Vorbereitet ist nur, was der Bau braucht:
 ## Veröffentlichen
 
 1. **Version setzen** in der `Cargo.toml` (`[workspace.package]`), `app/package.json` und `app/src-tauri/tauri.conf.json`, überall
-   dieselbe Nummer. Der Release-Lauf bricht ab, wenn der Tag nicht zu allen dreien passt.
+   dieselbe Nummer. Der Release-Lauf bricht ab, wenn der Tag nicht zu allen dreien passt. Danach `cargo update --workspace`, damit
+   `Cargo.lock` die neue Version trägt (sonst scheitert ein späterer `--locked`-Bau, und der getaggte Stand ist nicht stimmig).
 2. **Changelog:** in `app/CHANGELOG.md` den Abschnitt `## Unreleased` zu `## <version> — <JJJJ-MM-TT>` machen, mit `### English` und
-   `### Deutsch`. Genau dieser Abschnitt wird der Text des Releases (`scripts/changelog-section.sh <version>` zeigt ihn). Eine
+   `### Deutsch`, und darüber einen neuen, leeren `## Unreleased` stehen lassen (der nächste Probelauf braucht ihn als Rückfall). Genau dieser Abschnitt wird der Text des Releases (`scripts/changelog-section.sh <version>` zeigt ihn). Eine
    Vorabversion wie `0.1.0-rc.1` nimmt den Abschnitt `## 0.1.0-rc.1`, sonst den von `0.1.0`, sonst `## Unreleased`; ein Probelauf
    braucht also keinen extra Text. Für eine endgültige Version gibt es keinen Rückfall: ohne Abschnitt `## <version>` bricht das
    Skript ab.
 3. **Prüfen**, wie die CI es tut: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
    `cargo test --workspace`, `cd app && pnpm build && pnpm test`.
-4. **Committen und taggen:** `[TASK] SIDSHOW-N - Release <version>`, dann `git tag -a v<version> -m "Siderea Show <version>"`.
-5. **Pushen, nur nach Philipps OK:** `git push origin main v<version>`. Der Tag startet den Lauf (Actions, „Release“). Solange das
-   Repository privat ist, kostet der Lauf macOS-Minuten; das ist der Grund, warum bisher keiner lief.
+4. **Committen und taggen:** ein Commit `[TASK] SIDSHOW-N - Release <version>` mit `Cargo.toml`, `Cargo.lock`, `app/package.json`,
+   `app/src-tauri/tauri.conf.json` und `app/CHANGELOG.md`, dann `git tag -a v<version> -m "Siderea Show <version>"`.
+5. **Pushen, nur nach Philipps OK:** `git push origin main v<version>`. Der Tag startet den Lauf (Actions, „Release“), **aber nur, wenn
+   die Repository-Variable `RELEASES_ENABLED` auf `true` steht** (siehe „Der Schalter“). Solange das Repository privat ist, kostet ein
+   Lauf macOS-Minuten; das ist der Grund, warum bisher keiner lief.
 6. **Entwurf prüfen** (Releases, Entwurf `Siderea Show <version>`): alle Dateien der Tabelle oben da, Text aus dem Changelog,
    `SHA256SUMS.txt` vorhanden. Das `.dmg` auf einem Mac laden und öffnen: Gatekeeper darf nicht warnen
    (`spctl -a -vv -t exec "/Applications/Siderea Show.app"` nennt „Notarized Developer ID“). Den Installer unter Windows und das
@@ -150,11 +156,25 @@ toter Code. Vorbereitet ist nur, was der Bau braucht:
 wird als Vorabversion markiert). Nach dem Test den Entwurf und den Tag löschen (`gh release delete v0.1.0-rc.1 --cleanup-tag`) und
 die Version zurücksetzen.
 
+**Der Schalter `RELEASES_ENABLED`.** `create-release` trägt `if: vars.RELEASES_ENABLED == 'true'`; ohne die Variable werden alle drei Jobs
+übersprungen, ein versehentliches Pushen von Tags kostet also nichts. Anschalten (für einen Probelauf, oder wenn das Repository öffentlich
+ist) und wieder ausschalten:
+
+```bash
+gh variable set RELEASES_ENABLED --body true -R SidereaSuite/SidereaShow
+gh variable delete RELEASES_ENABLED -R SidereaSuite/SidereaShow
+```
+
+Wird sie erst nach dem Tag gesetzt, startet der Lauf nicht nachträglich: unter Actions, „Release“, „Re-run all jobs“ (die Bedingung wird
+dann neu ausgewertet).
+
 **Der Lauf ist rot.** Die Jobs sind unabhängig; „Re-run failed jobs“ wiederholt nur die roten und nutzt denselben Entwurf (Dateien mit
 gleichem Namen werden ersetzt). Meldet der Job „Checksums and completeness“ eine fehlende Plattform in `latest.json`, haben sich zwei
 Build-Jobs beim Schreiben überholt: die Build-Jobs noch einmal laufen lassen. Wurde die Notarisierung abgelehnt, steht die
 Submission-ID im Protokoll; `xcrun notarytool log <id> --key … --key-id … --issuer …` nennt den Grund. Soll der Tag neu gesetzt werden:
-Entwurf löschen, `git push origin :refs/tags/v<version>`, lokal `git tag -d v<version>`, neu taggen.
+Entwurf löschen, `git push origin :refs/tags/v<version>`, lokal `git tag -d v<version>`, neu taggen. Die Secret- und Schlüsselprüfung
+läuft vor dem Entwurf; ein Lauf, der dort abbricht, hinterlässt keinen Entwurf. Brechen spätere Jobs ab, bleibt der (womöglich unvollständige)
+Entwurf stehen und ist von Hand zu löschen oder durch „Re-run failed jobs“ zu vervollständigen.
 
 ## Wie der Lauf gebaut ist
 
@@ -162,8 +182,8 @@ Entwurf löschen, `git push origin :refs/tags/v<version>`, lokal `git tag -d v<v
   `build` (Matrix macOS, Windows, Linux) baut mit `tauri-apps/tauri-action` und lädt in diesen Entwurf; `checksums` lädt alle Dateien
   herunter, prüft, dass jede Plattform geliefert hat, und hängt `SHA256SUMS.txt` an. Wer den Entwurf nur einmal anlegt, vermeidet,
   dass drei Jobs gleichzeitig drei Entwürfe erzeugen.
-- **Abbruch ohne Secrets:** Der erste Schritt nach der Einrichtung der Werkzeuge prüft die Secrets (auf macOS alle acht, sonst nur
-  `TAURI_SIGNING_*`) und bricht vor dem langen Bau ab. Ohne `APPLE_CERTIFICATE` würde Tauri still ein nur ad hoc signiertes Bündel
+- **Abbruch ohne Secrets:** `create-release` prüft vor dem Entwurf alle acht Secrets und den öffentlichen Updater-Schlüssel und bricht ab,
+  bevor ein Runner für den Bau startet (auch der macOS-Runner, der zehnfach zählt). Ohne `APPLE_CERTIFICATE` würde Tauri still ein nur ad hoc signiertes Bündel
   bauen, das nur auf dem eigenen Mac läuft.
 - **macOS:** `--target universal-apple-darwin --bundles app,dmg` baut beide Rust-Targets (`aarch64-apple-darwin`,
   `x86_64-apple-darwin`) und fügt sie zusammen. Tauri importiert `APPLE_CERTIFICATE` selbst in einen temporären Schlüsselbund,
@@ -173,7 +193,8 @@ Entwurf löschen, `git push origin :refs/tags/v<version>`, lokal `git tag -d v<v
   des App Stores). Ändert sich das, kommt eine `Entitlements.plist` unter `app/src-tauri/` und `bundle.macOS.entitlements` in die
   Konfiguration.
 - **Windows:** NSIS-Installer (`webviewInstallMode: embedBootstrapper` in `tauri.conf.json`); die ZIP-Datei baut der Workflow aus
-  `target/release/show-app.exe`.
+  `target/release/show-app.exe` (nur die Exe plus `CHANGELOG.md`; das stimmt, solange `bundle.resources` leer ist; kommen Ressourcen
+  hinzu, muss dieser Schritt mit).
 - **Linux:** `--bundles appimage,deb` (kein `.rpm`).
 - **Lizenztext:** `beforeBuildCommand` ruft `pnpm gen:licenses`, das `cargo-about` braucht; der Workflow installiert es in der
   festgelegten Version.

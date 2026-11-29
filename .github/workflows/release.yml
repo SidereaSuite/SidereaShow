@@ -2,7 +2,8 @@ name: Release
 
 # A tag v<version> builds, signs and publishes Siderea Show for macOS, Windows and Linux as a draft release (SIDSHOW-18).
 # How to set up the secrets and how to release: docs/release.md. Checks of the code itself are ci.yml's job.
-# While the repository is private nobody pushes a tag (the macOS and Windows runners are not wanted yet); see docs/release.md.
+# While the repository is private the run is switched off: it only starts when the repository variable RELEASES_ENABLED is "true"
+# (macOS and Windows runners are not wanted yet), so a stray `git push --tags` costs nothing. See docs/release.md.
 on:
   push:
     tags: ["v*"]
@@ -21,8 +22,10 @@ env:
 
 jobs:
   # Creates the draft release once, so that the three build jobs only upload into it instead of racing to create it.
+  # Skipping this job skips build and checksums as well (they need it).
   create-release:
     name: Create the draft release
+    if: vars.RELEASES_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -70,6 +73,33 @@ jobs:
             cat "$RUNNER_TEMP/notes.md"
             echo "RELEASE_NOTES_EOF"
           } >> "$GITHUB_OUTPUT"
+
+      # Without these secrets Tauri would quietly build an unsigned bundle, and a placeholder public key only fails at the very end of
+      # the build, so stop here, before any draft exists and before the (ten-fold priced) macOS runner starts.
+      - name: Check the signing secrets and the updater public key
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          missing=""
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_CONTENT \
+            TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (see docs/release.md)"
+            exit 1
+          fi
+          if grep -q PLACEHOLDER app/src-tauri/tauri.release.conf.json; then
+            echo "::error::app/src-tauri/tauri.release.conf.json still has the placeholder public key (see docs/release.md)"
+            exit 1
+          fi
 
       # A re-run of the workflow finds the draft of the first run and reuses it instead of creating a second one.
       - name: Create the draft release (or reuse the existing draft)
@@ -167,36 +197,6 @@ jobs:
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-about@0.9.3
-
-      # Without these secrets Tauri would quietly build an unsigned bundle, so stop before the long build.
-      - name: Check the signing secrets
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          required="TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
-          if [ "$RUNNER_OS" = macOS ]; then
-            required="$required APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_CONTENT"
-          fi
-          missing=""
-          for name in $required; do
-            [ -n "${!name}" ] || missing="$missing $name"
-          done
-          if [ -n "$missing" ]; then
-            echo "::error::Missing repository secrets:$missing (see docs/release.md)"
-            exit 1
-          fi
-          # createUpdaterArtifacts makes Tauri decode the public key at the very end of the build, so a placeholder would waste the run.
-          if grep -q PLACEHOLDER app/src-tauri/tauri.release.conf.json; then
-            echo "::error::app/src-tauri/tauri.release.conf.json still has the placeholder public key (see docs/release.md)"
-            exit 1
-          fi
 
       # The App Store Connect API key (.p8) for notarisation; Tauri reads it from APPLE_API_KEY_PATH. The temp folder is wiped with the runner.
       - name: Write the App Store Connect API key
