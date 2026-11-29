@@ -8,7 +8,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+rayon = "1.12.0"
 show-core = { path = "../core" }
+thiserror = "2.0.21"
 
 [lints]
 workspace = true
