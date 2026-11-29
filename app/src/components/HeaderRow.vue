@@ -37,7 +37,7 @@ function onContextMenu(event: MouseEvent): void {
   >
     <button v-if="entry.pinKey" class="star" tabindex="-1" :aria-pressed="pinned" :aria-label="`${pinned ? 'Unpin' : 'Pin'} ${entry.label}`" @click.stop="emit('toggle')">{{ pinned ? "★" : "☆" }}</button>
     <span v-else class="gap" aria-hidden="true"></span>
-    <span class="k mono">{{ entry.label }}</span>
+    <span class="k" :class="{ mono: !entry.derived }">{{ entry.label }}</span>
     <span class="body">
       <span class="v mono">{{ entry.value }}</span>
       <span v-if="entry.comment" class="c">{{ entry.comment }}</span>
