@@ -244,3 +244,59 @@ auch wenn es kein 2×2-Bayer-Muster ist (dann `None`).
   mehrere Wurzelelemente, fehlende Wurzel `<xisf>` oder keine Bilder → `Malformed`.
 - Wird die Datei zwischen `open` und `read_image` verändert (andere Geometrie), meldet `read_image` einen Fehler.
 - Speicher beim Lesen: ein entpackter Block (z. B. 156 MB für 6248 × 4176 × 3 mit 16 Bit), bei Shuffling kurz eine zweite Kopie, dazu die `f32`-Ebenen.
+
+## TIFF, PNG, JPEG
+
+Eigener Leser `crates/io/src/raster.rs`. PNG und JPEG decodiert der `image`-Crate (nur die Features `png` und `jpeg`), TIFF der `tiff`-Crate
+direkt: der `image`-Wrapper kann keine 32-Bit-Graustufen (Ganzzahl oder Float) zurückgeben. Beide sind reines Rust und GPL-kompatibel
+(`cargo deny check` bleibt grün).
+
+### Aufbau
+
+- Jede Datei hat **eine** HDU namens `Image`, `kind = Image`. `ImageInfo.depth` ist 1 (Graustufen) oder 3 (RGB); ein Alphakanal wird verworfen,
+  eine PNG-Palette zu RGB aufgelöst. `read_image(…, Some(i))` liefert wie bei FITS einen Kanal eines RGB-Bilds als Mono-Bild.
+- Die Pixelwerte sind die **gespeicherten Werte**: 8 Bit = 0…255, 16 Bit = 0…65535, Float unverändert; `RawScale` hat `bzero = 0`, `bscale = 1`.
+  Damit zeigt die Statusleiste die Datei-Werte.
+- Zeile 0 ist die obere Bildzeile (so speichern alle drei Formate). Ein `Orientation`-Tag (TIFF/Exif) wird **nicht** angewendet.
+- Mehrseitige TIFFs: nur das erste Bild.
+- `open` liest nur Köpfe (bei JPEG wird die Datei dafür einmal eingelesen), `read_image` decodiert.
+
+### Datentypen
+
+| Datei | `SampleKind` | `nonlinear` |
+|---|---|---|
+| PNG/JPEG 8 Bit (auch 1/2/4-Bit-PNG und Palette, auf 8 Bit entpackt) | `U8` | **ja** |
+| TIFF 8 Bit | `U8` | **ja** |
+| PNG/TIFF 16 Bit ohne Vorzeichen | `U16` | nein |
+| TIFF 16 Bit mit Vorzeichen, 32 Bit ohne / mit Vorzeichen, 64 Bit mit Vorzeichen | `I16`, `U32`, `I32`, `I64` | nein |
+| TIFF Float 32 Bit, Float 64 Bit (Float 16 Bit wird zu `F32` gelesen, ungetestet) | `F32`, `F64` | nein |
+
+8-Bit-Dateien sind meist fertige, bereits gestreckte Exporte, daher `nonlinear = true` (Standard-Streckung: Linear, siehe `docs/stretch.md`).
+16-Bit- und Float-TIFFs können lineare Stacks sein; sie bleiben `nonlinear = false`, die Standard-Heuristik in `show-core` entscheidet
+anhand der Werte (u. a. bei hellen Floats).
+
+### Header-Karten
+
+Quelle `File`: `Format`, `Width`, `Height`, `Bit depth` (Bits je Kanal), `Color type` (`Grayscale`, `RGB`, `Palette`, jeweils ggf. `+ alpha`),
+bei TIFF zusätzlich `Sample format` (`Unsigned integer`, `Signed integer`, `Floating point`) und `Compression` (`None`, `LZW`, `Deflate`,
+`PackBits`, …), sowie `Software` (TIFF-Tag, PNG-`tEXt`-Chunk).
+Quelle `Exif`: `Make`, `Model`, `DateTimeOriginal`, `ExposureTime` (Sekunden, `Float`), `ISO`, bei JPEG und bei PNG ohne `tEXt` auch `Software`.
+Exif liest bei TIFF der `tiff`-Crate (IFD 0 und Exif-Unter-IFD), bei JPEG und PNG (`eXIf`-Chunk) ein kleiner eigener Leser für den
+TIFF-Aufbau des Exif-Blocks (ohne Exif-Crate; alle Zugriffe auf Grenzen geprüft). Fehlende oder kaputte Felder werden still ausgelassen, nie
+ein Fehler. `ImageInfo.compression` ist bei TIFF der Name des Verfahrens (`None` für unkomprimiert), bei PNG und JPEG immer `None`.
+
+### Nicht unterstützt und Robustheit
+
+- **TIFF:** Palette (der `tiff`-Crate kann sie nicht), CMYK, YCbCr, Lab, Bilevel/1–7 Bit, 8 Bit mit Vorzeichen, 64 Bit ohne Vorzeichen und
+  Mehrkanal-Dateien (mehr als RGB + Alpha) → `Unsupported` mit lesbarer Meldung. Getestet sind Little- und Big-Endian, BigTIFF, getrennte
+  Ebenen (`PlanarConfiguration 2`), `WhiteIsZero` sowie Unkomprimiert, LZW, Deflate und PackBits.
+- **PNG:** 8 und 16 Bit, Graustufen, Alpha, Palette. **JPEG:** Graustufen und RGB (YCbCr). Andere Bilddateien mit falscher Endung (z. B. ein GIF
+  namens `.png`) → `Unsupported` mit Hinweis auf das erkannte Format; Dateien ohne den passenden Magic-Wert und leere Dateien → `Malformed`.
+- Größenprüfung **vor** dem Decodieren: höchstens 2³⁰ Samples (Breite × Höhe × Kanäle, wie bei XISF), sonst `Malformed` („too large“). Bei
+  unkomprimiertem TIFF muss die Datei mindestens so groß sein, wie die Geometrie verlangt. Die Decoder bekommen ein Allokationslimit von 4 GiB.
+- Abgeschnittene Dateien sind ein Fehler: PNG und TIFF melden das Dateiende beim Decodieren; bei JPEG prüft der Leser die Endemarke (`FF D9`)
+  im letzten Stück der Datei, weil der Decoder sonst ein halbes Bild grau ergänzt.
+- Wird die Datei zwischen `open` und `read_image` verändert (andere Geometrie), meldet `read_image` einen Fehler.
+- Speicher beim Lesen: das decodierte Rohbild (z. B. 157 MB für 6248 × 4176 × 3 mit 16 Bit) plus die `f32`-Ebenen. Das Release-Profil bricht bei
+  einem Panic ab, es gibt also kein `catch_unwind`; die Decoder sind auf kaputte Eingaben ausgelegt, ein Fuzz-Lauf steht aus.
+- Messung (Apple Silicon, Dev-Profil mit `opt-level 3`): 6248 × 4176, 16 Bit Graustufen, TIFF unkomprimiert 14 ms, LZW 206 ms bis zum `Image`.

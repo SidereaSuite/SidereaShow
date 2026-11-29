@@ -5,6 +5,7 @@
 //! any memory is reserved, and every problem is reported as an [`Error`] with a readable message.
 
 mod fits;
+mod raster;
 mod xisf;
 
 use std::fs::File;
@@ -146,17 +147,6 @@ fn detect_format(path: &Path, head: &[u8]) -> Option<Format> {
     }
 }
 
-fn not_supported_yet(format: Format) -> Error {
-    let name = match format {
-        Format::Fits => "FITS",
-        Format::Xisf => "XISF",
-        Format::Tiff => "TIFF",
-        Format::Png => "PNG",
-        Format::Jpeg => "JPEG",
-    };
-    Error::Unsupported(format!("{name} files are not supported yet."))
-}
-
 /// Reads the headers of a file. Dispatches by magic bytes first, then by extension.
 pub fn open(path: &Path) -> Result<Document, Error> {
     let mut head = Vec::with_capacity(16);
@@ -164,7 +154,7 @@ pub fn open(path: &Path) -> Result<Document, Error> {
     match detect_format(path, &head) {
         Some(Format::Fits) => fits::open(path),
         Some(Format::Xisf) => xisf::open(path),
-        Some(other) => Err(not_supported_yet(other)),
+        Some(format @ (Format::Tiff | Format::Png | Format::Jpeg)) => raster::open(path, format),
         None => Err(Error::Unsupported(
             "This file type is not supported. Siderea Show opens FITS, XISF, TIFF, PNG and JPEG files.".into(),
         )),
@@ -178,7 +168,7 @@ pub fn read_image(doc: &Document, hdu: usize, plane: Option<usize>) -> Result<Im
     match doc.format {
         Format::Fits => fits::read_image(doc, hdu, plane),
         Format::Xisf => xisf::read_image(doc, hdu, plane),
-        other => Err(not_supported_yet(other)),
+        Format::Tiff | Format::Png | Format::Jpeg => raster::read_image(doc, hdu, plane),
     }
 }
 

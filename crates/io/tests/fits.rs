@@ -702,9 +702,10 @@ fn supported_extensions_are_case_insensitive() {
 }
 
 #[test]
-fn other_formats_are_recognised_but_not_readable_yet() {
+fn other_formats_are_recognised_by_magic_and_reported_by_their_own_reader() {
     let dir = TempDir::new();
-    // XISF is readable since SIDSHOW-5, see tests/xisf.rs.
+    // XISF is readable since SIDSHOW-5 (tests/xisf.rs), TIFF, PNG and JPEG since SIDSHOW-6 (tests/raster.rs); these
+    // stubs only carry the magic bytes, so the raster reader reports a truncated file of that format.
     let cases: [(&str, &[u8], &str); 3] = [
         ("a.png", b"\x89PNG\r\n\x1a\n....", "PNG"),
         ("a.jpg", &[0xFF, 0xD8, 0xFF, 0xE0, 0, 0], "JPEG"),
@@ -713,10 +714,10 @@ fn other_formats_are_recognised_but_not_readable_yet() {
     for (name, bytes, label) in cases {
         let path = dir.write(name, bytes);
         match open(&path) {
-            Err(Error::Unsupported(m)) => {
-                assert!(m.contains(label) && m.contains("not supported yet"), "{m}")
+            Err(Error::Malformed(m)) => {
+                assert!(m.contains(label) && m.contains("truncated"), "{m}")
             }
-            other => panic!("{name}: expected Unsupported, got {other:?}"),
+            other => panic!("{name}: expected Malformed, got {other:?}"),
         }
     }
 }
