@@ -69,18 +69,15 @@ function drop(event: Event): void {
 </template>
 
 <style scoped>
+/* Below the plates with the file names (they sit at 16 px), so a long name never runs under the controls. */
 .compare {
-  top: 16px;
+  top: 52px;
   right: 16px;
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 2px;
   cursor: default;
-}
-/* In the presentation the bar of the position sits at the top centre; this one goes below it. */
-.compare.present {
-  top: 64px;
 }
 .seg {
   height: var(--h-field);

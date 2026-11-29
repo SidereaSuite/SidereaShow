@@ -153,9 +153,9 @@ Ohne Vergleichsmodus ändert sich am Bildbereich nichts: kein zweiter Bereich, k
   Intervall (Zeit je Bild) steht auf 1,0 s und lässt sich zwischen 0,5 und 2 s in einem kleinen Popover einstellen (Regler mit Zahl,
   Schritt 0,1 s). **Leertaste** hält das Blinken an und lässt es weiterlaufen (Plakette: „· held“); beim Anhalten bleibt das gerade
   sichtbare Bild stehen. Höchstens zwei Wechsel je Sekunde, also unter der Grenze für Blitzreize.
-- **Vergleichsleiste** (Plakette oben rechts, wie die Zoom-Plakette): Segment **Side by side | Blink**, im Blinken zusätzlich der
+- **Vergleichsleiste** (Plakette oben rechts unter den Namensplaketten, 52 px vom oberen Rand, wie die Zoom-Plakette): Segment **Side by side | Blink**, im Blinken zusätzlich der
   Haltknopf („Hold“ / „Resume“) und das Intervall („1.0 s“, Klick öffnet das Popover), rechts **Exit**. In der Präsentation erscheint sie
-  mit der Leiste des Mauszeigers (2 s) unter der Positionsleiste.
+  mit der Leiste des Mauszeigers (2 s); die Positionsleiste sitzt oben mittig und stört sie nicht.
 - **Statusleiste:** im Vergleich steht vor dem Pixelwert das Bild unter dem Mauszeiger („A“ oder „B“); Größe, Bittiefe und Farbe der
   linken Hälfte sind dann die dieses Bildes. Im Blinken zählt das gerade sichtbare Bild.
 - **Präsentation:** der Vergleich funktioniert dort genauso (nebeneinander oder Blinken); die Statusleiste ist weg, also auch der
