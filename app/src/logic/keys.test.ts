@@ -29,6 +29,12 @@ describe("commandForKey", () => {
     expect(commandForKey(key("-", { metaKey: true }), true)).toBeNull();
   });
 
+  it("zooms in with Cmd+= and Cmd+plus on the main keyboard of the Mac (the menu only binds the number pad plus)", () => {
+    expect(commandForKey(key("=", { metaKey: true }), true)).toBe("zoomIn");
+    expect(commandForKey(key("+", { metaKey: true, shiftKey: true }), true)).toBe("zoomIn");
+    expect(commandForKey(key("=", { metaKey: true, altKey: true }), true)).toBeNull();
+  });
+
   it("takes Ctrl+0, Ctrl+1 and Ctrl+plus/minus on Windows and Linux", () => {
     expect(commandForKey(key("0", { ctrlKey: true }), false)).toBe("zoomFit");
     expect(commandForKey(key("1", { ctrlKey: true }), false)).toBe("zoomActual");

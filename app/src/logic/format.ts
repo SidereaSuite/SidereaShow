@@ -4,10 +4,10 @@ export const formatSize = (w: number, h: number): string => `${w} × ${h}`;
 
 export const formatBits = (bits: number, floating: boolean): string => `${bits} bit${floating ? " float" : ""}`;
 
-/** "mono", "mono · Bayer RGGB" for a raw colour frame, "RGB". */
+/** "mono", "mono+Bayer RGGB" for a raw colour frame, "RGB". */
 export function formatColour(channels: number, cfa: string | null): string {
   if (channels === 3) return "RGB";
-  return cfa ? `mono · Bayer ${cfa}` : "mono";
+  return cfa ? `mono+Bayer ${cfa}` : "mono";
 }
 
 export const formatPosition = (x: number, y: number): string => `x ${x}  y ${y}`;

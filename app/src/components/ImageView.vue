@@ -3,8 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import iconUrl from "../../../docs/design/icon/icon.svg?url";
 import * as api from "../api";
 import { formatZoom } from "../logic/format";
-import { liveTransform, renderRequest, wheelFactor, type Size, type View } from "../logic/viewport";
-import { fit, hoverAt, openDialog, panTo, setBox, setDpr, showActualSize, state, zoomBy } from "../state";
+import { liveTransform, renderRequest, tileCssSize, wheelFactor, type Size, type View } from "../logic/viewport";
+import { fit, hoverAt, openDialog, panTo, renders, setBox, setDpr, showActualSize, state, zoomBy } from "../state";
 
 // The image area. The window never holds the image: it asks the backend for the visible part in device pixels. While the view
 // changes (wheel, pinch, drag) the last tile is moved and scaled with a CSS transform, so the image follows at once, and a sharp
@@ -15,11 +15,10 @@ const SETTLE_MS = 80;
 
 const box = ref<HTMLElement | null>(null);
 const canvas = ref<HTMLCanvasElement | null>(null);
-/** The view and the area size the tile on the canvas was rendered for. */
-const tile = ref<{ view: View; box: Size } | null>(null);
+/** The view, the area size and the pixel ratio the tile on the canvas was rendered for. */
+const tile = ref<{ view: View; box: Size; dpr: number } | null>(null);
 
 let timer: ReturnType<typeof setTimeout> | undefined;
-let requestCounter = 0;
 let lastKey = "";
 
 const requestKey = (): string => JSON.stringify([state.imageGeneration, state.stretchGeneration, state.view, state.box, state.dpr]);
@@ -30,26 +29,27 @@ async function render(): Promise<void> {
   const key = requestKey();
   if (key === lastKey) return;
   lastKey = key;
-  const id = ++requestCounter;
+  const id = renders.next();
   const generation = state.imageGeneration;
   const stretchGeneration = state.stretchGeneration;
   const view = { ...state.view };
   const area = { ...state.box };
-  const request = renderRequest(view, area, state.dpr);
+  const dpr = state.dpr;
+  const request = renderRequest(view, area, dpr);
   try {
     const rgba = await api.renderView({ requestId: id, ...request });
     // A newer request, another image or another stretch has taken over meanwhile.
-    if (id !== requestCounter || generation !== state.imageGeneration || stretchGeneration !== state.stretchGeneration) return;
+    if (!renders.isCurrent(id) || generation !== state.imageGeneration || stretchGeneration !== state.stretchGeneration) return;
     if (target.width !== request.outW || target.height !== request.outH) {
       target.width = request.outW;
       target.height = request.outH;
     }
     target.getContext("2d")?.putImageData(new ImageData(rgba, request.outW, request.outH), 0, 0);
-    tile.value = { view, box: area };
+    tile.value = { view, box: area, dpr };
     state.drawError = null;
   } catch (error) {
     const message = api.errorText(error);
-    if (message !== api.SUPERSEDED && id === requestCounter) {
+    if (message !== api.SUPERSEDED && renders.isCurrent(id)) {
       lastKey = "";
       state.drawError = message;
     }
@@ -85,7 +85,9 @@ const tileStyle = computed(() => {
   const t = tile.value;
   if (!t || !state.doc) return { visibility: "hidden" as const };
   const m = liveTransform(t.view, state.view);
-  return { width: `${t.box.w}px`, height: `${t.box.h}px`, transform: `translate(${m.tx}px, ${m.ty}px) scale(${m.k})` };
+  // The tile has a whole number of device pixels; its CSS size is that over the pixel ratio, so it is never resampled.
+  const css = tileCssSize(t.box, t.dpr);
+  return { width: `${css.w}px`, height: `${css.h}px`, transform: `translate(${m.tx}px, ${m.ty}px) scale(${m.k})` };
 });
 
 // ---- size and pixel ratio ----------------------------------------------------------------------------------------------
@@ -130,6 +132,8 @@ const dragging = ref(false);
 
 function onPointerDown(event: PointerEvent): void {
   if (event.button !== 0 || !state.doc || (event.target as HTMLElement).closest(".plate, button")) return;
+  // Clicking the image takes the focus off a toolbar control, so Tab toggles the panel again (App.vue).
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   const p = point(event);
   grab = { x: p.x - state.view.x, y: p.y - state.view.y };
   dragging.value = true;
@@ -171,9 +175,8 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
     ref="box"
     class="view"
     :class="{ dropping: state.dropping, dragging }"
-    tabindex="0"
-    role="img"
-    :aria-label="label"
+    role="group"
+    aria-label="Image area"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
@@ -181,7 +184,10 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
     @pointerleave="hoverAt(null)"
     @dblclick="onDoubleClick"
   >
-    <canvas ref="canvas" class="tile" :style="tileStyle" aria-hidden="true"></canvas>
+    <!-- Only the picture is the image for screen readers; the states and the zoom plate around it stay operable. -->
+    <div class="picture" role="img" :aria-label="label">
+      <canvas ref="canvas" class="tile" :style="tileStyle"></canvas>
+    </div>
 
     <div v-if="state.loading" class="loading" role="progressbar" aria-label="Opening"></div>
 
@@ -233,8 +239,11 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
   border: 3px solid var(--accent);
   pointer-events: none;
 }
-.view:focus-visible {
-  outline-offset: -2px;
+.picture {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .tile {
@@ -301,7 +310,7 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
 }
 .sentence {
   margin: 0;
-  font-size: 15px;
+  font-size: 1.15em;
   max-width: 460px;
 }
 .hint {
@@ -336,8 +345,8 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
   color: var(--on-canvas-muted);
 }
 .plate-btn {
-  min-width: 26px;
-  height: 24px;
+  min-width: var(--h-field);
+  height: var(--h-field);
   padding: 0 6px;
   border: 0;
   border-radius: var(--r);

@@ -17,6 +17,8 @@ export interface KeyInput {
 
 export function commandForKey(event: KeyInput, mac: boolean): CommandId | null {
   if (event.altKey) return null;
+  // The menu binds Zoom In to Cmd and the plus of the number pad; the plus of the main keyboard (Cmd+= or Cmd+Shift+=) is left to us.
+  if (mac && event.metaKey && !event.ctrlKey && (event.key === "=" || event.key === "+")) return "zoomIn";
   if (mac && event.metaKey) return null;
   // Ctrl on the Mac is no shortcut key of the app; Cmd on Windows and Linux does not exist.
   if (event.metaKey || (mac && event.ctrlKey)) return null;

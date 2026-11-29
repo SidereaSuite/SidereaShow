@@ -49,13 +49,14 @@ pub struct ImageSummary {
     pub nonlinear: bool,
 }
 
-/// A decoded image with everything derived from it: pyramid, statistics, stretch and its tables.
+/// A decoded image with everything derived from it: pyramid, statistics, stretch and its tables. Immutable and shared by `Arc`:
+/// a caller takes a snapshot ([`Session::snapshot`]) and renders or reads pixels from it without holding any lock.
 pub struct Loaded {
     doc: Arc<Document>,
     hdu: usize,
     plane: usize,
-    pyramid: Pyramid,
-    stats: Vec<ChannelStats>,
+    pyramid: Arc<Pyramid>,
+    stats: Arc<Vec<ChannelStats>>,
     stretch: StretchParams,
     luts: Vec<StretchLut>,
 }
@@ -106,11 +107,27 @@ impl Loaded {
             doc,
             hdu,
             plane: if cube { plane } else { 0 },
-            pyramid,
-            stats,
+            pyramid: Arc::new(pyramid),
+            stats: Arc::new(stats),
             stretch,
             luts,
         })
+    }
+
+    /// The same image with another stretch mode; pyramid and statistics are shared, only the tables are rebuilt.
+    /// `Asinh` takes its strength from the mode given.
+    pub fn with_stretch_mode(&self, mode: StretchMode) -> Loaded {
+        let stretch = stretch_for(mode, &self.stats, self.stretch.linked);
+        let luts = build_luts(&self.pyramid, &stretch);
+        Loaded {
+            doc: Arc::clone(&self.doc),
+            hdu: self.hdu,
+            plane: self.plane,
+            pyramid: Arc::clone(&self.pyramid),
+            stats: Arc::clone(&self.stats),
+            stretch,
+            luts,
+        }
     }
 
     pub fn document(&self) -> &Document {
@@ -119,6 +136,20 @@ impl Loaded {
 
     pub fn image(&self) -> &Image {
         self.pyramid.image()
+    }
+
+    pub fn stretch(&self) -> StretchParams {
+        self.stretch
+    }
+
+    /// The visible part of the image as RGBA; the stretch tables are reused until the stretch changes.
+    pub fn render(&self, req: &ViewRequest) -> Result<Vec<u8>, SessionError> {
+        Ok(render_rgba_with(&self.pyramid, req, &self.luts)?)
+    }
+
+    /// Values of the pixel containing the image point `(x, y)`, `None` outside the image.
+    pub fn pixel_at(&self, x: f64, y: f64) -> Option<PixelValue> {
+        self.pyramid.pixel_at(x, y)
     }
 
     pub fn summary(&self) -> ImageSummary {
@@ -149,10 +180,11 @@ fn stretch_for(mode: StretchMode, stats: &[ChannelStats], linked: bool) -> Stret
     }
 }
 
-/// The open file of the window.
+/// The open file of the window. All fields are cheap to copy: the heavy state lives in the shared [`Loaded`], so a caller that
+/// keeps the session behind a lock holds it for a pointer swap or a pointer clone, never for decoding, rendering or reading pixels.
 #[derive(Default)]
 pub struct Session {
-    loaded: Option<Loaded>,
+    loaded: Option<Arc<Loaded>>,
 }
 
 impl Session {
@@ -162,7 +194,24 @@ impl Session {
 
     /// Makes `loaded` the current image.
     pub fn install(&mut self, loaded: Loaded) {
-        self.loaded = Some(loaded);
+        self.loaded = Some(Arc::new(loaded));
+    }
+
+    /// Replaces the current image by `next` only if it is still `base`, the one `next` was made from. A stretch change that took
+    /// a while must not wipe out a file that was opened meanwhile. Returns whether `next` was installed.
+    pub fn replace_if_current(&mut self, base: &Arc<Loaded>, next: Loaded) -> bool {
+        match &self.loaded {
+            Some(current) if Arc::ptr_eq(current, base) => {
+                self.install(next);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The current image for use outside the lock.
+    pub fn snapshot(&self) -> Option<Arc<Loaded>> {
+        self.loaded.clone()
     }
 
     /// Opens a file. On an error the previous image stays open.
@@ -172,7 +221,7 @@ impl Session {
     }
 
     pub fn current(&self) -> Option<&Loaded> {
-        self.loaded.as_ref()
+        self.loaded.as_deref()
     }
 
     /// Switches to another HDU or cube plane of the open document. On an error the previous image stays open.
@@ -185,27 +234,26 @@ impl Session {
         Ok(())
     }
 
-    /// The visible part of the image as RGBA; the stretch tables are reused until the stretch changes.
     pub fn render(&self, req: &ViewRequest) -> Result<Vec<u8>, SessionError> {
-        let loaded = self.current().ok_or(SessionError::NotOpen)?;
-        Ok(render_rgba_with(&loaded.pyramid, req, &loaded.luts)?)
+        self.current().ok_or(SessionError::NotOpen)?.render(req)
     }
 
     /// Values of the pixel containing the image point `(x, y)`, `None` outside the image or without an image.
     pub fn pixel_at(&self, x: f64, y: f64) -> Option<PixelValue> {
-        self.current()?.pyramid.pixel_at(x, y)
+        self.current()?.pixel_at(x, y)
     }
 
     pub fn stretch(&self) -> Option<StretchParams> {
-        self.current().map(|l| l.stretch)
+        self.current().map(Loaded::stretch)
     }
 
-    /// Switches the stretch mode and rebuilds the tables. `Asinh` takes its strength from the mode given.
+    /// Switches the stretch mode and rebuilds the tables.
     pub fn set_stretch_mode(&mut self, mode: StretchMode) -> Result<(), SessionError> {
-        let loaded = self.loaded.as_mut().ok_or(SessionError::NotOpen)?;
-        let linked = loaded.stretch.linked;
-        loaded.stretch = stretch_for(mode, &loaded.stats, linked);
-        loaded.luts = build_luts(&loaded.pyramid, &loaded.stretch);
+        let next = self
+            .current()
+            .ok_or(SessionError::NotOpen)?
+            .with_stretch_mode(mode);
+        self.install(next);
         Ok(())
     }
 }
@@ -443,6 +491,50 @@ mod tests {
         let mut session = Session::new();
         let error = session.open(&path).unwrap_err();
         assert!(matches!(error, SessionError::NoImage), "{error}");
+    }
+
+    #[test]
+    fn a_snapshot_keeps_rendering_after_another_image_was_installed() {
+        let dir = TempDir::new();
+        let a = dir.write("a.fits", &u16_fits(4, 4, |_, _| 1000));
+        let b = dir.write("b.fits", &u16_fits(6, 6, |_, _| 2000));
+        let mut session = Session::new();
+        session.open(&a).unwrap();
+        let snapshot = session.snapshot().unwrap();
+        session.open(&b).unwrap();
+        // The old snapshot is still the 4 x 4 image; the session now holds the 6 x 6 one.
+        assert_eq!(snapshot.render(&view(4, 4)).unwrap().len(), 4 * 4 * 4);
+        assert_eq!(snapshot.summary().width, 4);
+        assert_eq!(snapshot.pixel_at(1.0, 1.0).unwrap().raw, vec![1000.0]);
+        assert_eq!(session.snapshot().unwrap().summary().width, 6);
+    }
+
+    #[test]
+    fn a_stretch_made_from_an_old_snapshot_does_not_replace_a_newer_image() {
+        let dir = TempDir::new();
+        let a = dir.write("a.fits", &u16_fits(4, 4, |x, y| 500 + (x * y) as u16));
+        let b = dir.write("b.fits", &u16_fits(6, 6, |_, _| 2000));
+        let mut session = Session::new();
+        session.open(&a).unwrap();
+        let base = session.snapshot().unwrap();
+        let next = base.with_stretch_mode(StretchMode::Log);
+        assert_eq!(next.stretch().mode, StretchMode::Log);
+        session.open(&b).unwrap();
+        assert!(!session.replace_if_current(&base, next));
+        assert_eq!(session.snapshot().unwrap().summary().width, 6);
+        assert_eq!(session.stretch().unwrap().mode, StretchMode::AutoStf);
+    }
+
+    #[test]
+    fn a_stretch_made_from_the_current_snapshot_is_installed() {
+        let dir = TempDir::new();
+        let a = dir.write("a.fits", &u16_fits(4, 4, |x, y| 500 + (x * y) as u16));
+        let mut session = Session::new();
+        session.open(&a).unwrap();
+        let base = session.snapshot().unwrap();
+        let next = base.with_stretch_mode(StretchMode::Linear);
+        assert!(session.replace_if_current(&base, next));
+        assert_eq!(session.stretch().unwrap().mode, StretchMode::Linear);
     }
 
     /// The crate shares the workspace version, so every crate of a release carries the same number.

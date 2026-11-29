@@ -5,6 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import type { CommandId } from "./logic/commands";
+import { createCoalescer, createLatest } from "./logic/latest";
 import { parseStoredWidth, clampPanelWidth } from "./logic/panel";
 import { actualSize, clampPan, fitView, imagePixel, zoomAt, type Size, type View } from "./logic/viewport";
 import type { DocumentDto, PixelDto, StretchModeName } from "./types";
@@ -84,6 +85,7 @@ const imageSize = (): Size | null => (state.doc ? { w: state.doc.image.width, h:
 function setView(view: View): void {
   const image = imageSize();
   state.view = image ? clampPan(view, state.box, image, state.dpr) : view;
+  refreshHover();
 }
 
 export function fit(): void {
@@ -91,6 +93,7 @@ export function fit(): void {
   if (!image || state.box.w === 0) return;
   state.view = fitView(state.box, image, state.dpr);
   state.fitted = true;
+  refreshHover();
 }
 
 export function showActualSize(): void {
@@ -124,41 +127,35 @@ export function setDpr(dpr: number): void {
 
 // ---- hover and pixel read-out -------------------------------------------------------------------------------------------
 
-let pixelBusy = false;
-let pixelPending: { x: number; y: number } | null = null;
+/** The newest `render_view` request; a tile that comes back for an older one is dropped (ImageView.vue). */
+export const renders = createLatest();
+
+/** Where the pointer rests, in CSS pixels of the area; null when it is outside the window or has not moved yet. */
+let lastPointer: { x: number; y: number } | null = null;
+
+// Only one `pixel_at` runs at a time, and after it only the last position that arrived meanwhile.
+const pixelReader = createCoalescer<{ x: number; y: number }>(async ({ x, y }) => {
+  const generation = state.imageGeneration;
+  const value = await api.pixelAt(x + 0.5, y + 0.5).catch(() => null);
+  if (generation === state.imageGeneration && state.hover && state.hover.x === x && state.hover.y === y) state.hover = { x, y, value };
+});
 
 /** Where the pointer is, in CSS pixels of the area, or null when it left. Asks for the pixel value without piling up requests. */
 export function hoverAt(point: { x: number; y: number } | null): void {
+  lastPointer = point;
   const image = imageSize();
-  if (!point || !image) {
-    state.hover = null;
-    pixelPending = null;
-    return;
-  }
-  const pixel = imagePixel(state.view, image, point.x, point.y, state.dpr);
+  const pixel = point && image ? imagePixel(state.view, image, point.x, point.y, state.dpr) : null;
   if (!pixel) {
     state.hover = null;
-    pixelPending = null;
     return;
   }
   state.hover = { x: pixel.x, y: pixel.y, value: state.hover && state.hover.x === pixel.x && state.hover.y === pixel.y ? state.hover.value : null };
-  pixelPending = pixel;
-  if (!pixelBusy) void drainPixel();
+  pixelReader.push(pixel);
 }
 
-async function drainPixel(): Promise<void> {
-  pixelBusy = true;
-  try {
-    while (pixelPending) {
-      const { x, y } = pixelPending;
-      pixelPending = null;
-      const generation = state.imageGeneration;
-      const value = await api.pixelAt(x + 0.5, y + 0.5).catch(() => null);
-      if (generation === state.imageGeneration && state.hover && state.hover.x === x && state.hover.y === y) state.hover = { x, y, value };
-    }
-  } finally {
-    pixelBusy = false;
-  }
+/** After the view moved under a resting pointer (a key, a button, Fit) the pixel under it is another one. */
+function refreshHover(): void {
+  if (lastPointer) hoverAt(lastPointer);
 }
 
 // ---- files -------------------------------------------------------------------------------------------------------------
@@ -187,20 +184,30 @@ function showDocument(doc: DocumentDto, keepView: boolean): void {
   void showTitle();
 }
 
-/** Opens a file. A failure shows the error state; the app never goes down with a bad file. */
+/** The newest open or select; the answer of an older one is dropped, as the backend does not install it either. */
+const loads = createLatest();
+
+/**
+ * Opens a file. A failure shows the error state; the app never goes down with a bad file. After an error the window shows no
+ * document, although the session may still hold the previous image (it stays open when an open fails).
+ */
 export async function openFile(path: string): Promise<void> {
+  const token = loads.next();
   state.loading = true;
   try {
-    const doc = await api.openPath(path);
+    const doc = await api.openPath(path, token);
+    if (!loads.isCurrent(token)) return;
     showDocument(doc, doc.path === state.doc?.path);
   } catch (error) {
-    state.error = { message: api.errorText(error), file: baseName(path) };
+    const message = api.errorText(error);
+    if (!loads.isCurrent(token) || message === api.SUPERSEDED) return;
+    state.error = { message, file: baseName(path) };
     state.doc = null;
     state.hover = null;
     state.imageGeneration += 1;
     void showTitle();
   } finally {
-    state.loading = false;
+    if (loads.isCurrent(token)) state.loading = false;
   }
 }
 
@@ -215,17 +222,20 @@ export async function openDialog(): Promise<void> {
   if (picked) await openFile(picked);
 }
 
-/** Another image HDU or another plane of a cube. */
+/** Another image HDU or another plane of a cube. Dragging the plane slider starts many of these; only the newest is shown. */
 export async function selectImage(hdu: number, plane: number): Promise<void> {
   if (!state.doc) return;
+  const token = loads.next();
   state.loading = true;
   try {
-    showDocument(await api.selectHdu(hdu, plane), true);
+    const doc = await api.selectHdu(hdu, plane, token);
+    if (loads.isCurrent(token)) showDocument(doc, true);
   } catch (error) {
+    const message = api.errorText(error);
     // The previous image stays; the problem shows where draw problems show.
-    state.drawError = api.errorText(error);
+    if (loads.isCurrent(token) && message !== api.SUPERSEDED) state.drawError = message;
   } finally {
-    state.loading = false;
+    if (loads.isCurrent(token)) state.loading = false;
   }
 }
 
@@ -236,7 +246,8 @@ export async function setStretchMode(mode: StretchModeName): Promise<void> {
     if (state.doc) state.doc.stretch = stretch;
     state.stretchGeneration += 1;
   } catch (error) {
-    state.drawError = api.errorText(error);
+    const message = api.errorText(error);
+    if (message !== api.SUPERSEDED) state.drawError = message;
   }
 }
 

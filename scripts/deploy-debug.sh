@@ -30,6 +30,9 @@ if [ "${1:-}" != "--run" ]; then
   exit 0
 fi
 
+# A lock that survived a killed deploy (SIGKILL, reboot) would block every later deploy: one older than 30 minutes is stale.
+[ -d "$lock" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin +30 2>/dev/null)" ] && rmdir "$lock" 2>/dev/null
+
 # One deploy at a time. A commit that arrives meanwhile sets a flag and the running deploy goes round once more.
 if ! mkdir "$lock" 2>/dev/null; then
   touch "$lock.again"

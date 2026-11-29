@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { formatZoom, splitFileName } from "../logic/format";
 import { chord, isMac } from "../logic/platform";
 import { fit, openDialog, selectImage, setStretchMode, showActualSize, state, togglePanel, zoomBy } from "../state";
@@ -29,9 +29,13 @@ function onMode(event: Event): void {
   select.blur();
 }
 
-// Dragging the plane slider asks for every plane it passes; a request that is no longer the newest is dropped before it is shown.
+// Dragging the plane slider asks for every plane it passes; only the newest answer is shown (state.ts). While the thumb is held it
+// shows where it is, not the plane that has arrived last.
+const dragPlane = ref<number | null>(null);
 function onPlane(event: Event): void {
-  if (doc.value) void selectImage(doc.value.hdu, Number((event.target as HTMLInputElement).value));
+  const plane = Number((event.target as HTMLInputElement).value);
+  dragPlane.value = plane;
+  if (doc.value) void selectImage(doc.value.hdu, plane);
 }
 </script>
 
@@ -53,8 +57,8 @@ function onPlane(event: Event): void {
     </select>
 
     <label v-if="doc && doc.planeCount > 1" class="plane">
-      <span class="mono">Plane {{ doc.plane + 1 }} / {{ doc.planeCount }}</span>
-      <input type="range" min="0" :max="doc.planeCount - 1" step="1" :value="doc.plane" aria-label="Cube plane" @input="onPlane" />
+      <span class="mono">Plane {{ (dragPlane ?? doc.plane) + 1 }} / {{ doc.planeCount }}</span>
+      <input type="range" min="0" :max="doc.planeCount - 1" step="1" :value="doc.plane" aria-label="Cube plane" @input="onPlane" @change="dragPlane = null" />
     </label>
 
     <span class="grow"></span>

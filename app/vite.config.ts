@@ -24,8 +24,8 @@ export default defineConfig(() => ({
           port: 1431,
         }
       : undefined,
-    // The design tokens and the icon live in docs/design/ at the repository root, one level above this app.
-    fs: { allow: [".."] },
+    // The design tokens and the icon live in docs/design/ at the repository root, outside this app; nothing else of it is served.
+    fs: { allow: [".", "../docs/design"] },
     watch: {
       // 3. tell Vite to ignore watching `src-tauri`
       ignored: ["**/src-tauri/**"],

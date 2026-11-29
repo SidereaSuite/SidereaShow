@@ -98,3 +98,13 @@ export function wheelFactor(event: { deltaY: number; deltaMode: number; ctrlKey:
   const rate = event.ctrlKey ? 0.01 : event.deltaMode === 1 ? 0.05 : event.deltaMode === 2 ? 0.5 : 0.002;
   return Math.exp(-event.deltaY * rate);
 }
+
+/**
+ * The CSS size of a tile made for `renderRequest`. The tile has a whole number of device pixels, so its CSS size is that number over
+ * the pixel ratio, not the size of the area: with a fractional ratio (1.25, 1.5) the two differ by a fraction of a pixel, and a bitmap
+ * stretched by that fraction is resampled, which blurs the hard pixels of 100 % and up.
+ */
+export function tileCssSize(box: Size, dpr: number): Size {
+  const req = renderRequest({ scale: 1, x: 0, y: 0 }, box, dpr);
+  return { w: req.outW / dpr, h: req.outH / dpr };
+}

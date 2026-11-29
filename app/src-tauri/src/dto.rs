@@ -71,7 +71,9 @@ pub struct StretchDto {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewRequestDto {
-    /// Counts up with every request; a request that is no longer the newest is dropped.
+    /// Unique per page load (a reload starts a new one), so the counter of a reloaded page is not mistaken for an old one.
+    pub epoch: u64,
+    /// Counts up with every request within the epoch; a request that is no longer the newest is dropped.
     pub request_id: u64,
     pub x0: f64,
     pub y0: f64,
@@ -241,7 +243,8 @@ mod tests {
 
     #[test]
     fn view_request_reads_camel_case_and_defaults_to_rgb() {
-        let json = r#"{"requestId":7,"x0":1.5,"y0":2.0,"scale":0.25,"outW":640,"outH":480}"#;
+        let json =
+            r#"{"epoch":3,"requestId":7,"x0":1.5,"y0":2.0,"scale":0.25,"outW":640,"outH":480}"#;
         let dto: ViewRequestDto = serde_json::from_str(json).unwrap();
         assert_eq!(dto.request_id, 7);
         let request = dto.to_request().unwrap();
@@ -251,7 +254,7 @@ mod tests {
 
     #[test]
     fn an_unknown_channel_is_an_error_not_a_panic() {
-        let json = r#"{"requestId":1,"x0":0,"y0":0,"scale":1,"outW":1,"outH":1,"channel":"cyan"}"#;
+        let json = r#"{"epoch":3,"requestId":1,"x0":0,"y0":0,"scale":1,"outW":1,"outH":1,"channel":"cyan"}"#;
         let dto: ViewRequestDto = serde_json::from_str(json).unwrap();
         assert!(dto.to_request().is_err());
     }

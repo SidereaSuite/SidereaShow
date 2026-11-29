@@ -11,13 +11,19 @@ JSON-Felder sind **camelCase**. Spätere Tickets erweitern die Liste (Header, Hi
 
 | Command | Argumente | Ergebnis |
 |---|---|---|
-| `open_path` | `path: string` | `DocumentDto` |
-| `select_hdu` | `hdu: number, plane: number` | `DocumentDto` |
+| `open_path` | `path: string, epoch: number, requestId: number` | `DocumentDto` |
+| `select_hdu` | `hdu: number, plane: number, epoch: number, requestId: number` | `DocumentDto` |
 | `render_view` | `request: ViewRequestDto` | **Binär:** `outW · outH · 4` Bytes RGBA, oberste Zeile zuerst |
 | `pixel_at` | `x: number, y: number` (Bildkoordinaten, Dezimalwerte) | `PixelDto` oder `null` |
 | `get_stretch` | – | `StretchDto` oder `null` ohne Bild |
 | `set_stretch_mode` | `mode: "autoStf" \| "linear" \| "asinh" \| "log"` | `StretchDto` |
 | `take_opened_files` | – | `string[]` (bis SIDSHOW-16 immer leer) |
+
+**Neueste Anfrage zählt:** `open_path`, `select_hdu` und `render_view` tragen `epoch` (je Seitenladen eindeutig, das Fenster nimmt `Date.now()`)
+und `requestId` (zählt je Art von Anfrage innerhalb der Epoche hoch). Ist beim Start oder vor dem Einsetzen schon eine neuere Anfrage
+derselben Art eingetroffen, endet die ältere mit dem Fehler `"superseded"` (das Fenster ignoriert ihn); eine ältere Öffnung wird nicht
+eingesetzt. Eine neue Epoche (Neuladen der Seite, Cmd+R, Vite-Reload) setzt den Zähler zurück: `requestId` 1 der neuen Epoche gilt
+wieder, Anfragen der alten Epoche, die noch laufen, werden verworfen (`app/src-tauri/src/latest.rs`).
 
 Dazu das Event `menu-action` (Nutzlast: Id des Menüeintrags, nur macOS), Ids siehe `app/src/logic/commands.ts`.
 
@@ -72,6 +78,17 @@ Die Stretch-Tabellen werden nur bei einer Änderung neu gebaut, nicht bei jedem 
 
 ## Nebenläufigkeit
 
-Die Session liegt hinter einem `Mutex` im Tauri-State. Öffnen und Rendern laufen in `spawn_blocking`, damit die Oberfläche nie einfriert.
-Eine neuere Render-Anfrage verdrängt ältere (`requestId`, Backend) und das Fenster nimmt nur die Antwort der neuesten an (Frontend).
-`pixel_at` ist billig und wird im Fenster gedrosselt: höchstens eine Anfrage gleichzeitig, danach nur der letzte Mauspunkt.
+Die Session liegt hinter einem `Mutex` im Tauri-State, der nur für einen Zeigertausch oder -klon gehalten wird: Dekodieren (`Loaded::load`,
+`Loaded::select`), Rendern, Stretch-Tabellen (`Loaded::with_stretch_mode`) und das Pixel-Auslesen laufen auf einem **Schnappschuss**
+(`Arc<Loaded>`, `Session::snapshot`) außerhalb der Sperre. Kein Command wartet auf ein anderes, und alle Commands, die die Session anfassen,
+sind `async` (`spawn_blocking` für die rechnenden), blockieren also nie den Hauptthread. `set_stretch_mode` setzt sein Ergebnis nur ein, wenn
+noch dasselbe Bild offen ist (`Session::replace_if_current`), sonst `"superseded"`. Das Fenster nimmt nur die Antwort der neuesten Anfrage an
+(`app/src/logic/latest.ts`). `pixel_at` ist billig und wird im Fenster gedrosselt: höchstens eine Anfrage gleichzeitig, danach nur der letzte Mauspunkt.
+
+**Panic und Abbruch:** Das Release-Profil bricht bei einem Panic ab (`panic = "abort"`, wie in Planets). Kein Command-Pfad entpackt mit
+`unwrap`/`expect`; dass eine kaputte Datei die App nicht beendet, hängt daran, dass die Leser Fehler zurückgeben statt zu paniken.
+
+**Nach einem Fehler:** Schlägt `open_path` fehl, bleibt das vorige Bild in der Session offen, das Fenster zeigt aber kein Dokument, sondern den
+Fehlerzustand. SIDSHOW-10 (Blättern) geht von der Session aus, nicht vom Fenster.
+
+**Würfel:** Eine Tiefe von 3 gilt immer als RGB; ein Würfel aus drei Ebenen (z. B. drei Schmalband-Aufnahmen) bekommt deshalb keinen Ebenen-Regler.

@@ -10,6 +10,7 @@ import {
   imageToScreen,
   liveTransform,
   renderRequest,
+  tileCssSize,
   wheelFactor,
   zoomAt,
   type Size,
@@ -186,5 +187,26 @@ describe("wheelFactor", () => {
     // A pinch (ctrl + wheel) of the same size zooms more than a scroll.
     expect(wheelFactor({ deltaY: -5, deltaMode: 0, ctrlKey: true })).toBeGreaterThan(wheelFactor({ deltaY: -5, deltaMode: 0, ctrlKey: false }));
     expect(wheelFactor({ deltaY: 0, deltaMode: 0, ctrlKey: false })).toBe(1);
+  });
+});
+
+describe("tileCssSize", () => {
+  it("is the size of the device pixel tile in CSS pixels, so the bitmap is not resampled on a fractional pixel ratio", () => {
+    for (const dpr of [1, 1.25, 1.5, 2, 2.75]) {
+      for (const area of [
+        { w: 1001, h: 600 },
+        { w: 1000.4, h: 733.3 },
+        { w: 1280, h: 800 },
+      ]) {
+        const req = renderRequest({ scale: 1, x: 0, y: 0 }, area, dpr);
+        const css = tileCssSize(area, dpr);
+        // One device pixel of the tile is exactly one device pixel on the screen ...
+        expect(css.w * dpr).toBeCloseTo(req.outW, 6);
+        expect(css.h * dpr).toBeCloseTo(req.outH, 6);
+        // ... and the tile covers the area with less than one device pixel to spare.
+        expect(css.w).toBeGreaterThanOrEqual(area.w - 1e-9);
+        expect(css.w - area.w).toBeLessThan(1 / dpr + 1e-9);
+      }
+    }
   });
 });

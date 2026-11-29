@@ -10,11 +10,11 @@ const hover = computed(() => state.hover);
 <template>
   <footer class="status mono" role="status">
     <template v-if="image">
-      <span>{{ formatSize(image.width, image.height) }}</span>
-      <span>{{ formatBits(image.bitsPerSample, image.floatingPoint) }}</span>
-      <span>{{ formatColour(image.channels, image.cfa) }}</span>
-      <span v-if="hover" class="pos">{{ formatPosition(hover.x, hover.y) }}</span>
-      <span v-if="hover?.value">{{ formatPixelValue(hover.value, image.floatingPoint) }}</span>
+      <span class="item">{{ formatSize(image.width, image.height) }}</span>
+      <span class="item">{{ formatBits(image.bitsPerSample, image.floatingPoint) }}</span>
+      <span class="item">{{ formatColour(image.channels, image.cfa) }}</span>
+      <span v-if="hover" class="item pos">{{ formatPosition(hover.x, hover.y) }}</span>
+      <span v-if="hover?.value" class="item">{{ formatPixelValue(hover.value, image.floatingPoint) }}</span>
       <span class="grow"></span>
       <span v-if="state.drawError" class="problem" :title="state.drawError">{{ state.drawError }}</span>
       <span>{{ formatZoom(state.view.scale) }}</span>
@@ -27,7 +27,7 @@ const hover = computed(() => state.hover);
 .status {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
   padding: 0 12px;
   background: var(--chrome);
   border-top: 1px solid var(--line);
@@ -35,6 +35,11 @@ const hover = computed(() => state.hover);
   font-size: var(--fs-s);
   white-space: nowrap;
   overflow: hidden;
+}
+/* Values are separated by a middle dot, as in docs/design.md. */
+.item + .item::before {
+  content: "·";
+  margin-right: 8px;
 }
 .pos {
   min-width: 14ch;

@@ -49,6 +49,7 @@ export interface PixelDto {
 }
 
 export interface ViewRequestDto {
+  epoch: number;
   requestId: number;
   x0: number;
   y0: number;

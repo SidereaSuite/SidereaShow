@@ -14,7 +14,7 @@ describe("status bar numbers", () => {
 
   it("names mono, mono with a Bayer pattern, and colour", () => {
     expect(formatColour(1, null)).toBe("mono");
-    expect(formatColour(1, "RGGB")).toBe("mono · Bayer RGGB");
+    expect(formatColour(1, "RGGB")).toBe("mono+Bayer RGGB");
     expect(formatColour(3, null)).toBe("RGB");
   });
 

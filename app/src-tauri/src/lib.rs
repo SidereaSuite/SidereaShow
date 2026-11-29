@@ -3,16 +3,17 @@
 //! Vue frontend (`app/src`), documented in `docs/ipc.md`.
 
 mod dto;
+mod latest;
 mod menu;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use dto::{
     DocumentDto, PixelDto, StretchDto, ViewRequestDto, document_dto, parse_stretch_mode,
     stretch_dto,
 };
+use latest::Latest;
 use serde::{Serialize, Serializer};
 use show_session::{Loaded, Session, SessionError};
 use tauri::{State, ipc::Response};
@@ -40,21 +41,34 @@ impl Serialize for CommandError {
 
 pub(crate) type CommandResult<T> = Result<T, CommandError>;
 
-/// What `render_view` rejects with when a newer request has arrived meanwhile; the frontend ignores it.
+/// What a request rejects with when a newer one has arrived meanwhile; the frontend ignores it.
 const SUPERSEDED: &str = "superseded";
 
 /// Everything the commands share.
+///
+/// The session sits behind a mutex that is held only for a pointer swap or a pointer clone (`Session::install`,
+/// `Session::snapshot`). Decoding, rendering, the stretch tables and the pixel read-out all work on a snapshot outside the lock, so no
+/// command waits behind another one and none blocks the main thread.
+///
+/// Panics: the release profile aborts on panic (as in Siderea Planets), so a panic in a reader or in the renderer ends the app. The
+/// readers return errors for malformed input, and no command path of this crate unwraps; the poison handling below only matters in
+/// debug builds.
 #[derive(Default)]
 struct AppState {
     session: Mutex<Session>,
-    /// The id of the newest `render_view` request; older ones give up before they render.
-    newest_render: AtomicU64,
+    /// The newest `render_view`; older ones give up before they render.
+    renders: Latest,
+    /// The newest `open_path` or `select_hdu`; an older one is not installed (and not decoded when it has not started yet).
+    loads: Latest,
 }
 
 impl AppState {
-    /// A panic in one command must not lock the window out of every later one.
     fn session(&self) -> MutexGuard<'_, Session> {
         self.session.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn snapshot(&self) -> Option<Arc<Loaded>> {
+        self.session().snapshot()
     }
 }
 
@@ -71,41 +85,70 @@ where
         .map_err(|e| CommandError(format!("The background task failed: {e}")))?
 }
 
-fn current_document(session: &Session) -> CommandResult<DocumentDto> {
-    let loaded = session.current().ok_or(SessionError::NotOpen)?;
-    let stretch = session.stretch().ok_or(SessionError::NotOpen)?;
-    Ok(document_dto(loaded, &stretch))
+fn superseded() -> CommandError {
+    CommandError(SUPERSEDED.to_owned())
 }
 
-/// Opens a file and shows its first image. The previous image stays open when this fails.
+fn document(loaded: &Loaded) -> DocumentDto {
+    document_dto(loaded, &loaded.stretch())
+}
+
+/// Decodes with `decode` and installs the result unless a newer open or select has been requested meanwhile.
+fn load_and_install(
+    state: &AppState,
+    epoch: u64,
+    id: u64,
+    decode: impl FnOnce() -> Result<Loaded, SessionError>,
+) -> CommandResult<DocumentDto> {
+    if state.loads.is_superseded(epoch, id) {
+        return Err(superseded());
+    }
+    let loaded = decode()?;
+    let mut session = state.session();
+    // The check and the install happen under the same lock that the newer request would install under.
+    if state.loads.is_superseded(epoch, id) {
+        return Err(superseded());
+    }
+    session.install(loaded);
+    Ok(session
+        .snapshot()
+        .as_deref()
+        .map(document)
+        .ok_or(SessionError::NotOpen)?)
+}
+
+/// Opens a file and shows its first image. The previous image stays open when this fails or is superseded.
 #[tauri::command]
-async fn open_path(path: String, state: Shared<'_>) -> CommandResult<DocumentDto> {
+async fn open_path(
+    path: String,
+    epoch: u64,
+    request_id: u64,
+    state: Shared<'_>,
+) -> CommandResult<DocumentDto> {
     let state = Arc::clone(state.inner());
+    state.loads.register(epoch, request_id);
     blocking(move || {
-        // Decoding happens off the lock; the lock is held only for the swap.
-        let loaded = Loaded::load(&PathBuf::from(path))?;
-        let mut session = state.session();
-        session.install(loaded);
-        current_document(&session)
+        load_and_install(&state, epoch, request_id, || {
+            Loaded::load(&PathBuf::from(path))
+        })
     })
     .await
 }
 
 /// Switches to another image HDU or to another plane of a cube.
 #[tauri::command]
-async fn select_hdu(hdu: usize, plane: usize, state: Shared<'_>) -> CommandResult<DocumentDto> {
+async fn select_hdu(
+    hdu: usize,
+    plane: usize,
+    epoch: u64,
+    request_id: u64,
+    state: Shared<'_>,
+) -> CommandResult<DocumentDto> {
     let state = Arc::clone(state.inner());
+    state.loads.register(epoch, request_id);
     blocking(move || {
-        let next = {
-            let session = state.session();
-            session
-                .current()
-                .ok_or(SessionError::NotOpen)?
-                .select(hdu, plane)
-        }?;
-        let mut session = state.session();
-        session.install(next);
-        current_document(&session)
+        let base = state.snapshot().ok_or(SessionError::NotOpen)?;
+        load_and_install(&state, epoch, request_id, || base.select(hdu, plane))
     })
     .await
 }
@@ -114,44 +157,48 @@ async fn select_hdu(hdu: usize, plane: usize, state: Shared<'_>) -> CommandResul
 #[tauri::command]
 async fn render_view(request: ViewRequestDto, state: Shared<'_>) -> CommandResult<Response> {
     let state = Arc::clone(state.inner());
-    let id = request.request_id;
-    state.newest_render.fetch_max(id, Ordering::SeqCst);
+    let (epoch, id) = (request.epoch, request.request_id);
+    state.renders.register(epoch, id);
     let view = request.to_request()?;
     blocking(move || {
-        if state.newest_render.load(Ordering::SeqCst) > id {
-            return Err(SUPERSEDED.to_owned().into());
+        if state.renders.is_superseded(epoch, id) {
+            return Err(superseded());
         }
-        let session = state.session();
-        // Waiting for the lock may have taken a while (an open swaps images under it).
-        if state.newest_render.load(Ordering::SeqCst) > id {
-            return Err(SUPERSEDED.to_owned().into());
-        }
-        Ok(Response::new(session.render(&view)?))
+        let loaded = state.snapshot().ok_or(SessionError::NotOpen)?;
+        Ok(Response::new(loaded.render(&view)?))
     })
     .await
 }
 
 /// The values of the pixel at an image position, or `null` outside the image.
 #[tauri::command]
-fn pixel_at(x: f64, y: f64, state: Shared<'_>) -> Option<PixelDto> {
-    state.session().pixel_at(x, y).map(PixelDto::from)
+async fn pixel_at(x: f64, y: f64, state: Shared<'_>) -> CommandResult<Option<PixelDto>> {
+    Ok(state
+        .snapshot()
+        .and_then(|l| l.pixel_at(x, y))
+        .map(PixelDto::from))
 }
 
 #[tauri::command]
-fn get_stretch(state: Shared<'_>) -> Option<StretchDto> {
-    state.session().stretch().map(|p| stretch_dto(&p))
+async fn get_stretch(state: Shared<'_>) -> CommandResult<Option<StretchDto>> {
+    Ok(state.snapshot().map(|l| stretch_dto(&l.stretch())))
 }
 
-/// Switches the stretch mode (`autoStf`, `linear`, `asinh`, `log`) and returns the new parameters.
+/// Switches the stretch mode (`autoStf`, `linear`, `asinh`, `log`) and returns the new parameters. The tables are built from a
+/// snapshot outside the lock; if another image was installed meanwhile, the result is dropped.
 #[tauri::command]
 async fn set_stretch_mode(mode: String, state: Shared<'_>) -> CommandResult<StretchDto> {
     let state = Arc::clone(state.inner());
     let mode = parse_stretch_mode(&mode)?;
     blocking(move || {
-        let mut session = state.session();
-        session.set_stretch_mode(mode)?;
-        let params = session.stretch().ok_or(SessionError::NotOpen)?;
-        Ok(stretch_dto(&params))
+        let base = state.snapshot().ok_or(SessionError::NotOpen)?;
+        let next = base.with_stretch_mode(mode);
+        let params = next.stretch();
+        if state.session().replace_if_current(&base, next) {
+            Ok(stretch_dto(&params))
+        } else {
+            Err(superseded())
+        }
     })
     .await
 }

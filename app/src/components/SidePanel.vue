@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { PANEL_MAX, PANEL_MIN } from "../logic/panel";
 import { setPanelWidth, state, toggleSection } from "../state";
 
@@ -38,8 +38,19 @@ function onKeydown(event: KeyboardEvent): void {
   event.preventDefault();
 }
 
+// The separator announces the width it has, also while the default of the CSS token applies.
+const measured = ref<number | undefined>(undefined);
+let observer: ResizeObserver | undefined;
+onMounted(() => {
+  if (!panel.value) return;
+  observer = new ResizeObserver(([entry]) => {
+    if (entry) measured.value = Math.round(entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width);
+  });
+  observer.observe(panel.value);
+});
 onBeforeUnmount(() => {
   dragStart = null;
+  observer?.disconnect();
 });
 
 const sections = [
@@ -57,7 +68,7 @@ const sections = [
       aria-label="Panel width"
       :aria-valuemin="PANEL_MIN"
       :aria-valuemax="PANEL_MAX"
-      :aria-valuenow="state.panelWidth ?? undefined"
+      :aria-valuenow="state.panelWidth ?? measured"
       tabindex="0"
       title="Drag to resize, double click to reset"
       @pointerdown="onPointerDown"
