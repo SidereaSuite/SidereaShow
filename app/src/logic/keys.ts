@@ -1,0 +1,48 @@
+// The keys of the window (the native menu of the Mac has the same commands, see commands.ts).
+//
+//   Cmd/Ctrl+O  open        0  fit        1  100 %        + / −  zoom        A  Auto-STF <-> Linear        Tab  panel
+//
+// On the Mac the combinations with Cmd are menu items: the menu bar takes them before the web view sees them, so the window
+// must not handle them as well or they would run twice. Windows and Linux have no menu bar and take the Ctrl combinations here.
+
+import type { CommandId } from "./commands";
+
+export interface KeyInput {
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}
+
+export function commandForKey(event: KeyInput, mac: boolean): CommandId | null {
+  if (event.altKey) return null;
+  if (mac && event.metaKey) return null;
+  // Ctrl on the Mac is no shortcut key of the app; Cmd on Windows and Linux does not exist.
+  if (event.metaKey || (mac && event.ctrlKey)) return null;
+  const key = event.key;
+  if (event.ctrlKey) {
+    if (key.toLowerCase() === "o" && !event.shiftKey) return "open";
+    return zoomCommand(key);
+  }
+  if (key === "Tab") return event.shiftKey ? null : "togglePanel";
+  if (key.toLowerCase() === "a") return "toggleStretch";
+  return zoomCommand(key);
+}
+
+function zoomCommand(key: string): CommandId | null {
+  switch (key) {
+    case "0":
+      return "zoomFit";
+    case "1":
+      return "zoomActual";
+    case "+":
+    case "=":
+      return "zoomIn";
+    case "-":
+    case "_":
+      return "zoomOut";
+    default:
+      return null;
+  }
+}

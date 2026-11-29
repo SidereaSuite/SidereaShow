@@ -1,0 +1,3 @@
+/* The design tokens are not copied: docs/design/tokens.css is the single source (docs/design.md). Vite inlines this import,
+   so the file in docs/ is what the window uses, in dev and in the build. */
+@import "../../../docs/design/tokens.css";

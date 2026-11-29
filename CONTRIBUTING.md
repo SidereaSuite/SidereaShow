@@ -68,7 +68,7 @@ small amount of own code to a large dependency for one function.
 
 ## Changelog
 
-User-visible changes go into `CHANGELOG.md` under `## Unreleased`, in English and in German.
+User-visible changes go into `app/CHANGELOG.md` under `## Unreleased`, in English and in German.
 
 ## Commits
 

@@ -1,16 +1,18 @@
 name: CI
 
 # While the repository is private (SIDSHOW-2) every push and pull request is checked on Linux only. The macOS/Windows/Linux
-# matrix lives in the second job and runs on demand (workflow_dispatch). Releases are built by release.yml (SIDSHOW-18).
+# matrix exists as well, but only behind workflow_dispatch (started by hand from the Actions tab). It is one job with one list of
+# steps; only the matrix differs, so the checks of the three systems cannot drift apart. Releases are built by release.yml (SIDSHOW-18).
 on:
   push:
     branches: ["**"]
   pull_request:
   workflow_dispatch:
 
-# A newer push to the same branch or pull request makes the older run pointless.
+# A newer push to the same branch or pull request makes the older run pointless. The event name is part of the group, so a manual
+# run of the matrix is not cancelled by a push (and does not cancel one).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -23,11 +25,27 @@ env:
 
 jobs:
   check:
-    name: Check (Linux)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    name: Check (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      # Push and pull request: Linux only. Enable the other systems for push and pull_request (drop the condition) once the
+      # repository is public and macOS/Windows runner minutes are free.
+      matrix: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '{"include":[{"name":"macOS","os":"macos-latest"},{"name":"Windows","os":"windows-latest"},{"name":"Linux","os":"ubuntu-24.04"}]}' || '{"include":[{"name":"Linux","os":"ubuntu-24.04"}]}') }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux libraries for Tauri
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential file patchelf libssl-dev libxdo-dev \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
 
       # rust-toolchain.toml pins the toolchain with clippy and rustfmt. Newer rustup no longer installs it on `show`.
       - name: Install the pinned Rust toolchain
@@ -36,6 +54,24 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+          package_json_file: app/package.json
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      # beforeBuildCommand of tauri.conf.json runs `pnpm gen:licenses`, which needs cargo-about. The action installs the prebuilt
+      # binary on all three systems in seconds; the version is pinned like the actions.
+      - name: Install cargo-about
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-about@0.9.3
 
       - name: Format
         run: cargo fmt --all --check
@@ -47,49 +83,46 @@ jobs:
       - name: Rust tests
         run: cargo test --workspace
 
-      # TODO (SIDSHOW-11): Linux libraries for Tauri, pnpm and Node setup, cargo-about, frontend build and tests,
-      # the Tauri smoke build (`pnpm tauri build --debug --no-bundle`) and `pnpm check:licenses` go here.
+      - name: Install frontend dependencies
+        working-directory: app
+        run: pnpm install --frozen-lockfile
 
-      # Licence and advisory checks for the Rust crates via deny.toml.
+      - name: Frontend build
+        working-directory: app
+        run: pnpm build
+
+      - name: Frontend tests
+        working-directory: app
+        run: pnpm test
+
+      # Debug build without bundle: proves that the Tauri shell links and the frontend embeds, without the cost of LTO or signing.
+      # beforeBuildCommand generates the third-party notice (cargo-about), so a broken licence set fails here too.
+      - name: Tauri build (smoke test)
+        working-directory: app
+        run: pnpm tauri build --debug --no-bundle
+
+      # Licence and advisory checks run once, on Linux: Rust via deny.toml, npm via app/scripts/licenses.mjs.
       - name: Cargo deny
+        if: runner.os == 'Linux'
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check
 
-  # Enable on push and pull_request (drop the `if`, add the triggers) once the repository is public and macOS/Windows
-  # runner minutes are free. Until then it only runs when started by hand from the Actions tab.
-  check-all-platforms:
-    name: Check (${{ matrix.name }})
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: macOS, os: macos-latest }
-          - { name: Windows, os: windows-latest }
-          - { name: Linux, os: ubuntu-24.04 }
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check licences of the frontend packages
+        if: runner.os == 'Linux'
+        working-directory: app
+        run: pnpm check:licenses
 
-      - name: Install the pinned Rust toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          cache-on-failure: true
-
-      - name: Format
-        run: cargo fmt --all --check
-
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Rust tests
-        run: cargo test --workspace
-
-      # TODO (SIDSHOW-11): the same app steps as in the Linux job (Tauri libraries only on Linux).
+      # Release builds have no web inspector. Tauri's `devtools` feature would add it to them (debug builds have it anyway), so neither
+      # Cargo.toml nor any other crate of the tree may turn it on.
+      - name: Check that the webview has no devtools in release builds
+        if: runner.os == 'Linux'
+        run: |
+          if sed 's/#.*//' app/src-tauri/Cargo.toml | grep -n devtools; then
+            echo "::error file=app/src-tauri/Cargo.toml::The tauri dependency must not enable the devtools feature."
+            exit 1
+          fi
+          if cargo tree -p show-app -e features -i tauri | grep 'tauri feature "devtools"'; then
+            echo "::error::A dependency enables the devtools feature of tauri."
+            exit 1
+          fi

@@ -1,0 +1,89 @@
+//! The native menu bar on macOS. The window stays the one place where actions live: a menu item only sends its id to the
+//! frontend (`menu-action` event; the ids are listed in `app/src/logic/commands.ts`). Windows and Linux keep the window
+//! without a menu bar; nothing here runs there.
+
+use tauri::menu::{Menu, MenuItem, SubmenuBuilder};
+use tauri::{App, Emitter};
+
+/// Zoom In shows as Cmd+plus. The main-keyboard plus is a different key on every layout, so the menu names the plus of the number
+/// pad; the window takes the keys of the main keyboard itself (`app/src/logic/keys.ts`).
+const ZOOM_IN_ACCELERATOR: &str = "Cmd+NumpadAdd";
+
+/// Builds the menu bar and forwards its clicks to the frontend. Called on macOS only.
+pub fn install(app: &App) -> tauri::Result<()> {
+    let handle = app.handle();
+    let item = |id: &str, text: &str, accelerator: Option<&str>| {
+        MenuItem::with_id(handle, id, text, true, accelerator)
+    };
+
+    let app_menu = SubmenuBuilder::new(handle, "Siderea Show")
+        .about(None)
+        .separator()
+        .services()
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .quit()
+        .build()?;
+
+    let file_menu = SubmenuBuilder::new(handle, "File")
+        .item(&item("open", "Open…", Some("Cmd+O"))?)
+        .separator()
+        .close_window()
+        .build()?;
+
+    // The text fields of the window (HDU names, panel fields later on) need the usual editing commands.
+    let edit_menu = SubmenuBuilder::new(handle, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+
+    let view_menu = SubmenuBuilder::new(handle, "View")
+        .item(&item("zoomFit", "Fit", Some("Cmd+0"))?)
+        .item(&item("zoomActual", "Actual Size", Some("Cmd+1"))?)
+        .item(&item("zoomIn", "Zoom In", Some(ZOOM_IN_ACCELERATOR))?)
+        .item(&item("zoomOut", "Zoom Out", Some("Cmd+-"))?)
+        .separator()
+        .item(&item("togglePanel", "Toggle Panel", None)?)
+        .separator()
+        .fullscreen()
+        .build()?;
+
+    let window_menu = SubmenuBuilder::new(handle, "Window")
+        .minimize()
+        .maximize()
+        .build()?;
+
+    // The help pages arrive with SIDSHOW-17; until then the item only holds the place.
+    let help_item = MenuItem::with_id(handle, "help", "Siderea Show Help", false, None::<&str>)?;
+    let help_menu = SubmenuBuilder::new(handle, "Help")
+        .item(&help_item)
+        .build()?;
+
+    let menu = Menu::with_items(
+        handle,
+        &[
+            &app_menu,
+            &file_menu,
+            &edit_menu,
+            &view_menu,
+            &window_menu,
+            &help_menu,
+        ],
+    )?;
+    app.set_menu(menu)?;
+    window_menu.set_as_windows_menu_for_nsapp()?;
+    help_menu.set_as_help_menu_for_nsapp()?;
+
+    app.on_menu_event(|app, event| {
+        let _ = app.emit("menu-action", event.id().as_ref());
+    });
+    Ok(())
+}

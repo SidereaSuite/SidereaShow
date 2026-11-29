@@ -1,0 +1,130 @@
+/* Base styles of the window. Every colour, size and font comes from the tokens of docs/design/tokens.css (docs/design.md). */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+}
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: var(--fs) / 1.35 var(--font);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+.mono {
+  font-family: var(--font-mono);
+}
+
+/* Focus ring: 2 px accent with 1 px offset on everything that can be operated (docs/design.md, Zustände und Zugänglichkeit). */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.btn {
+  height: var(--h-btn);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  border-radius: var(--r);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:hover:not(:disabled) {
+  background: var(--raised-h);
+}
+.btn:disabled {
+  color: var(--off);
+  cursor: default;
+}
+.btn.ghost {
+  border-color: transparent;
+  background: transparent;
+}
+.btn.ghost:hover:not(:disabled) {
+  background: var(--raised);
+}
+.btn.icon {
+  width: var(--h-btn);
+  padding: 0;
+  justify-content: center;
+}
+.btn.on {
+  background: var(--accent-soft);
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
+}
+.btn svg {
+  flex: none;
+}
+
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  overflow: hidden;
+  height: var(--h-btn);
+}
+.seg button {
+  border: 0;
+  background: var(--raised);
+  padding: 0 10px;
+  cursor: pointer;
+}
+.seg button + button {
+  border-left: 1px solid var(--line);
+}
+.seg button:hover {
+  background: var(--raised-h);
+}
+.seg button.on {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.sel {
+  height: var(--h-btn);
+  background: var(--field);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  padding: 0 6px;
+  cursor: pointer;
+}
+
+.sep {
+  width: 1px;
+  height: 20px;
+  background: var(--line-strong);
+  opacity: 0.5;
+}
+.grow {
+  flex: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn,
+  .seg button {
+    transition: background 0.12s;
+  }
+}

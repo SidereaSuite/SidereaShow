@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,3 +21,15 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# The dev app (`pnpm tauri dev`) renders and decodes through these crates; unoptimised they are far too slow to judge the app by.
+[profile.dev.package.show-core]
+opt-level = 3
+[profile.dev.package.show-io]
+opt-level = 3
+[profile.dev.package.show-session]
+opt-level = 3
+[profile.dev.package.rayon]
+opt-level = 3
+[profile.dev.package.rayon-core]
+opt-level = 3

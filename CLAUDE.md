@@ -9,7 +9,7 @@ Siderea Stack und Siderea Planets und übernimmt deren Technik (Planets) und Far
 
 ## Status
 
-**Planungsphase** (2026-11-29): Es gibt noch keinen Code. Verbindlich sind:
+**Umsetzung läuft** (Stand 2026-11-29): Rechenkern, Leser (FITS), Session-Grundgerüst und das App-Fenster (SIDSHOW-11) stehen. Verbindlich sind:
 
 - `docs/superpowers/specs/2026-11-29-siderea-show-design.md` — Absicht, Ziele, Nicht-Ziele, Architektur, getroffene Entscheidungen
 - `docs/design.md` — Oberfläche; Tokens in `docs/design/tokens.css`; Mockup `docs/design/mockup.html` (im Browser öffnen)
@@ -31,7 +31,7 @@ cargo test --workspace                       # Rechenkern, Leser, Session
 cargo clippy --workspace --all-targets       # soll ohne Warnungen laufen
 cargo fmt --all
 cargo deny check                             # Lizenzen, Advisories, Quellen (deny.toml)
-cd app && pnpm install && pnpm tauri dev     # App mit Hot-Reload
+cd app && pnpm install && pnpm tauri dev     # App mit Hot-Reload (Vite-Port 1430; Planets belegt 1420)
 cd app && pnpm build                         # Frontend bauen (vue-tsc + vite)
 cd app && pnpm test                          # Frontend-Tests (vitest)
 cd app && pnpm check:licenses                # npm-Lizenzen gegen die GPL-Liste
@@ -39,6 +39,11 @@ actionlint                                   # Workflows prüfen
 ```
 
 Nicht `target/debug/…` direkt starten: der Debug-Build erwartet den Vite-Server. Immer `pnpm tauri dev`.
+`@tauri-apps/api` und `@tauri-apps/cli` stehen auf `~2.12`, damit sie zur `tauri`-Crate in `Cargo.lock` passen (sonst meldet `tauri dev`
+„version mismatched Tauri packages“); beim Aktualisieren npm und Crate zusammen anheben. `docs/ipc.md` beschreibt die Commands,
+`docs/gui-toolkit.md` die Messung der Bildübertragung. Design-Tokens werden nicht kopiert: `app/src/styles/tokens.css` importiert
+`docs/design/tokens.css`. Icon neu bauen: `scripts/make-icons.sh` (Quelle `docs/design/icon/icon.svg`). Nach einem Commit auf `main` startet
+`.githooks/post-commit` (einmal `git config core.hooksPath .githooks`) `scripts/deploy-debug.sh`; `DEPLOY_DEBUG=0` schaltet es ab.
 
 ## Verzeichnisstruktur (geplant)
 

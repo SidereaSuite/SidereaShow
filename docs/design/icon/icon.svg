@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Siderea Show app icon: own artwork. Dark rounded square (Carbon), a warm orange ring and a four-pointed star.
+       Colours: accent #F0963C and knob #FBE7CF from docs/design/tokens.css. Render with scripts/make-icons.sh. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#1d1b19"/>
+  <circle cx="512" cy="512" r="205" fill="none" stroke="#F0963C" stroke-width="40"/>
+  <path d="M512 240 L538 486 L784 512 L538 538 L512 784 L486 538 L240 512 L486 486 Z" fill="#FBE7CF"/>
+  <circle cx="512" cy="512" r="30" fill="#F0963C"/>
+</svg>
