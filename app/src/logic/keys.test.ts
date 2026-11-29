@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseMenuId } from "./commands";
 import { commandForKey, type KeyInput } from "./keys";
-import { PANEL_MAX, PANEL_MIN, clampPanelWidth, parseStoredWidth } from "./panel";
+import { PANEL_MAX, PANEL_MIN, clampPanelWidth, panelWidthFromSetting } from "./panel";
 
 const key = (k: string, mods: Partial<KeyInput> = {}): KeyInput => ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
 
@@ -71,12 +71,10 @@ describe("panel width", () => {
     expect(clampPanelWidth(Math.round(333.6))).toBe(334);
   });
 
-  it("reads a remembered width, and ignores garbage", () => {
-    expect(parseStoredWidth("412")).toBe(412);
-    expect(parseStoredWidth("9999")).toBe(560);
-    expect(parseStoredWidth(null)).toBeNull();
-    expect(parseStoredWidth("")).toBeNull();
-    expect(parseStoredWidth("wide")).toBeNull();
-    expect(parseStoredWidth("NaN")).toBeNull();
+  it("reads the width from the settings, and ignores garbage", () => {
+    expect(panelWidthFromSetting(412)).toBe(412);
+    expect(panelWidthFromSetting(9999)).toBe(560);
+    expect(panelWidthFromSetting(0)).toBeNull();
+    expect(panelWidthFromSetting(Number.NaN)).toBeNull();
   });
 });

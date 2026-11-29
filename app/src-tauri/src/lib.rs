@@ -10,13 +10,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use dto::{
-    DocumentDto, PixelDto, StretchDto, ViewRequestDto, document_dto, parse_stretch_mode,
-    stretch_dto,
+    DocumentDto, FolderDto, PixelDto, StretchDto, ThumbnailReadyDto, ViewRequestDto, document_dto,
+    folder_dto, parse_stretch_mode, stretch_dto, thumbnail_bytes,
 };
 use latest::Latest;
 use serde::{Serialize, Serializer};
-use show_session::{Loaded, Session, SessionError};
-use tauri::{State, ipc::Response};
+use show_session::{Library, LibraryConfig, Loaded, Session, SessionError, Settings};
+use tauri::{Emitter, Manager, State, ipc::Response};
 
 /// The error of a command: the text the window shows. It reaches the frontend as a plain string.
 pub(crate) struct CommandError(String);
@@ -53,9 +53,13 @@ const SUPERSEDED: &str = "superseded";
 /// Panics: the release profile aborts on panic (as in Siderea Planets), so a panic in a reader or in the renderer ends the app. The
 /// readers return errors for malformed input, and no command path of this crate unwraps; the poison handling below only matters in
 /// debug builds.
-#[derive(Default)]
 struct AppState {
     session: Mutex<Session>,
+    /// The folder list, the cache of decoded images, the prefetch and the thumbnails. Synchronised inside, never held across a decode.
+    library: Library,
+    settings: Mutex<Settings>,
+    /// Where `settings.json` lives (the app config folder); none when the system gave no such folder.
+    config_dir: Option<PathBuf>,
     /// The newest `render_view`; older ones give up before they render.
     renders: Latest,
     /// The newest `open_path` or `select_hdu`; an older one is not installed (and not decoded when it has not started yet).
@@ -63,6 +67,21 @@ struct AppState {
 }
 
 impl AppState {
+    fn new(config_dir: Option<PathBuf>) -> Self {
+        let settings = config_dir
+            .as_deref()
+            .map(Settings::load)
+            .unwrap_or_default();
+        Self {
+            session: Mutex::default(),
+            library: Library::new(LibraryConfig::default()),
+            settings: Mutex::new(settings),
+            config_dir,
+            renders: Latest::default(),
+            loads: Latest::default(),
+        }
+    }
+
     fn session(&self) -> MutexGuard<'_, Session> {
         self.session.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -93,23 +112,23 @@ fn document(loaded: &Loaded) -> DocumentDto {
     document_dto(loaded, &loaded.stretch())
 }
 
-/// Decodes with `decode` and installs the result unless a newer open or select has been requested meanwhile.
-fn load_and_install(
+/// Shows the result of a load unless a newer open or select has been requested meanwhile. `arrive` runs under the same lock as the
+/// install (so only the newest request moves the folder position) and does in-memory work only. A failed load still arrives: the
+/// window shows the error, and browsing goes on from that file.
+fn install(
     state: &AppState,
     epoch: u64,
     id: u64,
-    decode: impl FnOnce() -> Result<Loaded, SessionError>,
+    loaded: Result<Arc<Loaded>, SessionError>,
+    arrive: impl FnOnce(&Library),
 ) -> CommandResult<DocumentDto> {
-    if state.loads.is_superseded(epoch, id) {
-        return Err(superseded());
-    }
-    let loaded = decode()?;
     let mut session = state.session();
     // The check and the install happen under the same lock that the newer request would install under.
     if state.loads.is_superseded(epoch, id) {
         return Err(superseded());
     }
-    session.install(loaded);
+    arrive(&state.library);
+    session.install_shared(loaded?);
     Ok(session
         .snapshot()
         .as_deref()
@@ -128,8 +147,41 @@ async fn open_path(
     let state = Arc::clone(state.inner());
     state.loads.register(epoch, request_id);
     blocking(move || {
-        load_and_install(&state, epoch, request_id, || {
-            Loaded::load(&PathBuf::from(path))
+        if state.loads.is_superseded(epoch, request_id) {
+            return Err(superseded());
+        }
+        let path = PathBuf::from(path);
+        // Both the listing and the decode happen outside the lock.
+        let listing = Library::scan(&path);
+        let loaded = state.library.load(&path);
+        install(&state, epoch, request_id, loaded, |library| {
+            library.arrive(&path, listing);
+        })
+    })
+    .await
+}
+
+/// Opens the file at a position of the folder list (the arrow keys and the filmstrip of SIDSHOW-14). Superseded like `open_path`; a
+/// broken file gives its error, and the folder position moves there all the same.
+#[tauri::command]
+async fn open_index(
+    index: usize,
+    epoch: u64,
+    request_id: u64,
+    state: Shared<'_>,
+) -> CommandResult<DocumentDto> {
+    let state = Arc::clone(state.inner());
+    state.loads.register(epoch, request_id);
+    blocking(move || {
+        if state.loads.is_superseded(epoch, request_id) {
+            return Err(superseded());
+        }
+        let path = state.library.path_at(index).ok_or_else(|| {
+            CommandError("There is no file at that position of the folder.".to_owned())
+        })?;
+        let loaded = state.library.load(&path);
+        install(&state, epoch, request_id, loaded, |library| {
+            library.arrive(&path, None);
         })
     })
     .await
@@ -147,10 +199,58 @@ async fn select_hdu(
     let state = Arc::clone(state.inner());
     state.loads.register(epoch, request_id);
     blocking(move || {
+        if state.loads.is_superseded(epoch, request_id) {
+            return Err(superseded());
+        }
         let base = state.snapshot().ok_or(SessionError::NotOpen)?;
-        load_and_install(&state, epoch, request_id, || base.select(hdu, plane))
+        let loaded = state.library.select(&base, hdu, plane);
+        install(&state, epoch, request_id, loaded, |_| {})
     })
     .await
+}
+
+/// The files of the folder of the open file in natural order, and the position of the current one.
+#[tauri::command]
+fn folder(state: Shared<'_>) -> FolderDto {
+    folder_dto(&state.library.folder())
+}
+
+/// The thumbnail of the file at `index`, as bytes: empty while it is not made (`thumbnail-ready` follows), eight zero bytes when
+/// it failed, otherwise width and height (u32, little endian) and `width * height * 4` bytes RGBA.
+#[tauri::command]
+fn thumbnail(index: usize, state: Shared<'_>) -> Response {
+    Response::new(thumbnail_bytes(&state.library.thumbnail_status(index)))
+}
+
+/// Asks for the thumbnails of the files `start..end` of the folder; they are made in the background, these first.
+#[tauri::command]
+fn request_thumbnails(start: usize, end: usize, state: Shared<'_>) {
+    state.library.request_thumbnails(start..end);
+}
+
+#[tauri::command]
+fn get_settings(state: Shared<'_>) -> Settings {
+    state
+        .settings
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// Replaces the settings and writes them to `settings.json` in the app config folder.
+#[tauri::command]
+fn set_settings(settings: Settings, state: Shared<'_>) -> CommandResult<()> {
+    let mut current = state
+        .settings
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    *current = settings;
+    let dir = state.config_dir.as_deref().ok_or_else(|| {
+        CommandError("The settings could not be saved: there is no settings folder.".to_owned())
+    })?;
+    current
+        .save(dir)
+        .map_err(|e| CommandError(format!("The settings could not be saved: {e}")))
 }
 
 /// The visible part of the image as raw RGBA bytes (`outW * outH * 4`, top row first), no header and no JSON.
@@ -218,12 +318,24 @@ pub fn run() {
             if cfg!(target_os = "macos") {
                 menu::install(app)?;
             }
+            let state = Arc::new(AppState::new(app.path().app_config_dir().ok()));
+            let handle = app.handle().clone();
+            state.library.set_thumbnail_listener(move |event| {
+                // The window may be gone at shutdown; a lost event only means one thumbnail is asked for again.
+                let _ = handle.emit("thumbnail-ready", ThumbnailReadyDto::from(event));
+            });
+            app.manage(state);
             Ok(())
         })
-        .manage(Arc::new(AppState::default()))
         .invoke_handler(tauri::generate_handler![
             open_path,
+            open_index,
             select_hdu,
+            folder,
+            thumbnail,
+            request_thumbnails,
+            get_settings,
+            set_settings,
             render_view,
             pixel_at,
             get_stretch,

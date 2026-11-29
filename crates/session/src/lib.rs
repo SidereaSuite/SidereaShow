@@ -1,7 +1,8 @@
-//! Open file, current image, stretch and pixel read-out of Siderea Show (GUI-free).
+//! Open file, folder, cache, prefetch, thumbnails and settings of Siderea Show (GUI-free).
 //!
-//! SIDSHOW-11 holds the minimum the window needs: one open document with the current image, its pyramid, statistics and
-//! stretch. The folder list, prefetch, cache, thumbnails and settings follow with SIDSHOW-10.
+//! [`Session`] holds the image on screen; [`Library`] knows the folder around it, keeps decoded neighbours ready and makes the
+//! thumbnails; [`Settings`] are the persisted choices of the window. The session and the library only read image files and folders;
+//! the one thing written is `settings.json` in the app config folder.
 //!
 //! Decoding is the slow part, so it is split off: [`Loaded::load`] and [`Loaded::select`] build a whole new state without
 //! touching the session, and [`Session::install`] swaps it in. A caller that keeps the session behind a lock decodes
@@ -9,6 +10,20 @@
 
 use std::path::Path;
 use std::sync::Arc;
+
+mod cache;
+mod folder;
+mod library;
+mod lru;
+mod settings;
+#[cfg(test)]
+mod testutil;
+mod thumbs;
+
+pub use folder::FolderInfo;
+pub use library::{Library, LibraryConfig, ThumbEvent};
+pub use settings::{SETTINGS_FILE, Settings};
+pub use thumbs::{Thumb, ThumbStatus};
 
 use show_core::stats::channel_stats_with;
 use show_core::{
@@ -31,6 +46,9 @@ pub enum SessionError {
     Read(#[from] show_io::Error),
     #[error("{0}")]
     Render(#[from] RenderError),
+    /// A file that failed to open earlier and has not changed since; the text is the original message.
+    #[error("{0}")]
+    Remembered(String),
 }
 
 /// What the window shows about the current image.
@@ -61,8 +79,18 @@ pub struct Loaded {
     luts: Vec<StretchLut>,
 }
 
+impl std::fmt::Debug for Loaded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Loaded")
+            .field("path", &self.doc.path)
+            .field("hdu", &self.hdu)
+            .field("plane", &self.plane)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The first HDU that holds an image.
-fn first_image_hdu(doc: &Document) -> Option<usize> {
+pub(crate) fn first_image_hdu(doc: &Document) -> Option<usize> {
     doc.hdus
         .iter()
         .find(|h| h.kind == HduKind::Image && h.info.is_some())
@@ -134,6 +162,11 @@ impl Loaded {
         &self.doc
     }
 
+    /// Bytes of sample data this image holds (level 0 and the coarser pyramid levels); what the cache counts against its budget.
+    pub fn bytes(&self) -> usize {
+        self.pyramid.bytes()
+    }
+
     pub fn image(&self) -> &Image {
         self.pyramid.image()
     }
@@ -195,6 +228,11 @@ impl Session {
     /// Makes `loaded` the current image.
     pub fn install(&mut self, loaded: Loaded) {
         self.loaded = Some(Arc::new(loaded));
+    }
+
+    /// Makes an image the cache also holds the current one (no copy, the `Arc` is shared).
+    pub fn install_shared(&mut self, loaded: Arc<Loaded>) {
+        self.loaded = Some(loaded);
     }
 
     /// Replaces the current image by `next` only if it is still `base`, the one `next` was made from. A stretch change that took
@@ -261,86 +299,8 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::{SIMPLE, TempDir, broken_fits, hdu, u16_fits};
     use show_core::{ChannelView, SampleKind};
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-    struct TempDir(PathBuf);
-    impl TempDir {
-        fn new() -> Self {
-            let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let dir =
-                std::env::temp_dir().join(format!("show-session-test-{}-{n}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
-            TempDir(dir)
-        }
-        fn write(&self, name: &str, bytes: &[u8]) -> PathBuf {
-            let path = self.0.join(name);
-            std::fs::write(&path, bytes).unwrap();
-            path
-        }
-    }
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn card(text: &str) -> Vec<u8> {
-        let mut b = text.as_bytes().to_vec();
-        b.resize(80, b' ');
-        b
-    }
-
-    fn pad(mut bytes: Vec<u8>, fill: u8) -> Vec<u8> {
-        let rem = bytes.len() % 2880;
-        if rem != 0 {
-            bytes.resize(bytes.len() + 2880 - rem, fill);
-        }
-        bytes
-    }
-
-    /// One FITS HDU. `first` is the SIMPLE or XTENSION card; `extra` are further cards.
-    fn hdu(first: &str, bitpix: i64, dims: &[usize], extra: &[&str], data: &[u8]) -> Vec<u8> {
-        let mut h = card(first);
-        h.extend(card(&format!("BITPIX  = {bitpix:>20}")));
-        h.extend(card(&format!("NAXIS   = {:>20}", dims.len())));
-        for (i, d) in dims.iter().enumerate() {
-            h.extend(card(&format!("NAXIS{:<3}= {d:>20}", i + 1)));
-        }
-        for e in extra {
-            h.extend(card(e));
-        }
-        h.extend(card("END"));
-        let mut out = pad(h, b' ');
-        out.extend(pad(data.to_vec(), 0));
-        out
-    }
-
-    const SIMPLE: &str = "SIMPLE  =                    T";
-
-    /// A 16-bit unsigned (BZERO 32768) mono FITS where every pixel holds `adu(x, y)`.
-    fn u16_fits(width: usize, height: usize, adu: impl Fn(usize, usize) -> u16) -> Vec<u8> {
-        let mut data = Vec::new();
-        for y in 0..height {
-            for x in 0..width {
-                let stored = (i32::from(adu(x, y)) - 32768) as i16;
-                data.extend(stored.to_be_bytes());
-            }
-        }
-        hdu(
-            SIMPLE,
-            16,
-            &[width, height],
-            &[
-                "BZERO   =                32768",
-                "BSCALE  =                    1",
-            ],
-            &data,
-        )
-    }
 
     fn view(width: u32, height: u32) -> ViewRequest {
         ViewRequest {
@@ -474,10 +434,7 @@ mod tests {
     fn a_broken_file_is_an_error_and_keeps_the_previous_image() {
         let dir = TempDir::new();
         let good = dir.write("a.fits", &u16_fits(4, 4, |_, _| 7));
-        let bad = dir.write(
-            "b.fits",
-            b"SIMPLE  =                    T this is not a fits file",
-        );
+        let bad = dir.write("b.fits", &broken_fits());
         let mut session = Session::new();
         session.open(&good).unwrap();
         assert!(session.open(&bad).is_err());

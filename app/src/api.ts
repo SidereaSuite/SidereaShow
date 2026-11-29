@@ -1,7 +1,8 @@
 // The backend commands (src-tauri/src/lib.rs), one function each. Errors arrive as the sentence the window shows.
 
 import { invoke } from "@tauri-apps/api/core";
-import type { DocumentDto, PixelDto, StretchDto, StretchModeName, ViewRequestDto } from "./types";
+import { parseThumbnail, type ThumbnailBytes } from "./logic/thumbnail";
+import type { DocumentDto, FolderDto, PixelDto, SettingsDto, StretchDto, StretchModeName, ViewRequestDto } from "./types";
 
 /** What a request rejects with when a newer one has arrived meanwhile. */
 export const SUPERSEDED = "superseded";
@@ -18,6 +19,12 @@ export const errorText = (error: unknown): string => (typeof error === "string" 
 export const openPath = (path: string, requestId: number): Promise<DocumentDto> => invoke("open_path", { path, epoch: EPOCH, requestId });
 export const selectHdu = (hdu: number, plane: number, requestId: number): Promise<DocumentDto> =>
   invoke("select_hdu", { hdu, plane, epoch: EPOCH, requestId });
+/** The file at a position of the folder (arrow keys, filmstrip); superseded like `openPath`. */
+export const openIndex = (index: number, requestId: number): Promise<DocumentDto> => invoke("open_index", { index, epoch: EPOCH, requestId });
+export const folder = (): Promise<FolderDto> => invoke("folder");
+export const requestThumbnails = (start: number, end: number): Promise<void> => invoke("request_thumbnails", { start, end });
+export const getSettings = (): Promise<SettingsDto> => invoke("get_settings");
+export const setSettings = (settings: SettingsDto): Promise<void> => invoke("set_settings", { settings });
 export const pixelAt = (x: number, y: number): Promise<PixelDto | null> => invoke("pixel_at", { x, y });
 export const getStretch = (): Promise<StretchDto | null> => invoke("get_stretch");
 export const setStretchMode = (mode: StretchModeName): Promise<StretchDto> => invoke("set_stretch_mode", { mode });
@@ -27,4 +34,9 @@ export const takeOpenedFiles = (): Promise<string[]> => invoke("take_opened_file
 export async function renderView(request: Omit<ViewRequestDto, "epoch">): Promise<Uint8ClampedArray<ArrayBuffer>> {
   const bytes = await invoke<ArrayBuffer>("render_view", { request: { ...request, epoch: EPOCH } });
   return new Uint8ClampedArray(bytes);
+}
+
+/** The thumbnail of the file at `index` of the folder: pending (ask `requestThumbnails`, wait for `thumbnail-ready`), failed or pixels. */
+export async function thumbnail(index: number): Promise<ThumbnailBytes> {
+  return parseThumbnail(await invoke<ArrayBuffer>("thumbnail", { index }));
 }

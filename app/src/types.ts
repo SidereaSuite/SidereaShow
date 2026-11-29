@@ -58,3 +58,32 @@ export interface ViewRequestDto {
   outH: number;
   channel?: "rgb" | "red" | "green" | "blue" | "luminance";
 }
+
+export interface FolderFileDto {
+  path: string;
+  fileName: string;
+}
+
+/** The files of the folder of the open file in natural order, and the position of the current one. */
+export interface FolderDto {
+  index: number;
+  files: FolderFileDto[];
+}
+
+/** Payload of the event `thumbnail-ready`. */
+export interface ThumbnailReadyDto {
+  index: number;
+  failed: boolean;
+}
+
+/** The settings in `settings.json` of the app config folder. */
+export interface SettingsDto {
+  pinned: string[];
+  panelOpen: boolean;
+  /** CSS pixels; 0 is the default width of the design. */
+  panelWidth: number;
+  filmstripOpen: boolean;
+  infoLine: boolean;
+  stretchMode: string;
+  theme: string;
+}

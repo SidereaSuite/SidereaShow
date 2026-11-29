@@ -6,12 +6,11 @@ import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import type { CommandId } from "./logic/commands";
 import { createCoalescer, createLatest } from "./logic/latest";
-import { parseStoredWidth, clampPanelWidth } from "./logic/panel";
+import { clampPanelWidth, panelWidthFromSetting, panelWidthToSetting } from "./logic/panel";
 import { actualSize, clampPan, fitView, imagePixel, zoomAt, type Size, type View } from "./logic/viewport";
-import type { DocumentDto, PixelDto, StretchModeName } from "./types";
+import type { DocumentDto, PixelDto, SettingsDto, StretchModeName } from "./types";
 
-const STORE_PANEL_WIDTH = "show.panel.width";
-const STORE_PANEL_OPEN = "show.panel.open";
+// Panel open and width live in settings.json of the app config folder (see "settings" below); only the folded sections stay here.
 const STORE_SECTIONS = "show.panel.sections";
 
 /** The file types the open dialog offers; the backend decides by content what it can read (show_io::supported_extension). */
@@ -70,9 +69,9 @@ export const state = reactive({
   hover: null as HoverPixel | null,
   /** A file is being dragged over the window. */
   dropping: false,
-  panelOpen: remembered(STORE_PANEL_OPEN) !== "0",
+  panelOpen: true,
   /** Null: the default width of the CSS token --side. */
-  panelWidth: parseStoredWidth(remembered(STORE_PANEL_WIDTH)),
+  panelWidth: null as number | null,
   sections: rememberedSections(),
   /** A problem while drawing (a view the renderer refused), shown in the status bar. */
   drawError: null as string | null,
@@ -251,17 +250,47 @@ export async function setStretchMode(mode: StretchModeName): Promise<void> {
   }
 }
 
+// ---- settings ----------------------------------------------------------------------------------------------------------
+
+/** The settings as last read from or written to settings.json; a change patches it and writes the whole thing. */
+let settings: SettingsDto | null = null;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Reads settings.json (missing or broken gives the defaults, the backend sees to that) and applies it. Call before the first paint. */
+export async function loadSettings(): Promise<void> {
+  try {
+    settings = await api.getSettings();
+  } catch {
+    // Not running inside Tauri (a plain browser during UI work): the window keeps its built-in defaults and saves nothing.
+    return;
+  }
+  state.panelOpen = settings.panelOpen;
+  state.panelWidth = panelWidthFromSetting(settings.panelWidth);
+}
+
+/** Changes settings and writes them. `delayed` waits for a quiet moment first, for changes that come in streams (dragging the width). */
+function saveSettings(patch: Partial<SettingsDto>, delayed = false): void {
+  if (!settings) return;
+  settings = { ...settings, ...patch };
+  clearTimeout(saveTimer);
+  const write = (): void => {
+    if (settings) void api.setSettings(settings).catch((error) => (state.drawError = api.errorText(error)));
+  };
+  if (delayed) saveTimer = setTimeout(write, 300);
+  else write();
+}
+
 // ---- panel -------------------------------------------------------------------------------------------------------------
 
 export function togglePanel(): void {
   state.panelOpen = !state.panelOpen;
-  remember(STORE_PANEL_OPEN, state.panelOpen ? "1" : "0");
+  saveSettings({ panelOpen: state.panelOpen });
 }
 
 /** A dragged width; null puts the default back. */
 export function setPanelWidth(width: number | null): void {
   state.panelWidth = width === null ? null : clampPanelWidth(width);
-  remember(STORE_PANEL_WIDTH, state.panelWidth === null ? null : String(state.panelWidth));
+  saveSettings({ panelWidth: panelWidthToSetting(state.panelWidth) }, true);
 }
 
 export function toggleSection(name: "stretch" | "header"): void {

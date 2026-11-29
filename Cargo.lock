@@ -3191,6 +3191,8 @@ dependencies = [
 name = "show-session"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "show-core",
  "show-io",
  "thiserror 2.0.21",

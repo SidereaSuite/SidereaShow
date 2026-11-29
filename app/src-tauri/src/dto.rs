@@ -7,7 +7,7 @@ use show_core::{
     BayerPattern, ChannelView, PixelValue, SampleKind, StretchMode, StretchParams, ViewRequest,
 };
 use show_io::{Format, HduKind};
-use show_session::{DEFAULT_ASINH_STRENGTH, Loaded};
+use show_session::{DEFAULT_ASINH_STRENGTH, FolderInfo, Loaded, ThumbEvent, ThumbStatus};
 
 /// One image HDU for the HDU menu of the toolbar.
 #[derive(Debug, Serialize, PartialEq)]
@@ -51,6 +51,39 @@ pub struct DocumentDto {
     pub plane_count: usize,
     pub image: ImageDto,
     pub stretch: StretchDto,
+}
+
+/// One file of the folder.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderFileDto {
+    pub path: String,
+    pub file_name: String,
+}
+
+/// The folder of the open file: its files in natural order and the position of the current one.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderDto {
+    pub index: usize,
+    pub files: Vec<FolderFileDto>,
+}
+
+/// Payload of the event `thumbnail-ready`: the thumbnail of the file at `index` is made (or failed, `failed`).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ThumbnailReadyDto {
+    pub index: usize,
+    pub failed: bool,
+}
+
+impl From<ThumbEvent> for ThumbnailReadyDto {
+    fn from(event: ThumbEvent) -> Self {
+        Self {
+            index: event.index,
+            failed: event.failed,
+        }
+    }
 }
 
 /// Stretch parameters as the frontend sees them.
@@ -232,6 +265,36 @@ pub fn document_dto(loaded: &Loaded, stretch: &StretchParams) -> DocumentDto {
     }
 }
 
+pub fn folder_dto(folder: &FolderInfo) -> FolderDto {
+    FolderDto {
+        index: folder.index,
+        files: folder
+            .paths
+            .iter()
+            .map(|p| FolderFileDto {
+                path: p.to_string_lossy().into_owned(),
+                file_name: file_name(p),
+            })
+            .collect(),
+    }
+}
+
+/// The body of the `thumbnail` command: nothing while pending, eight zero bytes for a failure, otherwise width and height as
+/// little-endian u32 followed by the RGBA pixels.
+pub fn thumbnail_bytes(status: &ThumbStatus) -> Vec<u8> {
+    match status {
+        ThumbStatus::Pending => Vec::new(),
+        ThumbStatus::Failed(_) => vec![0; 8],
+        ThumbStatus::Ready(thumb) => {
+            let mut bytes = Vec::with_capacity(8 + thumb.rgba.len());
+            bytes.extend(thumb.width.to_le_bytes());
+            bytes.extend(thumb.height.to_le_bytes());
+            bytes.extend(&thumb.rgba);
+            bytes
+        }
+    }
+}
+
 fn file_name(path: &Path) -> String {
     path.file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
@@ -275,6 +338,48 @@ mod tests {
             assert_eq!(stretch_dto(&params).mode, expected);
         }
         assert!(parse_stretch_mode("sepia").is_err());
+    }
+
+    #[test]
+    fn the_folder_goes_over_as_camel_case_with_file_names() {
+        let folder = FolderInfo {
+            paths: vec!["/a/Light_2.fits".into(), "/a/Light_10.fits".into()],
+            index: 1,
+        };
+        let json = serde_json::to_string(&folder_dto(&folder)).unwrap();
+        assert_eq!(
+            json,
+            r#"{"index":1,"files":[{"path":"/a/Light_2.fits","fileName":"Light_2.fits"},{"path":"/a/Light_10.fits","fileName":"Light_10.fits"}]}"#
+        );
+    }
+
+    #[test]
+    fn a_thumbnail_is_empty_while_pending_zeros_when_failed_and_sized_pixels_when_ready() {
+        assert!(thumbnail_bytes(&ThumbStatus::Pending).is_empty());
+        assert_eq!(
+            thumbnail_bytes(&ThumbStatus::Failed("x".into())),
+            vec![0; 8]
+        );
+        let thumb = show_session::Thumb {
+            width: 2,
+            height: 1,
+            rgba: vec![1, 2, 3, 255, 4, 5, 6, 255],
+        };
+        let bytes = thumbnail_bytes(&ThumbStatus::Ready(std::sync::Arc::new(thumb)));
+        assert_eq!(&bytes[..8], &[2, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(&bytes[8..], &[1, 2, 3, 255, 4, 5, 6, 255]);
+    }
+
+    #[test]
+    fn the_thumbnail_event_payload_is_camel_case() {
+        let dto = ThumbnailReadyDto::from(ThumbEvent {
+            index: 4,
+            failed: true,
+        });
+        assert_eq!(
+            serde_json::to_string(&dto).unwrap(),
+            r#"{"index":4,"failed":true}"#
+        );
     }
 
     #[test]
