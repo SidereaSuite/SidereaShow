@@ -74,6 +74,9 @@ dependencies = [
 [[package]]
 name = "show-core"
 version = "0.1.0"
+dependencies = [
+ "rayon",
+]
 
 [[package]]
 name = "show-io"
