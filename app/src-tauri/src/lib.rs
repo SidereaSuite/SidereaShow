@@ -6,6 +6,7 @@ mod dto;
 mod header;
 mod latest;
 mod menu;
+mod opening;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -423,15 +424,25 @@ async fn set_debayer(
     change_view(state, move |session| session.set_debayer(enabled, pattern)).await
 }
 
-/// Files the system asked the app to open. Always empty until SIDSHOW-16 (Open With) fills the queue.
-#[tauri::command]
-fn take_opened_files() -> Vec<String> {
-    Vec::new()
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // First plugin, as its documentation asks: a second start hands its files to the running app and brings its window to the
+    // front instead of opening a second window (SIDSHOW-16).
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        let cwd = PathBuf::from(cwd);
+        opening::queue(
+            app,
+            opening::paths_from_args(args.into_iter().skip(1), Some(&cwd)),
+        );
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
+    let app = builder
+        .manage(opening::OpenedFiles::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -446,6 +457,8 @@ pub fn run() {
                 let _ = handle.emit("thumbnail-ready", ThumbnailReadyDto::from(event));
             });
             app.manage(state);
+            // Windows and Linux start the app with the file as an argument; so does a start from a terminal on the Mac.
+            opening::queue(app.handle(), opening::startup_paths());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -466,8 +479,17 @@ pub fn run() {
             set_linked,
             set_channel_view,
             set_debayer,
-            take_opened_files,
+            opening::take_opened_files,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+    app.run(|handle, event| {
+        // Finder passes the files of a double click or "Open with" as an event, not as arguments (cold start and warm).
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = &event {
+            opening::queue(handle, opening::paths_from_urls(urls));
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (handle, event);
+    });
 }

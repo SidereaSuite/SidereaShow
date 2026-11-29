@@ -28,7 +28,7 @@ JSON-Felder sind **camelCase**. Spätere Tickets erweitern die Liste (Header, Hi
 | `set_debayer` | `enabled: boolean, pattern?: "RGGB" \| "BGGR" \| "GRBG" \| "GBRG"` | `ViewStateDto` |
 | `get_histogram` | `kind: "input" \| "display"` | `HistogramDto` oder `null` ohne Bild |
 | `get_header` | – | `HeaderDto` oder `null` ohne Bild |
-| `take_opened_files` | – | `string[]` (bis SIDSHOW-16 immer leer) |
+| `take_opened_files` | – | `string[]`: die Pfade, um die das System die App gebeten hat (Finder, Explorer, zweiter Start; `app/src-tauri/src/opening.rs`), ältester zuerst; danach ist die Warteschlange leer. Das Event `files-opened` (ohne Daten) meldet neue Pfade, siehe `docs/opening.md` |
 
 **Neueste Anfrage zählt:** `open_path`, `select_hdu` und `render_view` tragen `epoch` (je Seitenladen eindeutig, das Fenster nimmt `Date.now()`)
 und `requestId` (zählt je Art von Anfrage innerhalb der Epoche hoch). Ist beim Start oder vor dem Einsetzen schon eine neuere Anfrage

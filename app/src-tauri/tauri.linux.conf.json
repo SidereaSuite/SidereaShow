@@ -1,0 +1,42 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "fileAssociations": [
+      {
+        "ext": ["fit", "fits", "fts", "fz"],
+        "name": "FITS image",
+        "description": "FITS image",
+        "mimeType": "image/fits"
+      },
+      {
+        "ext": ["fits"],
+        "name": "FITS image (application/fits)",
+        "description": "FITS image",
+        "mimeType": "application/fits"
+      },
+      {
+        "ext": ["xisf"],
+        "name": "XISF image",
+        "description": "XISF image",
+        "mimeType": "application/x-xisf"
+      }
+    ],
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/share/mime/packages/siderea-show.xml": "linux/siderea-show-mime.xml"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/share/mime/packages/siderea-show.xml": "linux/siderea-show-mime.xml"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/mime/packages/siderea-show.xml": "linux/siderea-show-mime.xml"
+        }
+      }
+    }
+  }
+}

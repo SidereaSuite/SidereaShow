@@ -1,6 +1,6 @@
 import { createApp } from "vue";
 import App from "./App.vue";
-import { openDroppedFiles, openQueuedFiles } from "./openFromOutside";
+import { openDroppedFiles, watchOpenedFiles } from "./openFromOutside";
 import { loadSettings } from "./state";
 import { followSystemTheme } from "./theme";
 import "./styles/tokens.css";
@@ -12,7 +12,7 @@ async function start(): Promise<void> {
   await loadSettings();
   createApp(App).mount("#app");
   openDroppedFiles();
-  void openQueuedFiles();
+  void watchOpenedFiles();
 }
 
 void start();

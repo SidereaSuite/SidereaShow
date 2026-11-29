@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "fileAssociations": [
+      {
+        "ext": ["fit", "fits", "fts", "fz"],
+        "name": "FITS image",
+        "description": "FITS image",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["xisf"],
+        "name": "XISF image",
+        "description": "XISF image",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ]
+  }
+}
