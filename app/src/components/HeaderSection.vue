@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { cardText, dropIndex, layoutHeader, valueText, type Entry } from "../logic/header";
-import { movePin, shiftPin, state, togglePin } from "../state";
+import { clipboardFailed, movePin, shiftPin, state, togglePin } from "../state";
 import HeaderRow from "./HeaderRow.vue";
 
 // The body of the Header section (docs/design.md, "Abschnitt Header"): a filter field and the groups Pinned, Derived, all cards of the
@@ -42,12 +42,10 @@ const active = ref<string | null>(null);
 /** The id of every row in the order of the panel, so the row Tab reaches always exists. */
 const rowIds = computed(() => {
   const l = layout.value;
-  const ids: string[] = [];
-  l.pinned.forEach((_, i) => ids.push(`p${i}`));
-  l.derived.forEach((_, i) => ids.push(`d${i}`));
-  l.items.forEach((item, i) => item.kind === "card" && ids.push(`c${i}`));
-  if (isOpen("xisf")) l.xisf.forEach((_, i) => ids.push(`x${i}`));
-  if (isOpen("compression")) l.compression.forEach((_, i) => ids.push(`z${i}`));
+  const ids = [...l.pinned, ...l.derived].map((e) => e.id);
+  for (const item of l.items) if (item.kind === "card") ids.push(item.entry.id);
+  if (isOpen("xisf")) ids.push(...l.xisf.map((e) => e.id));
+  if (isOpen("compression")) ids.push(...l.compression.map((e) => e.id));
   return ids;
 });
 const tabbable = computed(() => (active.value && rowIds.value.includes(active.value) ? active.value : (rowIds.value[0] ?? null)));
@@ -61,41 +59,33 @@ function onFocusIn(event: FocusEvent): void {
   if (row?.dataset.rid) active.value = row.dataset.rid;
 }
 
-/** The entry of a row by its id (`p0`, `d1`, `c7`, ...). */
-function entryOf(rid: string): Entry | null {
-  const l = layout.value;
-  const index = Number(rid.slice(1));
-  switch (rid[0]) {
-    case "p":
-      return l.pinned[index] ?? null;
-    case "d":
-      return l.derived[index] ?? null;
-    case "c": {
-      const item = l.items[index];
-      return item?.kind === "card" ? item.entry : null;
-    }
-    case "x":
-      return l.xisf[index] ?? null;
-    case "z":
-      return l.compression[index] ?? null;
-    default:
-      return null;
-  }
+/** Said by the screen reader after a pin moved (a polite live region; the text is reset first so the same sentence can come twice). */
+const announcement = ref("");
+async function announce(text: string): Promise<void> {
+  announcement.value = "";
+  await nextTick();
+  announcement.value = text;
 }
 
 function onKeydown(event: KeyboardEvent): void {
   const row = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-row]") : null;
   if (!row || event.target !== row) return;
+  // A fold button works as a button: Enter and Space click it.
+  if (row.tagName === "BUTTON" && (event.key === "Enter" || event.key === " ")) return;
   const all = rows();
   const at = all.indexOf(row);
   const rid = row.dataset.rid ?? "";
-  const entry = entryOf(rid);
+  const entry = layout.value.byId.get(rid) ?? null;
   if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
-    // Alt+↑/↓ puts a pinned row one place up or down; the focus stays on it.
-    if (rid[0] === "p" && entry?.pinKey) {
+    // Alt+↑/↓ puts a pinned row one place up or down among the visible pins; the focus stays on it.
+    if (rid.startsWith("p:") && entry?.pinKey) {
       const key = entry.pinKey;
-      shiftPin(key, event.key === "ArrowUp" ? -1 : 1);
-      void nextTick(() => list.value?.querySelector<HTMLElement>(`[data-rid^="p"][data-pin-key="${CSS.escape(key)}"]`)?.focus());
+      shiftPin(key, event.key === "ArrowUp" ? -1 : 1, layout.value.pinned.map((e) => e.pinKey ?? ""));
+      void nextTick(() => {
+        list.value?.querySelector<HTMLElement>(`[data-rid="${CSS.escape(rid)}"]`)?.focus();
+        const place = layout.value.pinned.findIndex((e) => e.pinKey === key) + 1;
+        void announce(`${entry.label} moved to position ${place} of ${layout.value.pinned.length}`);
+      });
     }
   } else if (event.key === "ArrowDown") all[at + 1]?.focus();
   else if (event.key === "ArrowUp") all[at - 1]?.focus();
@@ -116,16 +106,18 @@ function onKeydown(event: KeyboardEvent): void {
 
 /** A drag of a pinned row: from its place in the pins to the place before which it lands (in the visible rows). */
 const drag = ref<{ from: number; before: number } | null>(null);
-let press: { index: number; y: number } | null = null;
+let press: { index: number; y: number; target: HTMLElement; pointerId: number } | null = null;
 
 function onPinnedDown(event: PointerEvent, index: number): void {
   if (event.button !== 0 || (event.target as HTMLElement).closest(".star")) return;
-  press = { index, y: event.clientY };
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  const target = event.currentTarget as HTMLElement;
+  press = { index, y: event.clientY, target, pointerId: event.pointerId };
+  target.setPointerCapture(event.pointerId);
+  window.addEventListener("keydown", onDragKey, true);
 }
 
 function pinnedBoxes(): { top: number; bottom: number }[] {
-  return Array.from(list.value?.querySelectorAll<HTMLElement>('[data-rid^="p"]') ?? []).map((row) => row.getBoundingClientRect());
+  return Array.from(list.value?.querySelectorAll<HTMLElement>('[data-rid^="p:"]') ?? []).map((row) => row.getBoundingClientRect());
 }
 
 function onPinnedMove(event: PointerEvent): void {
@@ -133,12 +125,24 @@ function onPinnedMove(event: PointerEvent): void {
   drag.value = { from: press.index, before: dropIndex(pinnedBoxes(), event.clientY) };
 }
 
-function onPinnedUp(event: PointerEvent): void {
-  const target = event.currentTarget as HTMLElement;
-  if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
-  const moved = drag.value;
+/** Ends the gesture without changing anything: Escape, a cancelled pointer (focus lost, a system gesture), the panel going away. */
+function abortDrag(): void {
+  if (press?.target.hasPointerCapture(press.pointerId)) press.target.releasePointerCapture(press.pointerId);
   press = null;
   drag.value = null;
+  window.removeEventListener("keydown", onDragKey, true);
+}
+
+function onDragKey(event: KeyboardEvent): void {
+  if (event.key === "Escape") {
+    event.stopPropagation();
+    abortDrag();
+  }
+}
+
+function onPinnedUp(): void {
+  const moved = drag.value;
+  abortDrag();
   if (!moved) return;
   // The rows on screen may be fewer than the pins (a filter): both ends are looked up by key.
   const visible = layout.value.pinned;
@@ -176,7 +180,8 @@ async function copy(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
-    // The clipboard can be refused (no focus, no permission); there is nothing useful to say about it.
+    // The clipboard can be refused (no focus, no permission) or missing: say so in the status bar, the menu is gone already.
+    clipboardFailed();
   }
 }
 
@@ -209,7 +214,10 @@ function removeMenuListeners(): void {
   window.removeEventListener("resize", closeNow);
   window.removeEventListener("scroll", closeNow, true);
 }
-onBeforeUnmount(removeMenuListeners);
+onBeforeUnmount(() => {
+  removeMenuListeners();
+  abortDrag();
+});
 
 const menuCard = computed(() => menu.value?.entry.card ?? null);
 </script>
@@ -224,89 +232,96 @@ const menuCard = computed(() => menu.value?.entry.card ?? null);
     <p v-else-if="!state.header" class="note">The header is not available.</p>
     <p v-else-if="!hasRows" class="note">No keyword matches.</p>
 
-    <div v-if="state.doc && hasRows" ref="list" class="list" role="list" aria-label="Header" @focusin="onFocusIn" @keydown="onKeydown">
+    <div v-if="state.doc && hasRows" ref="list" class="list" role="group" aria-label="Header" @focusin="onFocusIn" @keydown="onKeydown">
       <template v-if="layout.pinned.length">
-        <div class="grp">Pinned</div>
-        <HeaderRow
-          v-for="(entry, i) in layout.pinned"
-          :key="entry.pinKey ?? i"
-          :entry="entry"
-          :pinned="true"
-          :tab="tabbable === `p${i}`"
-          draggable
-          :dragging="drag?.from === i"
-          :drop-edge="dropEdge(i)"
-          :data-rid="`p${i}`"
-          :data-pin-key="entry.pinKey"
-          @toggle="entry.pinKey && togglePin(entry.pinKey)"
-          @menu="(x, y) => openMenu(entry, x, y)"
-          @pointerdown="onPinnedDown($event, i)"
-          @pointermove="onPinnedMove"
-          @pointerup="onPinnedUp"
-          @pointercancel="onPinnedUp"
-        />
+        <div id="hdr-pinned" class="grp">Pinned</div>
+        <div role="list" aria-labelledby="hdr-pinned" aria-description="Enter pins or unpins a row. Alt plus arrow up or down moves a pinned row.">
+          <HeaderRow
+            v-for="(entry, i) in layout.pinned"
+            :key="entry.id"
+            :entry="entry"
+            :pinned="true"
+            :tab="tabbable === entry.id"
+            draggable
+            :dragging="drag?.from === i"
+            :drop-edge="dropEdge(i)"
+            :data-rid="entry.id"
+            @toggle="entry.pinKey && togglePin(entry.pinKey)"
+            @menu="(x, y) => openMenu(entry, x, y)"
+            @pointerdown="onPinnedDown($event, i)"
+            @pointermove="onPinnedMove"
+            @pointerup="onPinnedUp"
+            @pointercancel="abortDrag"
+          />
+        </div>
       </template>
 
       <template v-if="layout.derived.length">
-        <div class="grp">Derived</div>
-        <HeaderRow
-          v-for="(entry, i) in layout.derived"
-          :key="entry.pinKey ?? i"
-          :entry="entry"
-          :pinned="isPinned(entry)"
-          :tab="tabbable === `d${i}`"
-          :data-rid="`d${i}`"
-          @toggle="entry.pinKey && togglePin(entry.pinKey)"
-          @menu="(x, y) => openMenu(entry, x, y)"
-        />
+        <div id="hdr-derived" class="grp">Derived</div>
+        <div role="list" aria-labelledby="hdr-derived">
+          <HeaderRow
+            v-for="entry in layout.derived"
+            :key="entry.id"
+            :entry="entry"
+            :pinned="isPinned(entry)"
+            :tab="tabbable === entry.id"
+            :data-rid="entry.id"
+            @toggle="entry.pinKey && togglePin(entry.pinKey)"
+            @menu="(x, y) => openMenu(entry, x, y)"
+          />
+        </div>
       </template>
 
       <template v-if="layout.items.length">
-        <div class="grp">{{ mainTitle }}</div>
-        <template v-for="(item, i) in layout.items" :key="i">
-          <HeaderRow
-            v-if="item.kind === 'card'"
-            :entry="item.entry"
-            :pinned="isPinned(item.entry)"
-            :tab="tabbable === `c${i}`"
-            :data-rid="`c${i}`"
-            @toggle="item.entry.pinKey && togglePin(item.entry.pinKey)"
-            @menu="(x, y) => openMenu(item.entry, x, y)"
-          />
-          <template v-else>
-            <button class="fold" :aria-expanded="isOpen(item.key)" @click="fold(item.key)">
-              <span class="chev" aria-hidden="true">{{ isOpen(item.key) ? "▾" : "▸" }}</span>
-              <span class="k mono">{{ item.key }}</span>
-              <span class="count">{{ item.total }} {{ item.total === 1 ? "line" : "lines" }}</span>
-            </button>
-            <div v-if="isOpen(item.key)" class="lines">
-              <p v-for="(line, n) in item.entries" :key="n" class="line mono" @contextmenu.prevent="openMenu(line, $event.clientX, $event.clientY)">{{ line.value }}</p>
+        <div id="hdr-cards" class="grp">{{ mainTitle }}</div>
+        <div role="list" aria-labelledby="hdr-cards">
+          <template v-for="item in layout.items" :key="item.kind === 'card' ? item.entry.id : `lines:${item.key}`">
+            <HeaderRow
+              v-if="item.kind === 'card'"
+              :entry="item.entry"
+              :pinned="isPinned(item.entry)"
+              :tab="tabbable === item.entry.id"
+              :data-rid="item.entry.id"
+              @toggle="item.entry.pinKey && togglePin(item.entry.pinKey)"
+              @menu="(x, y) => openMenu(item.entry, x, y)"
+            />
+            <div v-else role="listitem">
+              <button class="fold" data-row :aria-expanded="isOpen(item.key)" @click="fold(item.key)">
+                <span class="chev" aria-hidden="true">{{ isOpen(item.key) ? "▾" : "▸" }}</span>
+                <span class="k mono">{{ item.key }}</span>
+                <span class="count">{{ item.total }} {{ item.total === 1 ? "line" : "lines" }}</span>
+              </button>
+              <div v-if="isOpen(item.key)" class="lines">
+                <p v-for="(line, n) in item.entries" :key="n" class="line mono" @contextmenu.prevent="openMenu(line, $event.clientX, $event.clientY)">{{ line.value }}</p>
+              </div>
             </div>
           </template>
-        </template>
+        </div>
       </template>
 
-      <template v-for="group in [{ id: 'xisf', title: 'XISF properties', prefix: 'x', entries: layout.xisf }, { id: 'compression', title: 'FITS compression', prefix: 'z', entries: layout.compression }]" :key="group.id">
+      <template v-for="group in [{ id: 'xisf', title: 'XISF properties', entries: layout.xisf }, { id: 'compression', title: 'FITS compression', entries: layout.compression }]" :key="group.id">
         <template v-if="group.entries.length">
-          <button class="grp fold-grp" :aria-expanded="isOpen(group.id)" @click="fold(group.id)">
+          <button class="grp fold-grp" data-row :aria-expanded="isOpen(group.id)" @click="fold(group.id)">
             <span class="chev" aria-hidden="true">{{ isOpen(group.id) ? "▾" : "▸" }}</span>
             {{ group.title }} · {{ group.entries.length }}
           </button>
-          <template v-if="isOpen(group.id)">
+          <div v-if="isOpen(group.id)" role="list" :aria-label="group.title">
             <HeaderRow
-              v-for="(entry, i) in group.entries"
-              :key="i"
+              v-for="entry in group.entries"
+              :key="entry.id"
               :entry="entry"
               :pinned="isPinned(entry)"
-              :tab="tabbable === `${group.prefix}${i}`"
-              :data-rid="`${group.prefix}${i}`"
+              :tab="tabbable === entry.id"
+              :data-rid="entry.id"
               @toggle="entry.pinKey && togglePin(entry.pinKey)"
               @menu="(x, y) => openMenu(entry, x, y)"
             />
-          </template>
+          </div>
         </template>
       </template>
     </div>
+
+    <div class="sr-only" role="status" aria-live="polite">{{ announcement }}</div>
 
     <div v-if="menu" ref="menuBox" class="menu" role="menu" aria-label="Copy" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @keydown="onMenuKeydown" @contextmenu.prevent>
       <button role="menuitem" :disabled="menu.entry.missing" @click="copy(valueText(menu.entry))">Copy value</button>
@@ -412,6 +427,15 @@ const menuCard = computed(() => menu.value?.entry.card ?? null);
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
+}
+/* Read by screen readers only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .menu {
   position: fixed;

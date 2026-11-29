@@ -141,7 +141,7 @@ Reihenfolge, in der der Nutzer sie macht.
 Die Karten des angezeigten Bildes (seiner HDU) in Dateireihenfolge und die daraus berechneten Werte. Es wird nichts dekodiert, die Antwort ist billig;
 das Fenster fragt nach jedem eingesetzten Bild (Datei, HDU, Ebene) neu. `HeaderDto`:
 
-- `hdu`: `{ index, name }` (`PRIMARY`, `EXTNAME`, bei XISF die Bild-Id).
+- `path`, `hdu`: Datei und HDU, zu der der Header gehört (`{ index, name }`: `PRIMARY`, `EXTNAME`, bei XISF die Bild-Id). Das Backend antwortet für das Bild, das es gerade hält; das Fenster verwirft eine Antwort, deren `path` und `hdu.index` nicht zum angezeigten Bild passen (das neuere Bild fragt selbst).
 - `cards`: `{ key, value, kind, comment, source }`. `value` ist immer Text: FITS-Schreibweise für Zahlen (`300.0`, `1e-7`), `T`/`F` für Wahrheitswerte,
   Text ohne Anführungszeichen. `kind`: `text`, `int`, `float`, `bool`, `empty`. `source`: `fits`, `fitsCompression` (Z-Karten kachelkomprimierter Bilder),
   `xisfProperty`, `exif`, `file`. `COMMENT` und `HISTORY` kommen als einzelne Zeilen, das Fenster faltet sie.
@@ -150,17 +150,17 @@ das Fenster fragt nach jedem eingesetzten Bild (Datei, HDU, Ebene) neu. `HeaderD
 
 | `key` | Wert | Formel / Quellen |
 |---|---|---|
-| `Pixel scale` | `1.41″/px` | 206,265 × Pixelgröße [µm] × `XBINNING` / Brennweite [mm]; Pixelgröße `XPIXSZ`, `PIXSIZE1`, `XPIXELSZ` oder XISF `Instrument:Sensor:XPixelSize`; Brennweite `FOCALLEN`, `FOCAL` oder XISF `Instrument:Telescope:FocalLength` (**Meter**, wird ×1000 genommen); ohne `XBINNING` gilt 1 |
+| `Pixel scale` | `1.41″/px` | 206,265 × Pixelgröße [µm] / Brennweite [mm]. **`XPIXSZ` (und `XPIXELSZ`) ist die Pixelgröße nach dem Binning** (MaxIm DL, N.I.N.A.), das Binning wird nicht noch einmal angewendet. Eine **unbinnte** Größe (`PIXSIZE1`, XISF `Instrument:Sensor:XPixelSize`) wird mit dem Binning (`XBINNING`, XISF `Instrument:Sensor:XBinning`; ohne Angabe 1) multipliziert und nennt es in Formel und Quellen. Brennweite `FOCALLEN`, `FOCAL` oder XISF `Instrument:Telescope:FocalLength` (**Meter**, wird ×1000 genommen). Der Tooltip nennt die Regel |
 | `Field of view` | `146.8′ × 98.1′` | Pixel scale × Bildbreite bzw. -höhe / 60 (Größe aus der HDU), dieselben Quellen |
 | `Total exposure` | `1h 40m 00s` | `EXPTIME` (sonst `EXPOSURE`) × `NCOMBINE` (sonst `STACKCNT`, sonst 1); bis 60 s als `45 s`, darüber `5m 00s` bzw. `1h 02m 05s` |
-| `RA / Dec` | `00h 42m 44s  +41° 16′ 07″` | `RA`/`DEC` (Grad, auch als Text), sonst `OBJCTRA`/`OBJCTDEC` (sexagesimal, RA in Stunden), sonst `CRVAL1`/`CRVAL2` (nur bei `CTYPE1` `RA…` oder ohne `CTYPE1`); RA 0…360, Dec ±90, sonst fehlt der Wert; Minuszeichen U+2212 |
-| `Local time` | ISO-Zeit in UTC | `DATE-OBS` (oder XISF `Observation:Time:Start`), nur mit Datum **und** Uhrzeit ohne Zeitzone |
+| `RA / Dec` | `00h 42m 44s  +41° 16′ 07″` | `RA`/`DEC` (Grad, auch als Text), sonst `OBJCTRA`/`OBJCTDEC` (sexagesimal, RA in Stunden), sonst `CRVAL1`/`CRVAL2` (nur bei `CTYPE1` `RA…` oder ohne `CTYPE1`); RA 0…360, Dec ±90, sonst fehlt der Wert; Minuszeichen U+2212 (auch U+2212 oder ein Halbgeviertstrich im Text zählt als Minus; Text mit anderen Buchstaben als `h m s d` ist kein Winkel). Eine einzelne Zahl in `OBJCTRA` sind Stunden, in `RA` Grad |
+| `Local time` | ISO-Zeit in UTC | `DATE-OBS` (oder XISF `Observation:Time:Start`), nur mit Datum **und** Uhrzeit ohne Zeitzone; ein reines Datum in `DATE-OBS` wird mit `TIME-OBS` ergänzt. Tage werden gegen die Monatslänge geprüft (Schaltjahr), die Schaltsekunde 60 gilt nicht |
 
   `kind` ist `text` oder `utc`. Bei `utc` ist `value` eine UTC-Zeit (`2026-11-21T22:41:07.512Z`): das Backend kennt die Zeitzone des Rechners nicht (keine Datumsbibliothek
   im Kern), das Fenster macht daraus mit `Intl` die lokale Zeit `2026-11-21 23:41` (`app/src/logic/localTime.ts`).
 
 **Anheften:** `SettingsDto.pinned` hält die Schlüssel in Anheft-Reihenfolge, global (nicht je Datei). Berechnete Werte stehen als `derived:<key>` darin
-(`derived:Pixel scale`). Ein Schlüssel, den die offene Datei nicht hat, bleibt angeheftet; das Panel zeigt ihn gedimmt mit „—“, die Info-Zeile lässt ihn aus.
+(`derived:Pixel scale`); doppelte Einträge einer von Hand bearbeiteten Datei entfernt das Fenster beim Laden. Ein Schlüssel, den die offene Datei nicht hat, bleibt angeheftet; das Panel zeigt ihn gedimmt mit „—“, die Info-Zeile lässt ihn aus.
 `infoLine` schaltet die Info-Zeile im Bild (Taste `I`, Mac: View > Info Line). Beides schreibt das Fenster mit `set_settings`.
 
 ### `get_histogram`

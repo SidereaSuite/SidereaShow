@@ -132,6 +132,8 @@ export interface DerivedDto {
 
 /** The header of the image on screen: the HDU, all its cards in file order and the derived values. */
 export interface HeaderDto {
+  /** The file and HDU the header is of: an answer that is not for the image on screen is dropped. */
+  path: string;
   hdu: { index: number; name: string };
   cards: CardDto[];
   derived: DerivedDto[];

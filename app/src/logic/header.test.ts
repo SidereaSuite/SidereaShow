@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { CardDto, DerivedDto, HeaderDto } from "../types";
-import { cardText, derivedEntry, derivedPin, dropIndex, findEntry, layoutHeader, matches, missingEntry, movePinned, pinLabel, shiftPinned, togglePinned } from "./header";
+import { cardText, derivedEntry, derivedPin, dropIndex, findEntry, layoutHeader, matches, missingEntry, movePinned, pinLabel, shiftPinned, togglePinned, uniquePins } from "./header";
 
 const card = (key: string, value: string, comment: string | null = null, kind: CardDto["kind"] = "text", source: CardDto["source"] = "fits"): CardDto => ({ key, value, kind, comment, source });
 
 const scale: DerivedDto = { key: "Pixel scale", value: "1.41″/px", kind: "text", formula: "206.265 × XPIXSZ × XBINNING / FOCALLEN", sources: ["XPIXSZ", "XBINNING", "FOCALLEN"] };
 
 const header: HeaderDto = {
+  path: "/data/m31.fits",
   hdu: { index: 0, name: "PRIMARY" },
   cards: [
     card("SIMPLE", "T", "conforms to FITS standard", "bool"),
@@ -73,6 +74,27 @@ describe("layoutHeader", () => {
   });
 });
 
+describe("row ids", () => {
+  const dup: HeaderDto = {
+    ...header,
+    cards: [card("A", "1"), card("DATE", "x"), card("B", "2"), card("DATE", "y"), card("Instrument:Camera:Name", "ASI", null, "text", "xisfProperty")],
+  };
+
+  it("names every row by key and occurrence, so a filter does not change them", () => {
+    const all = layoutHeader(dup, ["B"], "");
+    const ids = all.items.map((i) => (i.kind === "card" ? i.entry.id : ""));
+    expect(ids).toEqual(["c:A#0", "c:DATE#0", "c:B#0", "c:DATE#1"]);
+    expect(all.pinned[0]?.id).toBe("p:B");
+    expect(all.derived[0]?.id).toBe("d:Pixel scale");
+    expect(all.xisf[0]?.id).toBe("x:Instrument:Camera:Name#0");
+    // Filtering for the second DATE leaves it with the id it had before.
+    const some = layoutHeader(dup, [], "y");
+    expect(some.items.map((i) => (i.kind === "card" ? i.entry.id : ""))).toEqual(["c:DATE#1"]);
+    expect(some.byId.get("c:DATE#1")?.value).toBe("y");
+    expect(all.byId.get("p:B")?.pinKey).toBe("B");
+  });
+});
+
 describe("entries", () => {
   it("finds a pinned keyword or derived value and nothing for COMMENT and HISTORY", () => {
     expect(findEntry(header, "OBJECT")?.value).toBe("M 31");
@@ -124,6 +146,19 @@ describe("pins", () => {
     expect(shiftPinned(["A", "B", "C"], "A", -1)).toEqual(["A", "B", "C"]);
     expect(shiftPinned(["A", "B", "C"], "C", 1)).toEqual(["A", "B", "C"]);
     expect(shiftPinned(["A", "B", "C"], "X", 1)).toEqual(["A", "B", "C"]);
+  });
+
+  it("shifts a pin among the visible pins only, hopping over the ones a filter hides", () => {
+    // B is hidden: A moves down past it, next to C.
+    expect(shiftPinned(["A", "B", "C"], "A", 1, ["A", "C"])).toEqual(["B", "C", "A"]);
+    expect(shiftPinned(["A", "B", "C"], "C", -1, ["A", "C"])).toEqual(["C", "A", "B"]);
+    expect(shiftPinned(["A", "B", "C"], "A", -1, ["A", "C"])).toEqual(["A", "B", "C"]);
+    expect(shiftPinned(["A", "B", "C"], "B", 1, ["A", "C"])).toEqual(["A", "B", "C"]);
+  });
+
+  it("drops repeats from the pins and keeps the first place", () => {
+    expect(uniquePins(["A", "B", "A", "C", "B"])).toEqual(["A", "B", "C"]);
+    expect(uniquePins([])).toEqual([]);
   });
 
   it("drops a dragged row before the first row whose middle is below the pointer", () => {

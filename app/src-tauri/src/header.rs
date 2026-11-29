@@ -1,5 +1,7 @@
 //! The `get_header` answer: the cards of the image on screen and the values worked out from them (`docs/ipc.md`).
 
+use std::path::Path;
+
 use serde::Serialize;
 use show_io::{CardSource, Derived, Hdu, HeaderCard, Value, derive};
 
@@ -40,15 +42,18 @@ pub struct DerivedDto {
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HeaderDto {
+    /// The file this header is of, with the HDU: the window drops an answer that is not for the image on its screen.
+    pub path: String,
     pub hdu: HeaderHduDto,
     pub cards: Vec<CardDto>,
     pub derived: Vec<DerivedDto>,
 }
 
 /// The header of one image HDU: every card in file order, and what `show_io::derive` works out from them.
-pub fn header_dto(hdu: &Hdu) -> HeaderDto {
+pub fn header_dto(path: &Path, hdu: &Hdu) -> HeaderDto {
     let (width, height) = hdu.info.as_ref().map_or((0, 0), |i| (i.width, i.height));
     HeaderDto {
+        path: path.to_string_lossy().into_owned(),
         hdu: HeaderHduDto {
             index: hdu.index,
             name: hdu.name.clone(),
@@ -145,35 +150,38 @@ mod tests {
 
     #[test]
     fn cards_keep_their_order_and_come_as_text_with_a_kind() {
-        let dto = header_dto(&hdu(vec![
-            card(
-                "SIMPLE",
-                Value::Bool(true),
-                Some("conforms"),
-                CardSource::Fits,
-            ),
-            card("NAXIS1", Value::Int(6248), None, CardSource::Fits),
-            card(
-                "EXPTIME",
-                Value::Float(300.0),
-                Some("[s]"),
-                CardSource::Fits,
-            ),
-            card("OBJECT", Value::Text("M 31".into()), None, CardSource::Fits),
-            card("PEDESTAL", Value::Empty, None, CardSource::Fits),
-            card(
-                "ZCMPTYPE",
-                Value::Text("RICE_1".into()),
-                None,
-                CardSource::FitsCompression,
-            ),
-            card(
-                "Instrument:Camera:Name",
-                Value::Text("ASI".into()),
-                None,
-                CardSource::XisfProperty,
-            ),
-        ]));
+        let dto = header_dto(
+            Path::new("/data/m31.fits"),
+            &hdu(vec![
+                card(
+                    "SIMPLE",
+                    Value::Bool(true),
+                    Some("conforms"),
+                    CardSource::Fits,
+                ),
+                card("NAXIS1", Value::Int(6248), None, CardSource::Fits),
+                card(
+                    "EXPTIME",
+                    Value::Float(300.0),
+                    Some("[s]"),
+                    CardSource::Fits,
+                ),
+                card("OBJECT", Value::Text("M 31".into()), None, CardSource::Fits),
+                card("PEDESTAL", Value::Empty, None, CardSource::Fits),
+                card(
+                    "ZCMPTYPE",
+                    Value::Text("RICE_1".into()),
+                    None,
+                    CardSource::FitsCompression,
+                ),
+                card(
+                    "Instrument:Camera:Name",
+                    Value::Text("ASI".into()),
+                    None,
+                    CardSource::XisfProperty,
+                ),
+            ]),
+        );
         let shape: Vec<_> = dto
             .cards
             .iter()
@@ -194,17 +202,17 @@ mod tests {
         assert_eq!(dto.cards[0].comment.as_deref(), Some("conforms"));
         assert_eq!(dto.cards[1].comment, None);
         assert_eq!((dto.hdu.index, dto.hdu.name.as_str()), (0, "PRIMARY"));
+        // The window checks these two against the image it shows before it takes the header.
+        assert_eq!(dto.path, "/data/m31.fits");
     }
 
     #[test]
     fn floats_read_like_a_fits_header_not_like_rust() {
         let value = |f: f64| {
-            header_dto(&hdu(vec![card(
-                "K",
-                Value::Float(f),
-                None,
-                CardSource::Fits,
-            )]))
+            header_dto(
+                Path::new("/data/m31.fits"),
+                &hdu(vec![card("K", Value::Float(f), None, CardSource::Fits)]),
+            )
             .cards[0]
                 .value
                 .clone()
@@ -219,17 +227,20 @@ mod tests {
 
     #[test]
     fn the_derived_values_follow_the_cards_and_the_image_size() {
-        let dto = header_dto(&hdu(vec![
-            card("XPIXSZ", Value::Float(3.76), None, CardSource::Fits),
-            card("XBINNING", Value::Int(1), None, CardSource::Fits),
-            card("FOCALLEN", Value::Float(550.0), None, CardSource::Fits),
-            card(
-                "DATE-OBS",
-                Value::Text("2026-11-21T22:41:07.512".into()),
-                None,
-                CardSource::Fits,
-            ),
-        ]));
+        let dto = header_dto(
+            Path::new("/data/m31.fits"),
+            &hdu(vec![
+                card("XPIXSZ", Value::Float(3.76), None, CardSource::Fits),
+                card("XBINNING", Value::Int(1), None, CardSource::Fits),
+                card("FOCALLEN", Value::Float(550.0), None, CardSource::Fits),
+                card(
+                    "DATE-OBS",
+                    Value::Text("2026-11-21T22:41:07.512".into()),
+                    None,
+                    CardSource::Fits,
+                ),
+            ]),
+        );
         let keys: Vec<_> = dto.derived.iter().map(|d| (d.key, d.kind)).collect();
         assert_eq!(
             keys,
@@ -240,22 +251,25 @@ mod tests {
             ]
         );
         assert_eq!(dto.derived[0].value, "1.41\u{2033}/px");
-        assert_eq!(dto.derived[0].sources, ["XPIXSZ", "XBINNING", "FOCALLEN"]);
+        assert_eq!(dto.derived[0].sources, ["XPIXSZ", "FOCALLEN"]);
         assert_eq!(dto.derived[1].value, "146.8\u{2032} \u{00d7} 98.1\u{2032}");
         assert_eq!(dto.derived[2].value, "2026-11-21T22:41:07.512Z");
     }
 
     #[test]
     fn the_json_is_camel_case() {
-        let dto = header_dto(&hdu(vec![card(
-            "OBJECT",
-            Value::Text("M 31".into()),
-            None,
-            CardSource::XisfProperty,
-        )]));
+        let dto = header_dto(
+            Path::new("/data/m31.fits"),
+            &hdu(vec![card(
+                "OBJECT",
+                Value::Text("M 31".into()),
+                None,
+                CardSource::XisfProperty,
+            )]),
+        );
         assert_eq!(
             serde_json::to_string(&dto).unwrap(),
-            r#"{"hdu":{"index":0,"name":"PRIMARY"},"cards":[{"key":"OBJECT","value":"M 31","kind":"text","comment":null,"source":"xisfProperty"}],"derived":[]}"#
+            r#"{"path":"/data/m31.fits","hdu":{"index":0,"name":"PRIMARY"},"cards":[{"key":"OBJECT","value":"M 31","kind":"text","comment":null,"source":"xisfProperty"}],"derived":[]}"#
         );
     }
 }

@@ -20,12 +20,15 @@ pub struct Derived {
     pub utc: bool,
 }
 
-const PIXEL_SIZE_KEYS: [&str; 4] = [
-    "XPIXSZ",
-    "PIXSIZE1",
-    "XPIXELSZ",
-    "Instrument:Sensor:XPixelSize",
+/// Pixel size keys and whether the value is the size AFTER binning. `XPIXSZ` (MaxIm DL, N.I.N.A.) and `XPIXELSZ` are written with the
+/// binning applied; `PIXSIZE1` and the XISF sensor property are the physical pixel, so the binning still has to be applied.
+const PIXEL_SIZE_KEYS: [(&str, bool); 4] = [
+    ("XPIXSZ", true),
+    ("PIXSIZE1", false),
+    ("XPIXELSZ", true),
+    ("Instrument:Sensor:XPixelSize", false),
 ];
+const BINNING_KEYS: [&str; 2] = ["XBINNING", "Instrument:Sensor:XBinning"];
 const FOCAL_LENGTH_KEYS: [&str; 2] = ["FOCALLEN", "FOCAL"];
 const XISF_FOCAL_LENGTH: &str = "Instrument:Telescope:FocalLength";
 const EXPOSURE_KEYS: [&str; 2] = ["EXPTIME", "EXPOSURE"];
@@ -99,31 +102,46 @@ impl PixelScale {
     }
 }
 
-/// 206.265 x pixel size [µm] x binning / focal length [mm], in arc seconds per pixel.
+/// 206.265 x pixel size [µm] / focal length [mm], in arc seconds per pixel. The pixel size must be the one after binning: `XPIXSZ`
+/// already is, an unbinned size (`PIXSIZE1`, XISF) is multiplied by the binning first.
 fn pixel_scale(cards: &[HeaderCard]) -> Option<PixelScale> {
-    let (size_key, size) = first_positive(cards, &PIXEL_SIZE_KEYS)?;
+    let (size_key, size, after_binning) = PIXEL_SIZE_KEYS.iter().find_map(|(key, after)| {
+        number(cards, key)
+            .filter(|n| *n > 0.0)
+            .map(|n| (*key, n, *after))
+    })?;
     // The focal length of an XISF file is stored in metres.
     let (focal_key, focal_mm) = first_positive(cards, &FOCAL_LENGTH_KEYS).or_else(|| {
         number(cards, XISF_FOCAL_LENGTH)
             .filter(|m| *m > 0.0)
             .map(|m| (XISF_FOCAL_LENGTH, m * 1000.0))
     })?;
-    let binning = number(cards, "XBINNING").filter(|b| *b >= 1.0);
-    let bin = binning.unwrap_or(1.0);
-    let arcsec = ARCSEC_PER_MICRON_PER_MM * size * bin / focal_mm;
+    let binning = if after_binning {
+        None
+    } else {
+        first_positive(cards, &BINNING_KEYS).filter(|(_, b)| *b >= 1.0)
+    };
+    let arcsec = ARCSEC_PER_MICRON_PER_MM * size * binning.map_or(1.0, |(_, b)| b) / focal_mm;
     if !arcsec.is_finite() || arcsec <= 0.0 {
         return None;
     }
     let mut sources = vec![size_key.to_owned()];
     let mut formula = format!("206.265 \u{00d7} {size_key}");
-    if binning.is_some() {
-        sources.push("XBINNING".to_owned());
-        formula.push_str(" \u{00d7} XBINNING");
+    if let Some((binning_key, _)) = binning {
+        sources.push(binning_key.to_owned());
+        formula.push_str(&format!(" \u{00d7} {binning_key}"));
     }
     sources.push(focal_key.to_owned());
     formula.push_str(&format!(" / {focal_key}"));
+    let mut notes = Vec::new();
+    if after_binning {
+        notes.push(format!("{size_key} is the pixel size after binning"));
+    }
     if focal_key == XISF_FOCAL_LENGTH {
-        formula.push_str(" (metres \u{2192} mm)");
+        notes.push("metres \u{2192} mm".to_owned());
+    }
+    if !notes.is_empty() {
+        formula.push_str(&format!(" ({})", notes.join("; ")));
     }
     Some(PixelScale {
         arcsec,
@@ -231,7 +249,17 @@ fn angle(cards: &[HeaderCard], key: &str, hours: bool, sexagesimal: bool) -> Opt
 
 /// `00 42 44.3`, `-12:30:00`, `12h30m00s`, `+41 16 07` as a signed number of hours or degrees.
 fn parse_sexagesimal(s: &str) -> Option<f64> {
-    let negative = s.trim_start().starts_with('-');
+    // Only digits, a decimal point, separators and the unit letters of `12h30m00s` / `+41d16m07s` are an angle; anything else
+    // (an exponent, a compass letter) is not squeezed into numbers.
+    if !s.chars().all(|c| {
+        c.is_ascii_digit()
+            || c.is_whitespace()
+            || ".:+-\u{2212}\u{2013}hmsdHMSD\u{00b0}\u{2032}\u{2033}'\"".contains(c)
+    }) {
+        return None;
+    }
+    // A Unicode minus or an en dash is a minus too: reading it as a plus would flip the declination.
+    let negative = s.trim_start().starts_with(['-', '\u{2212}', '\u{2013}']);
     let cleaned: String = s
         .chars()
         .map(|c| {
@@ -281,15 +309,42 @@ fn format_coordinates(ra_deg: f64, dec_deg: f64) -> String {
 /// time zone is written, in which case the value is left alone (absent) rather than guessed.
 fn start_time(cards: &[HeaderCard]) -> Option<Derived> {
     TIME_KEYS.iter().find_map(|key| {
-        let iso = utc_iso(text(cards, key)?)?;
+        let stamp = text(cards, key)?;
+        let (iso, sources) = match utc_iso(stamp) {
+            Some(iso) => (iso, vec![(*key).to_owned()]),
+            // Old FITS files keep the date in DATE-OBS and the time of day in TIME-OBS.
+            None if *key == "DATE-OBS" && !stamp.contains(['T', ' ']) => {
+                let time = text(cards, "TIME-OBS")?;
+                (
+                    utc_iso(&format!("{stamp}T{time}"))?,
+                    vec![(*key).to_owned(), "TIME-OBS".to_owned()],
+                )
+            }
+            None => return None,
+        };
         Some(Derived {
             key: "Local time",
             value: iso,
-            formula: format!("{key} (UTC) in the time zone of this computer"),
-            sources: vec![(*key).to_owned()],
+            formula: format!(
+                "{} (UTC) in the time zone of this computer",
+                sources.join(" + ")
+            ),
+            sources,
             utc: true,
         })
     })
+}
+
+/// Days in a month of the proleptic Gregorian calendar.
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
+            29
+        }
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 /// `2026-11-21T22:41:07.512` (also with a space, or a trailing `Z`) as `2026-11-21T22:41:07.512Z`; `None` without a time of day
@@ -318,12 +373,14 @@ fn utc_iso(s: &str) -> Option<String> {
         return None;
     }
     let num = |v: &str| v.parse::<u32>().ok();
-    let (month, day, hour, minute, second) = (num(mo)?, num(da)?, num(h)?, num(mi)?, num(secs)?);
+    let (year, month, day) = (num(y)?, num(mo)?, num(da)?);
+    let (hour, minute, second) = (num(h)?, num(mi)?, num(secs)?);
+    // A leap second (60) has no JavaScript date; the panel would show the raw text instead of a time.
     if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
+        || !(1..=days_in_month(year, month)).contains(&day)
         || hour > 23
         || minute > 59
-        || second > 60
+        || second > 59
     {
         return None;
     }
@@ -390,32 +447,68 @@ mod tests {
         let all = derive(&cards, 6248, 4176);
         let scale = find(&all, "Pixel scale").unwrap();
         assert_eq!(scale.value, "1.41\u{2033}/px");
-        assert_eq!(scale.sources, ["XPIXSZ", "XBINNING", "FOCALLEN"]);
+        // XPIXSZ is the pixel size after binning, so the binning is not applied again.
+        assert_eq!(scale.sources, ["XPIXSZ", "FOCALLEN"]);
         assert_eq!(
             scale.formula,
-            "206.265 \u{00d7} XPIXSZ \u{00d7} XBINNING / FOCALLEN"
+            "206.265 \u{00d7} XPIXSZ / FOCALLEN (XPIXSZ is the pixel size after binning)"
         );
     }
 
     #[test]
-    fn binning_scales_the_pixel_and_a_missing_binning_counts_as_one() {
+    fn xpixsz_already_includes_the_binning_and_is_not_multiplied_again() {
+        // N.I.N.A. and MaxIm DL write the binned pixel size: 3.76 µm at bin 2 is 7.52 µm.
         let binned = [
-            num("XPIXSZ", 3.76),
+            num("XPIXSZ", 7.52),
             num("XBINNING", 2.0),
             num("FOCALLEN", 550.0),
         ];
-        assert_eq!(value_of(&binned, "Pixel scale").unwrap(), "2.82\u{2033}/px");
+        let all = derive(&binned, 3124, 2088);
+        let scale = find(&all, "Pixel scale").unwrap();
+        assert_eq!(scale.value, "2.82\u{2033}/px");
+        assert_eq!(scale.sources, ["XPIXSZ", "FOCALLEN"]);
         let unbinned = [num("XPIXSZ", 3.76), num("FOCALLEN", 550.0)];
         assert_eq!(
             value_of(&unbinned, "Pixel scale").unwrap(),
             "1.41\u{2033}/px"
         );
+    }
+
+    #[test]
+    fn an_unbinned_pixel_size_is_multiplied_by_the_binning() {
+        // PIXSIZE1 and the XISF sensor property are the physical pixel.
+        let fits = [
+            num("PIXSIZE1", 3.76),
+            num("XBINNING", 2.0),
+            num("FOCAL", 550.0),
+        ];
+        let all = derive(&fits, 10, 10);
+        let scale = find(&all, "Pixel scale").unwrap();
+        assert_eq!(scale.value, "2.82\u{2033}/px");
+        assert_eq!(scale.sources, ["PIXSIZE1", "XBINNING", "FOCAL"]);
         assert_eq!(
-            find(&derive(&unbinned, 10, 10), "Pixel scale")
-                .unwrap()
-                .sources,
-            ["XPIXSZ", "FOCALLEN"]
+            scale.formula,
+            "206.265 \u{00d7} PIXSIZE1 \u{00d7} XBINNING / FOCAL"
         );
+        let xisf = [
+            num("Instrument:Sensor:XPixelSize", 3.76),
+            num("Instrument:Sensor:XBinning", 2.0),
+            num("Instrument:Telescope:FocalLength", 0.55),
+        ];
+        let all = derive(&xisf, 10, 10);
+        let scale = find(&all, "Pixel scale").unwrap();
+        assert_eq!(scale.value, "2.82\u{2033}/px");
+        assert_eq!(
+            scale.sources,
+            [
+                "Instrument:Sensor:XPixelSize",
+                "Instrument:Sensor:XBinning",
+                "Instrument:Telescope:FocalLength"
+            ]
+        );
+        // Without a binning the unbinned pixel counts once.
+        let single = [num("PIXSIZE1", 3.76), num("FOCAL", 550.0)];
+        assert_eq!(value_of(&single, "Pixel scale").unwrap(), "1.41\u{2033}/px");
     }
 
     #[test]
@@ -626,6 +719,122 @@ mod tests {
             );
         }
         assert!(value_of(&[], "Local time").is_none());
+    }
+
+    #[test]
+    fn sexagesimal_declination_keeps_its_sign_even_with_zero_degrees() {
+        let dec = |t: &str| {
+            value_of(
+                &[txt("OBJCTRA", "10 00 00"), txt("OBJCTDEC", t)],
+                "RA / Dec",
+            )
+        };
+        assert_eq!(
+            dec("-00 30 00").unwrap(),
+            "10h 00m 00s  \u{2212}00\u{00b0} 30\u{2032} 00\u{2033}"
+        );
+        assert_eq!(
+            dec("-00:00:30").unwrap(),
+            "10h 00m 00s  \u{2212}00\u{00b0} 00\u{2032} 30\u{2033}"
+        );
+        // A Unicode minus or an en dash is a minus too, never a silent plus.
+        assert_eq!(
+            dec("\u{2212}12 30 00").unwrap(),
+            "10h 00m 00s  \u{2212}12\u{00b0} 30\u{2032} 00\u{2033}"
+        );
+        assert_eq!(
+            dec("\u{2013}12 30 00").unwrap(),
+            "10h 00m 00s  \u{2212}12\u{00b0} 30\u{2032} 00\u{2033}"
+        );
+        // Text that is not an angle at all is absent instead of being squeezed into numbers.
+        assert!(dec("1.5e1").is_none());
+        assert!(dec("12 30 00 N").is_none());
+        // Unit letters are fine.
+        assert_eq!(
+            dec("+12d30m00s").unwrap(),
+            "10h 00m 00s  +12\u{00b0} 30\u{2032} 00\u{2033}"
+        );
+    }
+
+    #[test]
+    fn coordinates_round_and_carry_at_the_edges() {
+        // Rounds to zero: no minus sign on zero.
+        assert_eq!(
+            value_of(&[num("RA", 10.0), num("DEC", -0.0001)], "RA / Dec").unwrap(),
+            "00h 40m 00s  +00\u{00b0} 00\u{2032} 00\u{2033}"
+        );
+        // 41.2833222 deg is 41 deg 16' 59.96": the seconds carry into the minute.
+        assert_eq!(
+            value_of(&[num("RA", 10.0), num("DEC", 41.2833222)], "RA / Dec").unwrap(),
+            "00h 40m 00s  +41\u{00b0} 17\u{2032} 00\u{2033}"
+        );
+        assert_eq!(
+            value_of(&[num("RA", 10.0), num("DEC", 41.999999)], "RA / Dec").unwrap(),
+            "00h 40m 00s  +42\u{00b0} 00\u{2032} 00\u{2033}"
+        );
+        // 359.9999 deg rounds to 24h 00m 00s, which is 00h.
+        assert_eq!(
+            value_of(&[num("RA", 359.9999), num("DEC", 0.0)], "RA / Dec").unwrap(),
+            "00h 00m 00s  +00\u{00b0} 00\u{2032} 00\u{2033}"
+        );
+    }
+
+    #[test]
+    fn right_ascension_text_forms_are_hours_and_a_plain_number_in_ra_is_degrees() {
+        let ra = |t: &str| {
+            value_of(
+                &[txt("OBJCTRA", t), txt("OBJCTDEC", "+10 00 00")],
+                "RA / Dec",
+            )
+        };
+        assert!(ra("12h30m00s").unwrap().starts_with("12h 30m 00s"));
+        assert!(ra("13:25:27.6").unwrap().starts_with("13h 25m 28s"));
+        assert!(ra("00 42 44.3").unwrap().starts_with("00h 42m 44s"));
+        // A single number in OBJCTRA is hours (it is a sexagesimal field), a single number in RA is degrees.
+        assert!(ra("6.5").unwrap().starts_with("06h 30m 00s"));
+        let degrees = [num("RA", 97.5), num("DEC", 10.0)];
+        assert!(
+            value_of(&degrees, "RA / Dec")
+                .unwrap()
+                .starts_with("06h 30m 00s")
+        );
+        let as_text = [txt("RA", "97.5"), txt("DEC", "10.0")];
+        assert!(
+            value_of(&as_text, "RA / Dec")
+                .unwrap()
+                .starts_with("06h 30m 00s")
+        );
+        // Minutes or seconds of 60 and more are no angle.
+        assert!(ra("12 61 00").is_none());
+    }
+
+    #[test]
+    fn start_time_rejects_dates_that_do_not_exist() {
+        for bad in [
+            "2026-02-31T10:00:00",
+            "2026-04-31T10:00:00",
+            "2025-02-29T10:00:00",
+            "2026-11-21T10:00:60",
+        ] {
+            assert!(
+                value_of(&[txt("DATE-OBS", bad)], "Local time").is_none(),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            value_of(&[txt("DATE-OBS", "2024-02-29T10:00:00")], "Local time").unwrap(),
+            "2024-02-29T10:00:00Z"
+        );
+    }
+
+    #[test]
+    fn a_date_only_date_obs_is_completed_by_time_obs() {
+        let cards = [txt("DATE-OBS", "2026-11-21"), txt("TIME-OBS", "22:41:07")];
+        let all = derive(&cards, 10, 10);
+        let t = find(&all, "Local time").unwrap();
+        assert_eq!(t.value, "2026-11-21T22:41:07Z");
+        assert_eq!(t.sources, ["DATE-OBS", "TIME-OBS"]);
+        assert!(value_of(&[txt("DATE-OBS", "2026-11-21")], "Local time").is_none());
     }
 
     #[test]

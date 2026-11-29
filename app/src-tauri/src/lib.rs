@@ -335,7 +335,7 @@ fn get_header(state: Shared<'_>) -> Option<HeaderDto> {
         .hdus
         .iter()
         .find(|h| h.index == hdu)
-        .map(header_dto)
+        .map(|h| header_dto(&shown.document().path, h))
 }
 
 /// Runs a change of the view state off the main thread and answers with the new state. A change that a newer change or file took

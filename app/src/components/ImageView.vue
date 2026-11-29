@@ -213,7 +213,7 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
       <button class="btn" @click="openDialog()">Open…</button>
     </div>
 
-    <div v-if="info" class="plate info" :title="info" aria-label="Image info">{{ info }}</div>
+    <div v-if="info" class="plate info" role="status" :title="info" aria-label="Image info">{{ info }}</div>
 
     <div v-if="state.doc" class="plate zoom">
       <button class="plate-btn" aria-label="Zoom out" @click="zoomBy(1 / 1.25)">−</button>

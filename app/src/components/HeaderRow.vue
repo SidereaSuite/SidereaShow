@@ -32,7 +32,7 @@ function onContextMenu(event: MouseEvent): void {
     data-row
     :tabindex="tab ? 0 : -1"
     :title="entry.title"
-    :aria-label="`${entry.label}, ${entry.value}${pinned ? ', pinned' : ''}`"
+    :aria-label="`${entry.label}, ${entry.value}${entry.comment ? `, ${entry.comment}` : ''}${pinned ? ', pinned' : ''}`"
     @contextmenu="onContextMenu"
   >
     <button v-if="entry.pinKey" class="star" tabindex="-1" :aria-pressed="pinned" :aria-label="`${pinned ? 'Unpin' : 'Pin'} ${entry.label}`" @click.stop="emit('toggle')">{{ pinned ? "★" : "☆" }}</button>

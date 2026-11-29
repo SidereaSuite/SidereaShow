@@ -1,11 +1,11 @@
 // The state of the window and the actions on it. Components read `state` and call these functions; the pure rules live in logic/.
 
-import { reactive } from "vue";
+import { markRaw, reactive } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { patternOf, type CommandId } from "./logic/commands";
-import { movePinned, shiftPinned, togglePinned } from "./logic/header";
+import { movePinned, shiftPinned, togglePinned, uniquePins } from "./logic/header";
 import { createCoalescer, createLatest } from "./logic/latest";
 import { clampPanelWidth, panelWidthFromSetting, panelWidthToSetting } from "./logic/panel";
 import { createViewControl, optimisticDebayer } from "./logic/viewChange";
@@ -202,7 +202,11 @@ async function loadHeader(): Promise<void> {
   const token = headers.next();
   try {
     const header = await api.getHeader();
-    if (headers.isCurrent(token)) state.header = header;
+    if (!headers.isCurrent(token)) return;
+    // The backend answers for the image it holds now, which may already be a newer one than the window shows: that answer is dropped
+    // (the newer image asks for its own). The header is read-only data of a few hundred cards: no reason to make it deeply reactive.
+    if (header && (!state.doc || header.path !== state.doc.path || header.hdu.index !== state.doc.hdu)) return;
+    state.header = header ? markRaw(header) : null;
   } catch {
     // Not running inside Tauri, or the image went away: no header rather than a stale one.
     if (headers.isCurrent(token)) state.header = null;
@@ -326,7 +330,7 @@ export async function loadSettings(): Promise<void> {
   }
   state.panelOpen = settings.panelOpen;
   state.panelWidth = panelWidthFromSetting(settings.panelWidth);
-  state.pinned = [...settings.pinned];
+  state.pinned = uniquePins(settings.pinned);
   state.infoLine = settings.infoLine;
 }
 
@@ -367,14 +371,19 @@ export function movePin(from: number, before: number): void {
   setPinned(movePinned(state.pinned, from, before));
 }
 
-/** Moves a pin one place up or down (Alt+arrows on a focused pinned row). */
-export function shiftPin(key: string, delta: -1 | 1): void {
-  setPinned(shiftPinned(state.pinned, key, delta));
+/** Moves a pin one place up or down among the pins `visible` on screen (Alt+arrows on a focused pinned row). */
+export function shiftPin(key: string, delta: -1 | 1, visible: readonly string[]): void {
+  setPinned(shiftPinned(state.pinned, key, delta, visible));
 }
 
 function setPinned(pinned: string[]): void {
   state.pinned = pinned;
   saveSettings({ pinned });
+}
+
+/** Tells the user that a copy did not work: the clipboard can be refused by the web view (no permission, no focus). */
+export function clipboardFailed(): void {
+  state.drawError = "Could not copy to the clipboard.";
 }
 
 export function toggleInfoLine(): void {

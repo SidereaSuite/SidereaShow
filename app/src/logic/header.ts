@@ -12,6 +12,8 @@ const TEXT_KEYS = ["COMMENT", "HISTORY"];
 
 /** One row of the panel: a card, a derived value, or a pinned key the file does not have. */
 export interface Entry {
+  /** Names the row in the panel (keys, focus, drag): it stays the same when a filter changes which rows there are. Set by `layoutHeader`. */
+  id: string;
   /** What a pin stores: the keyword, or `derived:<name>`. Null for the lines of COMMENT and HISTORY, which cannot be pinned. */
   pinKey: string | null;
   /** The key column. */
@@ -35,6 +37,7 @@ export const pinLabel = (pinKey: string): string => (pinKey.startsWith(DERIVED_P
 export function cardEntry(card: CardDto): Entry {
   const lines = TEXT_KEYS.includes(card.key);
   return {
+    id: "",
     pinKey: lines ? null : card.key,
     label: card.key,
     value: card.value,
@@ -50,6 +53,7 @@ export function derivedEntry(derived: DerivedDto): Entry {
   const value = derived.kind === "utc" ? formatLocalTime(derived.value) : derived.value;
   const from = derived.sources.join(", ");
   return {
+    id: "",
     pinKey: derivedPin(derived.key),
     label: derived.key,
     value,
@@ -64,7 +68,7 @@ export function derivedEntry(derived: DerivedDto): Entry {
 /** A pinned key the open file does not have: dimmed, with a dash. */
 export function missingEntry(pinKey: string): Entry {
   const label = pinLabel(pinKey);
-  return { pinKey, label, value: "—", comment: null, title: `${label} is not in this file`, derived: pinKey.startsWith(DERIVED_PREFIX), card: null, missing: true };
+  return { id: "", pinKey, label, value: "—", comment: null, title: `${label} is not in this file`, derived: pinKey.startsWith(DERIVED_PREFIX), card: null, missing: true };
 }
 
 /** The row a pin stands for in this header, or null when the file lacks it (a derived value needs its inputs, a keyword its card). */
@@ -112,43 +116,57 @@ export interface HeaderLayout {
   /** XISF properties and the compression cards of a FITS file: groups of their own at the end. */
   xisf: Entry[];
   compression: Entry[];
+  /** Every row that has an `id`, for the keyboard. */
+  byId: Map<string, Entry>;
 }
+
+const withId = (entry: Entry, id: string): Entry => ({ ...entry, id });
 
 /** The rows of the panel for a header, the pins in their order and a filter text. */
 export function layoutHeader(header: HeaderDto | null, pinned: readonly string[], query: string): HeaderLayout {
-  const layout: HeaderLayout = { pinned: [], derived: [], items: [], shown: 0, total: 0, xisf: [], compression: [] };
-  layout.pinned = pinned.map((key) => findEntry(header, key) ?? missingEntry(key)).filter((entry) => matches(entry, query));
-  if (!header) return layout;
-  layout.derived = header.derived.map(derivedEntry).filter((entry) => matches(entry, query));
+  const layout: HeaderLayout = { pinned: [], derived: [], items: [], shown: 0, total: 0, xisf: [], compression: [], byId: new Map() };
+  layout.pinned = pinned
+    .map((key) => withId(findEntry(header, key) ?? missingEntry(key), `p:${key}`))
+    .filter((entry) => matches(entry, query));
+  if (header) {
+    layout.derived = header.derived.map((d) => withId(derivedEntry(d), `d:${d.key}`)).filter((entry) => matches(entry, query));
 
-  const lines = new Map<string, LinesItem>();
-  for (const card of header.cards) {
-    const entry = cardEntry(card);
-    const pass = matches(entry, query);
-    if (card.source === "xisfProperty") {
-      if (pass) layout.xisf.push(entry);
-      continue;
-    }
-    if (card.source === "fitsCompression") {
-      if (pass) layout.compression.push(entry);
-      continue;
-    }
-    layout.total += 1;
-    if (pass) layout.shown += 1;
-    if (TEXT_KEYS.includes(card.key)) {
-      let item = lines.get(card.key);
-      if (!item) {
-        item = { kind: "lines", key: card.key, entries: [], total: 0 };
-        lines.set(card.key, item);
-        layout.items.push(item);
+    const lines = new Map<string, LinesItem>();
+    // The n-th card of a key is `<key>#n`, so a row keeps its id when others come and go.
+    const seen = new Map<string, number>();
+    for (const card of header.cards) {
+      const n = seen.get(card.key) ?? 0;
+      seen.set(card.key, n + 1);
+      const entry = withId(cardEntry(card), `${card.source === "xisfProperty" ? "x" : card.source === "fitsCompression" ? "z" : "c"}:${card.key}#${n}`);
+      const pass = matches(entry, query);
+      if (card.source === "xisfProperty") {
+        if (pass) layout.xisf.push(entry);
+        continue;
       }
-      item.total += 1;
-      if (pass) item.entries.push(entry);
-    } else if (pass) {
-      layout.items.push({ kind: "card", entry });
+      if (card.source === "fitsCompression") {
+        if (pass) layout.compression.push(entry);
+        continue;
+      }
+      layout.total += 1;
+      if (pass) layout.shown += 1;
+      if (TEXT_KEYS.includes(card.key)) {
+        let item = lines.get(card.key);
+        if (!item) {
+          item = { kind: "lines", key: card.key, entries: [], total: 0 };
+          lines.set(card.key, item);
+          layout.items.push(item);
+        }
+        item.total += 1;
+        if (pass) item.entries.push(entry);
+      } else if (pass) {
+        layout.items.push({ kind: "card", entry });
+      }
     }
+    layout.items = layout.items.filter((item) => item.kind === "card" || item.entries.length > 0);
   }
-  layout.items = layout.items.filter((item) => item.kind === "card" || item.entries.length > 0);
+  const rows = [...layout.pinned, ...layout.derived, ...layout.xisf, ...layout.compression];
+  for (const item of layout.items) if (item.kind === "card") rows.push(item.entry);
+  for (const entry of rows) layout.byId.set(entry.id, entry);
   return layout;
 }
 
@@ -168,13 +186,19 @@ export function movePinned(pinned: readonly string[], from: number, before: numb
   return result;
 }
 
-/** Moves a pin one place up or down (Alt+↑ / Alt+↓); at the end of the list nothing changes. */
-export function shiftPinned(pinned: readonly string[], key: string, delta: -1 | 1): string[] {
+/** The pins without repeats (a hand-edited settings file can have them), first one wins. */
+export const uniquePins = (pinned: readonly string[]): string[] => pinned.filter((key, i) => pinned.indexOf(key) === i);
+
+/**
+ * Moves a pin one place up or down among the pins that are on screen (Alt+↑ / Alt+↓): with a filter active the pin hops over the hidden
+ * ones, so the row visibly moves. At the end of the list nothing changes.
+ */
+export function shiftPinned(pinned: readonly string[], key: string, delta: -1 | 1, visible: readonly string[] = pinned): string[] {
   const from = pinned.indexOf(key);
-  if (from < 0) return [...pinned];
-  const target = from + delta;
-  if (target < 0 || target >= pinned.length) return [...pinned];
-  return movePinned(pinned, from, delta < 0 ? target : target + 1);
+  const neighbour = visible[visible.indexOf(key) + delta];
+  if (from < 0 || neighbour === undefined || !visible.includes(key)) return [...pinned];
+  const at = pinned.indexOf(neighbour);
+  return movePinned(pinned, from, delta < 0 ? at : at + 1);
 }
 
 /** Where a dragged row lands: before the first row whose middle is below the pointer, or at the end. */

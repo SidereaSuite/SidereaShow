@@ -6,6 +6,7 @@ import { infoText } from "./infoLine";
 const card = (key: string, value: string, kind: CardDto["kind"] = "text"): CardDto => ({ key, value, kind, comment: null, source: "fits" });
 
 const header: HeaderDto = {
+  path: "/data/m31.fits",
   hdu: { index: 0, name: "PRIMARY" },
   cards: [card("OBJECT", "M 31"), card("EXPTIME", "300.0", "float"), card("GAIN", "100", "int"), card("CCD-TEMP", "-10.0", "float"), card("FILTER", "L-Pro"), card("OFFSET", "50", "int"), card("EMPTY", "", "empty")],
   derived: [{ key: "Pixel scale", value: "1.41″/px", kind: "text", formula: "", sources: [] }],
