@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BAR_MS, createPresentation, type FullscreenWindow } from "./presentation";
+import { BAR_MS, FOCUS_RETRY_MS, createPresentation, type FullscreenWindow } from "./presentation";
 
 /** A window whose full-screen state the test controls; calls are recorded. */
 function fakeWindow(initial = false) {
@@ -104,6 +104,17 @@ describe("the keyboard focus", () => {
     await presentation.leave();
     expect(win.calls).toEqual(["set:true", "set:false"]);
     expect(restoreFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again once the leaving animation is over, because macOS takes the focus again when it ends", async () => {
+    const { restoreFocus, presentation } = setup();
+    await presentation.enter();
+    await presentation.leave();
+    expect(restoreFocus).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(FOCUS_RETRY_MS - 1);
+    expect(restoreFocus).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(restoreFocus).toHaveBeenCalledTimes(2);
   });
 
   it("goes back after the system has left full screen as well", async () => {
@@ -216,6 +227,9 @@ describe("the bar and the cursor", () => {
     await presentation.enter();
     await presentation.leave();
     expect(presentation.view.bar).toBe(false);
+    // Only the second try to give the focus back is left; the bar has no timer.
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(FOCUS_RETRY_MS);
     expect(vi.getTimerCount()).toBe(0);
   });
 

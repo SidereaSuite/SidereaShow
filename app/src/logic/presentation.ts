@@ -13,6 +13,9 @@ import { reactive } from "vue";
 /** How long the bar and the cursor stay after the last mouse movement. */
 export const BAR_MS = 2000;
 
+/** The window takes the focus away from the web view again when the animation of leaving full screen ends: ask once more after it. */
+export const FOCUS_RETRY_MS = 800;
+
 /** What the presentation needs of the window (the Tauri window, or a fake in the tests). */
 export interface FullscreenWindow {
   isFullscreen(): Promise<boolean>;
@@ -50,7 +53,11 @@ export function createPresentation(deps: PresentationDeps) {
   };
 
   /** Best effort: a web view that cannot be focused is no reason to report anything. */
-  const refocus = (): Promise<void> => deps.restoreFocus().catch(() => undefined);
+  const refocus = async (): Promise<void> => {
+    const ask = (): Promise<void> => deps.restoreFocus().catch(() => undefined);
+    setTimeout(() => void ask(), FOCUS_RETRY_MS);
+    await ask();
+  };
 
   function restartTimer(): void {
     clearTimeout(timer);
