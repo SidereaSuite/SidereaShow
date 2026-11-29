@@ -9,6 +9,12 @@ Alles rechnet auf **normierten** Werten: `n = (v − lo) / (hi − lo)`, begrenz
 (Nennbereich des gespeicherten Typs, bei Gleitkomma 0…1 bzw. 0…Maximum, siehe `docs/formats.md`). `NaN` und ±∞ werden in Statistik und
 Histogramm übersprungen (der FITS-Leser behält sie). Ist `hi − lo` null, ist jeder Wert 0.
 
+Die Begrenzung auf 0…1 gilt auch für kalibrierte Gleitkommadaten ohne Pedestal: Bei einem Maximum ≤ 1 liegt der Bereich bei 0…1, negative
+Werte (dunkelkorrigierte Einzelbilder) werden also auf 0 gesetzt. Liegt der wahre Median nahe 0, fallen Median und MAD dadurch etwas zu niedrig aus.
+
+`Normaliser::new(&Image)` baut diese Abbildung; bei Gleitkomma scannt das einmal das ganze Bild (parallel) nach dem Maximum. Wer schon einen
+`Normaliser` hat, übergibt ihn an `channel_stats_with`, `histogram_with` und `histogram_display_with`, statt ihn je Aufruf neu zu bauen.
+
 ## Statistik je Kanal
 
 `channel_stats(&Image) -> Vec<ChannelStats>`: je Ebene (1 oder 3) `min`, `max`, `median`, `mad`, alles normiert.
@@ -16,10 +22,12 @@ Histogramm übersprungen (der FITS-Leser behält sie). Ist `hi − lo` null, ist
 - **Min/Max** laufen über **alle** Pixel (parallel, billig) — ein einzelner heißer Pixel wird also nie übersehen.
 - **Median/MAD** laufen bis 4 000 000 Pixel je Kanal über alle Werte, darüber auf einer **Stichprobe** jedes *k*-ten Pixels mit
   `k = max(1, ⌊Pixel / 1 000 000⌋)`, auf eine **ungerade** Zahl abgerundet. So enthält die Stichprobe immer mindestens 1 Mio. Werte
-  (26 MP: *k* = 25, ≈ 1,04 Mio.). Ungerade, damit der Abstand nie auf die Spalten einer Bayer-Farbe einrastet.
+  (26 MP: *k* = 25, ≈ 1,04 Mio.). Ungerade, damit der Abstand nie auf die Spalten einer Bayer-Farbe einrastet. Hat *k* einen gemeinsamen
+  Teiler mit der Bildbreite (Breite 6000, *k* = 25), wird *k* um je 2 verkleinert, bis beide teilerfremd sind (`sample_stride_for_width`);
+  sonst träfe die Stichprobe nur jede (Breite/ggT)-te Spalte und bildete senkrechte Streifen.
 - Median per `select_nth_unstable`; bei gerader Anzahl der Mittelwert der beiden mittleren Werte.
 - **MAD** ist die rohe mediane absolute Abweichung `median(|x − median|)`, **nicht** mit 1,4826 skaliert (das macht der Stretch).
-- Kanal ohne endlichen Wert: alles 0.
+- Kanal ohne endlichen Wert: alles 0. Beim gekoppelten Auto-STF zieht so ein Kanal den Mittelwert von Median und MAD nach unten.
 
 ## Histogramm
 
@@ -70,6 +78,10 @@ white = 1                                                // keine Highlights-Bes
 | MAD → σ | 1,4826 | `MAD_TO_SIGMA` |
 | Highlights | 1 | — |
 
+Der Ziel-Hintergrund gilt für `median − black`, nicht für den Median nach der Normierung auf `black…white`: `mid` wird aus `median − black`
+berechnet, ohne durch `1 − black` zu teilen (wie PixInsights AutoSTF). Der gestreckte Median landet deshalb nur für `black ≪ 1` bei 0,25 —
+ein typischer Himmel (Median 0,01, MAD 5·10⁻⁴) ergibt 0,2515, Median 0,3 / MAD 0,02 ergibt 0,304.
+
 - **Gekoppelt (`linked`)**: ein Satz aus dem **Mittelwert** der Mediane und dem Mittelwert der MADs aller Kanäle, in alle drei Einträge
   kopiert. Der Farbstich der Rohdaten bleibt erhalten.
 - **Getrennt**: jeder Kanal aus seinen eigenen Werten; das neutralisiert den Hintergrund. Ein Mono-Bild füllt alle drei Einträge aus
@@ -84,16 +96,22 @@ white = 1                                                // keine Highlights-Bes
 
 `default_params(&Image, &[ChannelStats]) -> StretchParams` wählt beim Öffnen:
 
-- **`Image::nonlinear`** (8-bit JPEG/PNG und alles, was die Leser als bereits gestreckt melden): **Linear** mit `black 0`, `mid 0,5`,
-  `white 1`, gekoppelt. Fertige Bilder werden so nicht überstreckt.
+- **Linear** mit `black 0`, `mid 0,5`, `white 1`, gekoppelt, wenn das Bild bereits gestreckt ist:
+  - `Image::nonlinear` ist gesetzt (8-bit JPEG/PNG und alles, was die Leser als gestreckt melden), **oder**
+  - es ist ein **Gleitkomma-Bild (F32/F64) in 0…1** (`display_range().1 ≤ 1`) und der **Mittelwert der Kanalmediane** liegt über
+    `NONLINEAR_MEDIAN = 0,2`. Lineare Astro-Daten haben nie einen so hellen Hintergrund; ein Wert darüber ist ein fertiges Bild. Bei
+    Gleitkomma-Daten über 1 (gestackte ADU, Bereich 0…Maximum) und bei Ganzzahlen greift die Heuristik nicht: dort ist ein hoher Median
+    zum Beispiel ein Master-Flat, und der soll gestreckt werden.
 - **sonst** (lineare Daten): **Auto-STF, gekoppelt** — auch bei Farbbildern; der Nutzer kann entkoppeln.
 
-Die Regel hängt nur an `Image::nonlinear`. Ein Gleitkomma-Bild in 0…1 mit hohem Median wird **nicht** eigens erkannt; setzt ein Leser das
-Flag nicht, bekommt es Auto-STF.
+Für den Modus „Linear“ mit dem Datenbereich statt 0…1 gibt es `StretchParams::linear_from_stats(&stats, linked)`: `black` = Minimum,
+`white` = Maximum (gekoppelt: kleinstes Minimum und größtes Maximum aller Kanäle).
 
 ## Rendern: `StretchLut`
 
-`StretchLut::new(&StretchParams, ch)` tabelliert `apply` mit **65 536 Einträgen** (`LUT_SIZE`) über 0…1, Ausgabe skaliert auf 0…255.
-`map(n) -> u8` interpoliert linear zwischen den Einträgen; NaN und Werte ≤ 0 geben 0, Werte ≥ 1 geben 255. Das Ergebnis weicht
-höchstens um **1** von `round(apply · 255)` ab. Bei extrem steilen Kurven (`mid` unter etwa 1e-4) wird die Tabelle gröber als die Kurve;
-reale Auto-STF-Werte liegen bei 0,01 bis 0,3.
+`StretchLut::new(&StretchParams, ch)` tabelliert `apply` mit **65 536 Einträgen** (`LUT_SIZE`), Ausgabe skaliert auf 0…255. Die Tabelle
+liegt nicht über dem Eingabewert, sondern über der Position `x` zwischen Schwarz- und Weißpunkt, in **Wurzelskala** (Eintrag *j* bei
+`x = (j / 65 535)²`): `map(n) -> u8` rechnet `x` exakt aus (der Schwarzpunkt kostet keine Genauigkeit), nimmt die Wurzel und interpoliert
+linear. So sind die Einträge bei 0 am dichtesten, wo die Kurve bei kleinem `mid` am steilsten ist. `map` liefert dasselbe wie `apply`
+(NaN → 0; bei leerem oder umgekehrtem Bereich die harte Schwelle) und weicht höchstens um **1** von `round(apply · 255)` ab — getestet bis
+`mid = 1e-7`.

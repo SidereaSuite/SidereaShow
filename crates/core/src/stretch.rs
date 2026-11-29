@@ -17,6 +17,9 @@ const MAD_EPSILON: f32 = 1e-7;
 pub const LOG_STRENGTH: f32 = 1000.0;
 /// Asinh strengths below this are treated as 0 (identity).
 const ASINH_EPSILON: f32 = 1e-6;
+/// Float images within 0..1 whose mean channel median exceeds this are treated as already stretched: linear
+/// astro data never has such a bright background.
+pub const NONLINEAR_MEDIAN: f32 = 0.2;
 /// Number of entries of a [`StretchLut`].
 pub const LUT_SIZE: usize = 65536;
 
@@ -54,10 +57,38 @@ impl StretchParams {
     }
 }
 
+impl StretchParams {
+    /// Linear stretch from the data range: black = min, white = max of the statistics (linked: lowest min and
+    /// highest max over all channels). Mono statistics fill all three entries; without statistics the plain
+    /// identity [`StretchParams::linear`].
+    pub fn linear_from_stats(stats: &[ChannelStats], linked: bool) -> Self {
+        let mut p = Self::linear();
+        p.linked = linked;
+        if stats.is_empty() {
+            return p;
+        }
+        if linked {
+            p.black = [stats.iter().map(|s| s.min).fold(f32::INFINITY, f32::min); 3];
+            p.white = [stats
+                .iter()
+                .map(|s| s.max)
+                .fold(f32::NEG_INFINITY, f32::max); 3];
+        } else {
+            for ch in 0..3 {
+                let s = &stats[ch.min(stats.len() - 1)];
+                p.black[ch] = s.min;
+                p.white[ch] = s.max;
+            }
+        }
+        p
+    }
+}
+
 /// Midtones transfer function `((m - 1)·x) / ((2m - 1)·x - m)`: `mtf(m, 0) = 0`, `mtf(m, m) = 0.5`,
 /// `mtf(m, 1) = 1`. `x` is clamped to 0..1 (NaN gives 0); `m <= 0` maps every positive `x` to 1 and `m >= 1`
-/// every `x < 1` to 0, which avoids the 0/0 of the formula at the limits.
+/// every `x < 1` to 0, which avoids the 0/0 of the formula at the limits. A NaN `m` counts as 0.5 (identity).
 pub fn mtf(m: f32, x: f32) -> f32 {
+    let m = if m.is_nan() { 0.5 } else { m };
     if x.is_nan() || x <= 0.0 {
         return 0.0;
     }
@@ -124,34 +155,48 @@ pub fn auto_stf(stats: &[ChannelStats], linked: bool) -> StretchParams {
     p
 }
 
-/// Default stretch of a freshly opened image: linear for already stretched images (`Image::nonlinear`), otherwise
-/// the linked automatic STF.
+/// Default stretch of a freshly opened image: linear for already stretched images, otherwise the linked automatic
+/// STF. Already stretched means `Image::nonlinear`, or a float image within 0..1 (display maximum <= 1) whose mean
+/// channel median exceeds [`NONLINEAR_MEDIAN`].
 pub fn default_params(image: &Image, stats: &[ChannelStats]) -> StretchParams {
-    if image.nonlinear {
+    if image.nonlinear || looks_stretched(image, stats) {
         StretchParams::linear()
     } else {
         auto_stf(stats, true)
     }
 }
 
-/// Stretches a normalised value of channel `ch` to 0..1. NaN gives 0.
-pub fn apply(value_norm: f32, ch: usize, params: &StretchParams) -> f32 {
-    if value_norm.is_nan() {
-        return 0.0;
+/// The spec's heuristic for float data whose reader could not tell that it is already stretched.
+fn looks_stretched(image: &Image, stats: &[ChannelStats]) -> bool {
+    use crate::image::SampleKind::{F32, F64};
+    if stats.is_empty() || !matches!(image.raw.kind, F32 | F64) || image.display_range().1 > 1.0 {
+        return false;
     }
-    let i = if params.linked { 0 } else { ch.min(2) };
-    let (black, white) = (params.black[i], params.white[i]);
+    let sum: f32 = stats
+        .iter()
+        .map(|s| if s.median.is_finite() { s.median } else { 0.0 })
+        .sum();
+    sum / stats.len() as f32 > NONLINEAR_MEDIAN
+}
+
+/// Position of a normalised value between the black and the white point, 0..1. An empty or inverted range
+/// (`white <= black`) is a hard threshold at the black point.
+#[inline]
+fn range_position(value_norm: f32, black: f32, white: f32) -> f32 {
     let span = white - black;
-    let x = if span > 0.0 {
+    if span > 0.0 {
         ((value_norm - black) / span).clamp(0.0, 1.0)
     } else if value_norm > black {
-        // Empty or inverted range: a hard threshold at the black point.
         1.0
     } else {
         0.0
-    };
-    match params.mode {
-        StretchMode::AutoStf | StretchMode::Linear | StretchMode::Manual => mtf(params.mid[i], x),
+    }
+}
+
+/// The curve of a mode over the position `x` between black and white.
+fn curve(x: f32, mode: StretchMode, mid: f32) -> f32 {
+    match mode {
+        StretchMode::AutoStf | StretchMode::Linear | StretchMode::Manual => mtf(mid, x),
         StretchMode::Asinh { strength } => {
             if strength > ASINH_EPSILON {
                 let k = f64::from(strength);
@@ -167,30 +212,55 @@ pub fn apply(value_norm: f32, ch: usize, params: &StretchParams) -> f32 {
     }
 }
 
-/// Lookup table of [`apply`] for one channel: [`LUT_SIZE`] entries over normalised input, linearly interpolated,
-/// 8-bit output. Within one step of `round(apply · 255)`.
+/// Stretches a normalised value of channel `ch` to 0..1. NaN gives 0.
+pub fn apply(value_norm: f32, ch: usize, params: &StretchParams) -> f32 {
+    if value_norm.is_nan() {
+        return 0.0;
+    }
+    let i = if params.linked { 0 } else { ch.min(2) };
+    let x = range_position(value_norm, params.black[i], params.white[i]);
+    curve(x, params.mode, params.mid[i])
+}
+
+/// Lookup table of [`apply`] for one channel, 8-bit output, within one step of `round(apply · 255)`.
+///
+/// The table does not sample the input but the position `x` between black and white, in a square-root scale:
+/// [`LUT_SIZE`] entries at `x = (j / (LUT_SIZE - 1))²`, linearly interpolated. The black point is applied exactly in
+/// `map`, so its kink costs no precision, and the entries are densest near 0, where a small midtones balance makes
+/// the curve steep (tested down to a `mid` of 1e-7).
 #[derive(Debug, Clone)]
 pub struct StretchLut {
+    black: f32,
+    white: f32,
     /// Output scaled to 0..255, kept as `f32` so lookups can interpolate.
     table: Vec<f32>,
 }
 
 impl StretchLut {
     pub fn new(params: &StretchParams, ch: usize) -> Self {
+        let i = if params.linked { 0 } else { ch.min(2) };
         let last = (LUT_SIZE - 1) as f32;
         let table = (0..LUT_SIZE)
-            .map(|i| apply(i as f32 / last, ch, params) * 255.0)
+            .map(|j| {
+                let t = j as f32 / last;
+                curve(t * t, params.mode, params.mid[i]) * 255.0
+            })
             .collect();
-        Self { table }
+        Self {
+            black: params.black[i],
+            white: params.white[i],
+            table,
+        }
     }
 
-    /// 8-bit display value of a normalised input; NaN and values below 0 give 0, values above 1 give 255.
+    /// 8-bit display value of a normalised input, the same as `apply` would give: NaN gives 0.
     #[inline]
     pub fn map(&self, v_norm: f32) -> u8 {
-        if v_norm.is_nan() || v_norm <= 0.0 {
+        if v_norm.is_nan() {
             return 0;
         }
-        let pos = v_norm.min(1.0) * (LUT_SIZE - 1) as f32;
+        let x = range_position(v_norm, self.black, self.white);
+        let pos = x.sqrt() * (LUT_SIZE - 1) as f32;
         let i = (pos as usize).min(LUT_SIZE - 2);
         let frac = pos - i as f32;
         let out = self.table[i] + (self.table[i + 1] - self.table[i]) * frac;
@@ -394,7 +464,8 @@ mod tests {
         let stats = [stat(0.3, 0.02), stat(0.2, 0.01), stat(0.1, 0.005)];
         let p = default_params(&image(false, SampleKind::U16), &stats);
         assert_eq!(p, auto_stf(&stats, true));
-        let mono = default_params(&image(false, SampleKind::F32), &stats[..1]);
+        // A float image with a background well below the finished-image threshold.
+        let mono = default_params(&image(false, SampleKind::F32), &[stat(0.05, 0.005)]);
         assert_eq!(mono.mode, StretchMode::AutoStf);
         assert!(mono.linked);
     }
@@ -515,5 +586,156 @@ mod tests {
         assert_eq!(lut.map(7.0), 255);
         assert_eq!(lut.map(f32::NAN), 0);
         assert_eq!(lut.map(f32::INFINITY), 255);
+    }
+
+    #[test]
+    fn a_non_finite_midtones_balance_is_the_identity() {
+        approx(mtf(f32::NAN, 0.3), 0.3, 1e-6);
+        let p = params(StretchMode::Manual, 0.0, f32::NAN, 1.0);
+        approx(apply(0.4, 0, &p), 0.4, 1e-6);
+    }
+
+    #[test]
+    fn linear_from_stats_uses_the_data_range() {
+        let a = ChannelStats {
+            min: 0.1,
+            max: 0.6,
+            median: 0.3,
+            mad: 0.01,
+        };
+        let b = ChannelStats {
+            min: 0.2,
+            max: 0.9,
+            median: 0.3,
+            mad: 0.01,
+        };
+        let c = ChannelStats {
+            min: 0.05,
+            max: 0.7,
+            median: 0.3,
+            mad: 0.01,
+        };
+        let p = StretchParams::linear_from_stats(&[a, b, c], false);
+        assert_eq!(p.mode, StretchMode::Linear);
+        assert!(!p.linked);
+        assert_eq!(p.black, [0.1, 0.2, 0.05]);
+        assert_eq!(p.white, [0.6, 0.9, 0.7]);
+        assert_eq!(p.mid, [0.5; 3]);
+        let p = StretchParams::linear_from_stats(&[a, b, c], true);
+        assert!(p.linked);
+        assert_eq!(p.black, [0.05; 3]);
+        assert_eq!(p.white, [0.9; 3]);
+        // Mono fills all three entries; no statistics give the plain identity.
+        let p = StretchParams::linear_from_stats(&[a], false);
+        assert_eq!(p.black, [0.1; 3]);
+        assert_eq!(
+            StretchParams::linear_from_stats(&[], true),
+            StretchParams::linear()
+        );
+        approx(
+            apply(0.35, 0, &StretchParams::linear_from_stats(&[a], true)),
+            0.5,
+            1e-6,
+        );
+    }
+
+    fn float_image(kind: SampleKind, values: Vec<f32>) -> Image {
+        Image {
+            width: values.len(),
+            height: 1,
+            planes: vec![values],
+            raw: RawScale {
+                kind,
+                bzero: 0.0,
+                bscale: 1.0,
+            },
+            cfa: None,
+            nonlinear: false,
+        }
+    }
+
+    /// The spec's rule: float data within 0..1 whose median is already high is a finished image.
+    #[test]
+    fn float_data_in_unit_range_with_a_high_median_defaults_to_linear() {
+        for kind in [SampleKind::F32, SampleKind::F64] {
+            let img = float_image(kind, vec![0.1, 0.9]);
+            let p = default_params(&img, &[stat(0.3, 0.05)]);
+            assert_eq!(p.mode, StretchMode::Linear, "{kind:?}");
+            assert_eq!(p.black, [0.0; 3]);
+            assert_eq!(p.white, [1.0; 3]);
+            // The channel medians are averaged: (0.35 + 0.35 + 0.05) / 3 = 0.25 > 0.2.
+            let img3 = Image {
+                planes: vec![vec![0.1]; 3],
+                ..img
+            };
+            let p = default_params(
+                &img3,
+                &[stat(0.35, 0.05), stat(0.35, 0.05), stat(0.05, 0.05)],
+            );
+            assert_eq!(p.mode, StretchMode::Linear);
+        }
+    }
+
+    #[test]
+    fn float_data_with_a_low_median_keeps_the_auto_stf() {
+        let img = float_image(SampleKind::F32, vec![0.01, 0.9]);
+        let stats = [stat(0.1, 0.01)];
+        assert_eq!(default_params(&img, &stats), auto_stf(&stats, true));
+        // The threshold itself still stretches: the rule is "above 0.2".
+        let stats = [stat(NONLINEAR_MEDIAN, 0.01)];
+        assert_eq!(default_params(&img, &stats), auto_stf(&stats, true));
+    }
+
+    #[test]
+    fn integer_data_and_float_data_above_one_keep_the_auto_stf_at_a_high_median() {
+        let stats = [stat(0.3, 0.05)];
+        let u16 = float_image(SampleKind::U16, vec![0.1, 0.9]);
+        assert_eq!(default_params(&u16, &stats), auto_stf(&stats, true));
+        // Stacked float ADU: the display range is 0..max, so this is not a finished 0..1 image.
+        let adu = float_image(SampleKind::F32, vec![100.0, 48000.0]);
+        assert_eq!(default_params(&adu, &stats), auto_stf(&stats, true));
+    }
+
+    #[test]
+    fn lut_follows_apply_for_a_degenerate_range() {
+        // black >= 1: apply(1) is 0, so the LUT must not return 255 for an input of 1.
+        let p = params(StretchMode::Linear, 1.0, 0.5, 0.5);
+        let lut = StretchLut::new(&p, 0);
+        assert_eq!(apply(1.0, 0, &p), 0.0);
+        assert_eq!(lut.map(1.0), 0);
+        let p = params(StretchMode::Manual, 0.5, 0.5, 0.5);
+        let lut = StretchLut::new(&p, 0);
+        assert_eq!(lut.map(0.4), 0);
+        assert_eq!(lut.map(0.6), 255);
+    }
+
+    /// Float data with a very low background (narrowband stack, or ADU data divided by one hot-pixel maximum):
+    /// the midtones balance falls to 1e-4 and below, where the curve is steeper than a uniform table.
+    #[test]
+    fn lut_stays_within_one_step_for_very_small_midtones() {
+        let mut sets = vec![
+            auto_stf(&[stat(5e-4, 2e-5)], true),
+            auto_stf(&[stat(2e-4, 1e-5)], true),
+            auto_stf(&[stat(1e-4, 5e-6)], true),
+        ];
+        for mid in [1e-4, 1e-5, 1e-6, 1e-7] {
+            sets.push(params(StretchMode::Manual, 0.0, mid, 1.0));
+            sets.push(params(StretchMode::Manual, 0.001, mid, 0.5));
+        }
+        for p in &sets {
+            let lut = StretchLut::new(p, 0);
+            // A dense sweep of the steep start of the curve and a coarse one over the rest, all off-grid.
+            let inputs = (0..=20_000)
+                .map(|i| i as f32 / 20_000.0 * 0.01 + 0.000_003_3)
+                .chain((0..=20_000).map(|i| i as f32 / 20_000.0 * 0.999 + 0.000_011));
+            for v in inputs {
+                let want = (apply(v, 0, p) * 255.0).round() as i32;
+                let got = i32::from(lut.map(v));
+                assert!(
+                    (want - got).abs() <= 1,
+                    "{p:?} v {v}: apply {want}, lut {got}"
+                );
+            }
+        }
     }
 }

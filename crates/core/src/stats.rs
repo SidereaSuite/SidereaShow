@@ -70,15 +70,33 @@ pub fn sample_stride(len: usize) -> usize {
 /// Min, max, median and MAD per plane (1 or 3 entries). Min and max cover every pixel; median and MAD use the
 /// stride sample on large channels.
 pub fn channel_stats(image: &Image) -> Vec<ChannelStats> {
-    let norm = Normaliser::new(image);
+    channel_stats_with(image, &Normaliser::new(image))
+}
+
+/// [`channel_stats`] with a [`Normaliser`] the caller already holds, which skips the scan for the display range.
+pub fn channel_stats_with(image: &Image, norm: &Normaliser) -> Vec<ChannelStats> {
     image
         .planes
         .par_iter()
-        .map(|plane| plane_stats(plane, &norm))
+        .map(|plane| plane_stats(plane, image.width, norm))
         .collect()
 }
 
-fn plane_stats(plane: &[f32], norm: &Normaliser) -> ChannelStats {
+/// Like [`sample_stride`], but never a divisor of `width`. A stride sharing a factor with the width samples only
+/// every (width / gcd)-th column and turns the sample into vertical stripes. The stride only shrinks, so the sample
+/// keeps its minimum size.
+pub fn sample_stride_for_width(len: usize, width: usize) -> usize {
+    fn gcd(a: usize, b: usize) -> usize {
+        if b == 0 { a } else { gcd(b, a % b) }
+    }
+    let mut k = sample_stride(len);
+    while k > 1 && gcd(k, width) != 1 {
+        k -= 2;
+    }
+    k
+}
+
+fn plane_stats(plane: &[f32], width: usize, norm: &Normaliser) -> ChannelStats {
     let (min, max) = plane
         .par_chunks(1 << 16)
         .map(|chunk| {
@@ -98,7 +116,7 @@ fn plane_stats(plane: &[f32], norm: &Normaliser) -> ChannelStats {
         // No finite value at all.
         return ChannelStats::default();
     }
-    let stride = sample_stride(plane.len());
+    let stride = sample_stride_for_width(plane.len(), width);
     let mut sample: Vec<f32> = (0..plane.len().div_ceil(stride))
         .into_par_iter()
         .map(|j| norm.norm(plane[j * stride]))
@@ -335,5 +353,58 @@ mod tests {
         let s = channel_stats(&image(SampleKind::F32, vec![values], w));
         approx(s[0].median, 0.2, 1e-6);
         approx(s[0].mad, 0.0, 1e-6);
+    }
+
+    #[test]
+    fn stride_never_shares_a_factor_with_the_width() {
+        fn gcd(a: usize, b: usize) -> usize {
+            if b == 0 { a } else { gcd(b, a % b) }
+        }
+        for (w, h) in [
+            (2400, 1800),
+            (6000, 4000),
+            (6248, 4176),
+            (2500, 1700),
+            (9000, 7000),
+        ] {
+            let k = sample_stride_for_width(w * h, w);
+            assert_eq!(gcd(k, w), 1, "stride {k} for width {w}");
+            assert!(k % 2 == 1);
+            assert!((w * h).div_ceil(k) >= SAMPLE_MIN);
+        }
+        assert_eq!(sample_stride_for_width(1000, 10), 1);
+    }
+
+    /// Every third column is bright and the stride (3) divides the width: without the width rule the sample
+    /// would hit only the bright columns.
+    #[test]
+    fn the_sample_covers_all_columns_when_the_stride_divides_the_width() {
+        let (w, h) = (2400, 1800);
+        let values: Vec<f32> = (0..w * h)
+            .map(|i| if (i % w) % 3 == 0 { 0.9 } else { 0.2 })
+            .collect();
+        let s = channel_stats(&image(SampleKind::F32, vec![values], w));
+        approx(s[0].median, 0.2, 1e-6);
+        approx(s[0].mad, 0.0, 1e-6);
+    }
+
+    /// Review focus 1: FITS BITPIX 16 with BZERO 32768 (signed storage, physical 0..65535).
+    #[test]
+    fn bzero_offset_data_is_normalised_by_the_physical_range() {
+        let mut img = image(SampleKind::I16, vec![vec![1000.0, 2000.0, 3000.0]], 3);
+        img.raw.bzero = 32768.0;
+        let s = channel_stats(&img);
+        approx(s[0].median, 2000.0 / 65535.0, 1e-7);
+        approx(s[0].min, 1000.0 / 65535.0, 1e-7);
+        approx(s[0].max, 3000.0 / 65535.0, 1e-7);
+    }
+
+    #[test]
+    fn stats_with_a_held_normaliser_equal_the_plain_call() {
+        let img = mono_f32(vec![0.1, 0.4, 0.2, 48.0]);
+        assert_eq!(
+            channel_stats_with(&img, &Normaliser::new(&img)),
+            channel_stats(&img)
+        );
     }
 }

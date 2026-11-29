@@ -22,14 +22,27 @@ pub struct Histogram {
 
 /// Histogram of the normalised values.
 pub fn histogram(image: &Image) -> Histogram {
-    let norm = Normaliser::new(image);
+    histogram_with(image, &Normaliser::new(image))
+}
+
+/// [`histogram`] with a [`Normaliser`] the caller already holds, which skips the scan for the display range.
+pub fn histogram_with(image: &Image, norm: &Normaliser) -> Histogram {
     build(image, |v, _| norm.norm(v))
 }
 
 /// Histogram of the values after the stretch (what the display shows); luminance is the mean of the stretched
 /// channels.
 pub fn histogram_display(image: &Image, params: &StretchParams) -> Histogram {
-    let norm = Normaliser::new(image);
+    histogram_display_with(image, &Normaliser::new(image), params)
+}
+
+/// [`histogram_display`] with a [`Normaliser`] the caller already holds, so a stretch change does not rescan the
+/// image for its display range.
+pub fn histogram_display_with(
+    image: &Image,
+    norm: &Normaliser,
+    params: &StretchParams,
+) -> Histogram {
     build(image, |v, ch| {
         let n = norm.norm(v);
         if n.is_nan() { n } else { apply(n, ch, params) }
@@ -45,7 +58,8 @@ fn bin_of(x: f32) -> usize {
 fn build(image: &Image, map: impl Fn(f32, usize) -> f32 + Sync) -> Histogram {
     let planes = &image.planes;
     let channels = planes.len();
-    let len = planes.first().map_or(0, Vec::len);
+    // The shortest plane bounds the pixel loop, so a malformed image cannot index out of range.
+    let len = planes.iter().map(Vec::len).min().unwrap_or(0);
     let colour = channels == 3;
     let entries = if colour { 4 } else { channels + 1 };
     let empty = || vec![vec![0u32; HISTOGRAM_BINS]; entries];
@@ -199,5 +213,28 @@ mod tests {
         let h = histogram_display(&img, &params(StretchMode::Manual, 0.25));
         assert_eq!(h.bins[0][2048], 1);
         assert_eq!(h.bins[3][2048], 1);
+    }
+
+    #[test]
+    fn planes_of_unequal_length_do_not_panic() {
+        let mut img = image(vec![vec![0.5, 0.5, 0.5], vec![0.5], vec![0.5, 0.5]]);
+        img.width = 3;
+        let h = histogram(&img);
+        assert_eq!(total(&h.bins[0]), 1);
+        assert_eq!(total(&h.bins[3]), 1);
+    }
+
+    #[test]
+    fn display_histogram_with_a_held_normaliser_equals_the_plain_call() {
+        let img = image(vec![vec![0.1, 0.3, 0.5, 48.0]]);
+        let p = params(StretchMode::Manual, 0.25);
+        assert_eq!(
+            histogram_display_with(&img, &Normaliser::new(&img), &p),
+            histogram_display(&img, &p)
+        );
+        assert_eq!(
+            histogram_with(&img, &Normaliser::new(&img)),
+            histogram(&img)
+        );
     }
 }

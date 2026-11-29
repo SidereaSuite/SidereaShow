@@ -1,5 +1,7 @@
 //! Shared image model: decoded planes plus the raw-value reference needed to show the camera value (ADU).
 
+use rayon::prelude::*;
+
 /// Sample format of the stored (raw) values of a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SampleKind {
@@ -94,12 +96,22 @@ impl Image {
             let b = self.raw.bzero + self.raw.bscale * hi;
             return (a.min(b) as f32, a.max(b) as f32);
         }
+        // A parallel scan: this runs over every pixel of a float image each time a view is set up.
         let max = self
             .planes
             .iter()
-            .flatten()
-            .copied()
-            .filter(|v| v.is_finite())
+            .map(|plane| {
+                plane
+                    .par_chunks(1 << 16)
+                    .map(|chunk| {
+                        chunk
+                            .iter()
+                            .copied()
+                            .filter(|v| v.is_finite())
+                            .fold(f32::NEG_INFINITY, f32::max)
+                    })
+                    .reduce(|| f32::NEG_INFINITY, f32::max)
+            })
             .fold(f32::NEG_INFINITY, f32::max);
         if max > 1.0 { (0.0, max) } else { (0.0, 1.0) }
     }
