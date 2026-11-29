@@ -41,6 +41,19 @@ fi
 trap 'rmdir "$lock" 2>/dev/null' EXIT
 
 cd "$root" || exit 1
+
+# Stops the dev app of THIS checkout only: the `tauri dev` processes whose working directory is app/ (Planets runs the same command in
+# its own folder) and the debug binary. Waits until port 1430 is free.
+stop_show_dev() {
+  for pid in $(pgrep -f "tauri dev|vite" 2>/dev/null); do
+    cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
+    [ "$cwd" = "$root/app" ] && kill "$pid" 2>/dev/null
+  done
+  pkill -f "$root/target/debug/show-app" 2>/dev/null
+  i=0
+  while curl -s -o /dev/null --max-time 1 http://localhost:1430 && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+}
+
 while :; do
   rm -f "$lock.again"
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') deploy $(git log -1 --format='%h %s')"
@@ -51,11 +64,26 @@ while :; do
     echo "pnpm install failed, app not deployed"
   elif ! (cd app && pnpm build); then
     echo "frontend build failed, app not deployed"
-  elif curl -s -o /dev/null --max-time 2 http://localhost:1430; then
-    echo "pnpm tauri dev is running and picks up the change"
   else
-    echo "starting pnpm tauri dev"
-    (cd app && nohup pnpm tauri dev >>"$root/tauri-dev.log" 2>&1 </dev/null &)
+    # `tauri dev` rebuilds only for changes inside app/src-tauri. Rust changes in crates/ (or Cargo files) need a restart of the
+    # running dev app; frontend changes are picked up by Vite on their own.
+    head=$(git rev-parse HEAD)
+    last=$(cat "$root/.git/deploy-last" 2>/dev/null || echo "")
+    rust_changed=1
+    if [ -n "$last" ] && git cat-file -e "$last" 2>/dev/null; then
+      git diff --name-only "$last" "$head" | grep -qE '^(crates/|app/src-tauri/|Cargo\.(toml|lock)$)' || rust_changed=0
+    fi
+    if curl -s -o /dev/null --max-time 2 http://localhost:1430 && [ "$rust_changed" = 1 ]; then
+      echo "Rust changed: restarting pnpm tauri dev"
+      stop_show_dev
+    fi
+    if curl -s -o /dev/null --max-time 2 http://localhost:1430; then
+      echo "pnpm tauri dev is running and picks up the change"
+    else
+      echo "starting pnpm tauri dev"
+      (cd app && nohup pnpm tauri dev >>"$root/tauri-dev.log" 2>&1 </dev/null &)
+    fi
+    echo "$head" > "$root/.git/deploy-last"
   fi
 
   [ -f "$lock.again" ] || break
