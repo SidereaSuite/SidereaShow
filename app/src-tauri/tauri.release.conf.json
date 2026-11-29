@@ -1,5 +1,11 @@
 {
   "bundle": {
     "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/SidereaSuite/SidereaShow/releases/latest/download/latest.json"],
+      "pubkey": "PLACEHOLDER-replace-with-the-contents-of-siderea-show.key.pub"
+    }
   }
 }

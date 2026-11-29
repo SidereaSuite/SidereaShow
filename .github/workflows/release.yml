@@ -192,6 +192,11 @@ jobs:
             echo "::error::Missing repository secrets:$missing (see docs/release.md)"
             exit 1
           fi
+          # createUpdaterArtifacts makes Tauri decode the public key at the very end of the build, so a placeholder would waste the run.
+          if grep -q PLACEHOLDER app/src-tauri/tauri.release.conf.json; then
+            echo "::error::app/src-tauri/tauri.release.conf.json still has the placeholder public key (see docs/release.md)"
+            exit 1
+          fi
 
       # The App Store Connect API key (.p8) for notarisation; Tauri reads it from APPLE_API_KEY_PATH. The temp folder is wiped with the runner.
       - name: Write the App Store Connect API key

@@ -85,20 +85,23 @@ gh secret set TAURI_SIGNING_PRIVATE_KEY --repo SidereaSuite/SidereaShow < ~/.tau
 gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo SidereaSuite/SidereaShow
 ```
 
-Der Inhalt von `~/.tauri/siderea-show.key.pub` ist der öffentliche Schlüssel (nicht geheim); er kommt erst in die
-`tauri.conf.json`, wenn der Updater angeschaltet wird (nächster Abschnitt). **Den privaten Schlüssel sichern:** geht er verloren,
-kann keine installierte App mehr ein Update annehmen. Die Secrets `TAURI_SIGNING_*` sind schon jetzt Pflicht, weil die Release-
-Bündel ab dem ersten Release signierte Updater-Dateien enthalten sollen.
+Der Inhalt von `~/.tauri/siderea-show.key.pub` ist der öffentliche Schlüssel (nicht geheim). **Vor dem ersten Release** gehört er in
+`app/src-tauri/tauri.release.conf.json` bei `plugins.updater.pubkey` (ersetzt den Platzhalter `PLACEHOLDER-…`) und wird committet:
+`createUpdaterArtifacts` lässt Tauri den Schlüssel am Ende des Baus dekodieren, ein Platzhalter bricht also erst nach dem langen Bau ab.
+Der Workflow prüft das deshalb gleich zu Beginn und bricht mit einer Fehlermeldung ab. **Den privaten Schlüssel sichern:** geht er
+verloren, kann keine installierte App mehr ein Update annehmen. Die Secrets `TAURI_SIGNING_*` sind schon jetzt Pflicht, weil die
+Release-Bündel ab dem ersten Release signierte Updater-Dateien enthalten sollen.
 
 ## Updater: vorbereitet, aber aus
 
 Eine App kann aus einem privaten Repository nichts laden, daher hat Show **noch kein Updater-Plugin** (weder `tauri-plugin-updater`
-in `Cargo.toml`/`package.json` noch einen `plugins.updater`-Eintrag, noch eine Capability). Das wäre bis zum Öffentlichwerden
+in `Cargo.toml`/`package.json`, keinen `plugins.updater`-Eintrag in `tauri.conf.json`, keine Capability). Das wäre bis zum Öffentlichwerden
 toter Code. Vorbereitet ist nur, was der Bau braucht:
 
-- `app/src-tauri/tauri.release.conf.json` setzt `bundle.createUpdaterArtifacts`; der Release-Lauf gibt sie mit
-  `--config src-tauri/tauri.release.conf.json` an `tauri build`. Lokale und CI-Builds (`ci.yml`) brauchen den privaten Schlüssel
-  deshalb nicht.
+- `app/src-tauri/tauri.release.conf.json` setzt `bundle.createUpdaterArtifacts` und trägt dazu `plugins.updater` (Endpunkt und
+  `pubkey`; Tauri verlangt den Eintrag, sonst bricht das Bündeln mit „plugins > updater doesn't exist“ ab). Der Release-Lauf gibt die
+  Datei mit `--config src-tauri/tauri.release.conf.json` an `tauri build`. Lokale und CI-Builds (`ci.yml`) brauchen den privaten
+  Schlüssel deshalb nicht. Ohne registriertes Plugin bleibt der Eintrag in der gebauten App wirkungslos.
 - `TAURI_SIGNING_PRIVATE_KEY` signiert die Updater-Dateien (`.sig`), `tauri-action` lädt `latest.json` hoch
   (`uploadUpdaterJson`), und der Job „Checksums and completeness“ prüft sie: Version, und für `darwin-aarch64`, `darwin-x86_64`
   (beide vom Universal-Bau), `windows-x86_64` und `linux-x86_64` je eine URL und eine Signatur.
@@ -114,8 +117,9 @@ toter Code. Vorbereitet ist nur, was der Bau braucht:
 2. `app/src-tauri/src/lib.rs`: `.plugin(tauri_plugin_process::init())` und `.plugin(tauri_plugin_updater::Builder::new().build())`.
 3. `app/src-tauri/capabilities/updater.json` anlegen (Fenster `main`, Plattformen macOS/windows/linux, Rechte `updater:default` und
    `process:allow-restart`), wie bei Planets.
-4. `app/src-tauri/tauri.conf.json`: `plugins.updater` mit `endpoints` (siehe oben) und `pubkey` (Inhalt von
-   `~/.tauri/siderea-show.key.pub`). Ohne echten öffentlichen Schlüssel lehnt jede gebaute App jedes Update ab.
+4. `plugins.updater` (`endpoints` und `pubkey`) aus `tauri.release.conf.json` nach `app/src-tauri/tauri.conf.json` verschieben, damit
+   auch `pnpm tauri dev` und die CI-Builds die Konfiguration sehen. Ohne echten öffentlichen Schlüssel lehnt jede gebaute App jedes
+   Update ab.
 5. Oberfläche: „Check for Updates…“ im Menü der App und im About-Dialog, Hinweis bei einem neuen Release (Planets: `app/src/updater*.ts`,
    `app/src-tauri/src/update_commands.rs`). Das `.deb` aktualisiert sich nicht selbst, das AppImage schon.
 6. Mit einem Probe-Release testen: GitHub zählt eine Vorabversion nie als „latest“, `releases/latest/download/latest.json` findet sie
@@ -176,18 +180,21 @@ Entwurf löschen, `git push origin :refs/tags/v<version>`, lokal `git tag -d v<v
 
 ## Lokal prüfen
 
-Ein unsignierter Mac-Bau beweist, dass die Bündel-Konfiguration trägt, ohne Secrets und ohne CI:
+Ein unsignierter Mac-Bau beweist, dass die Bündel-Konfiguration trägt, ohne Secrets und ohne CI (geprüft am 2026-11-29: Bündel-ID
+`de.kuhlmay.siderea.show`, Version 0.1.0):
 
 ```bash
 cd app && pnpm tauri build --bundles app    # Ergebnis: target/release/bundle/macos/Siderea Show.app
 ```
 
-Mit Updater-Dateien (so wie der Release-Lauf, mit einem Wegwerf-Schlüssel statt des echten):
+Mit Updater-Dateien (so wie der Release-Lauf) braucht der Bau einen gültigen öffentlichen Schlüssel in der Release-Konfiguration; solange
+dort der Platzhalter steht, geht das nur mit einer Kopie der Konfiguration und einem Wegwerf-Schlüsselpaar:
 
 ```bash
 cd app && pnpm tauri signer generate -w /tmp/wegwerf.key -p wegwerf --ci
+# Kopie von tauri.release.conf.json mit dem Inhalt von /tmp/wegwerf.key.pub als pubkey, z. B. /tmp/release-test.conf.json
 TAURI_SIGNING_PRIVATE_KEY="$(cat /tmp/wegwerf.key)" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=wegwerf \
-  pnpm tauri build --bundles app --config src-tauri/tauri.release.conf.json
+  pnpm tauri build --bundles app --config /tmp/release-test.conf.json    # liefert .app.tar.gz und .app.tar.gz.sig
 ```
 
 Von Hand signieren und notarisieren (falls ein Lauf scheitert): `codesign --force --deep --options runtime --timestamp --sign
