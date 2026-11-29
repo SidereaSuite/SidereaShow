@@ -2,19 +2,22 @@
 //
 // What the window shows (`view`) changes at once; what the operating system does (full screen on, full screen off) follows through a
 // queue, one call at a time, so two quick presses of F cannot overtake each other. A press that is overtaken by the next one is
-// dropped before it touches the window (`generation`).
+// dropped before it touches the window (`generation`). A job ends only when the window has really arrived (`settle`): on macOS
+// `setFullscreen` returns while the animation runs, and the next job (or a resize event) would otherwise see the half-way state.
 //
 // The window can also leave full screen by itself (the green button, Ctrl+Cmd+F, F11): `syncWithWindow` is called on every resize
-// and ends the presentation then. A resize that comes while the window is still going in is not taken for an exit: the exit counts
-// only after the window has been seen in full screen once.
+// and ends the presentation then. Resizes that come while a job of ours is running belong to our own transition and are ignored, and
+// the exit counts only after the window has been seen in full screen once.
 
 import { reactive } from "vue";
 
 /** How long the bar and the cursor stay after the last mouse movement. */
 export const BAR_MS = 2000;
 
-/** The window takes the focus away from the web view again when the animation of leaving full screen ends: ask once more after it. */
-export const FOCUS_RETRY_MS = 800;
+/** The window needs a while for its full-screen animation: how often and for how long it is asked whether it has arrived. */
+export const SETTLE_STEP_MS = 50;
+export const SETTLE_MS = 2500;
+
 
 /** What the presentation needs of the window (the Tauri window, or a fake in the tests). */
 export interface FullscreenWindow {
@@ -28,8 +31,6 @@ export interface PresentationDeps {
   canPresent(): boolean;
   /** A problem the user should read once the toolbar is back (the window could not go into full screen). */
   fail(message: string): void;
-  /** Gives the keyboard focus back to the web view; the window loses it when it leaves full screen (macOS), and the keys go dead. */
-  restoreFocus(): Promise<void>;
 }
 
 export function createPresentation(deps: PresentationDeps) {
@@ -42,6 +43,8 @@ export function createPresentation(deps: PresentationDeps) {
   let enteredFullscreen = false;
   /** The window has been seen in full screen since the presentation began. */
   let seenFullscreen = false;
+  /** Jobs that are changing the window's full-screen state right now; the resizes they cause are no exit of the system. */
+  let transitions = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let held = false;
   let last: { x: number; y: number } | null = null;
@@ -52,12 +55,25 @@ export function createPresentation(deps: PresentationDeps) {
     return queue;
   };
 
-  /** Best effort: a web view that cannot be focused is no reason to report anything. */
-  const refocus = async (): Promise<void> => {
-    const ask = (): Promise<void> => deps.restoreFocus().catch(() => undefined);
-    setTimeout(() => void ask(), FOCUS_RETRY_MS);
-    await ask();
-  };
+  /** Asks the window until it is (or is not) in full screen, at most SETTLE_MS; answers what it last said. */
+  async function settle(target: boolean): Promise<boolean> {
+    let now = await deps.window.isFullscreen();
+    for (let waited = 0; now !== target && waited < SETTLE_MS; waited += SETTLE_STEP_MS) {
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_STEP_MS));
+      now = await deps.window.isFullscreen();
+    }
+    return now;
+  }
+
+  /** Runs `job` as a transition of the window: the resizes meanwhile are ignored by `syncWithWindow`. */
+  async function transition(job: () => Promise<void>): Promise<void> {
+    transitions += 1;
+    try {
+      await job();
+    } finally {
+      transitions -= 1;
+    }
+  }
 
   function restartTimer(): void {
     clearTimeout(timer);
@@ -87,44 +103,49 @@ export function createPresentation(deps: PresentationDeps) {
     seenFullscreen = false;
     // The bar shows for a moment, so the way out is visible.
     showBar();
-    return enqueue(async () => {
-      try {
-        const already = await deps.window.isFullscreen();
-        if (mine !== generation) return;
-        if (already) {
-          seenFullscreen = true;
-          return;
+    return enqueue(() =>
+      transition(async () => {
+        try {
+          // Earlier jobs have settled, so this is where the window really is.
+          const already = await deps.window.isFullscreen();
+          if (mine !== generation) return;
+          if (already) {
+            seenFullscreen = true;
+            return;
+          }
+          await deps.window.setFullscreen(true);
+          enteredFullscreen = true;
+          // A window that is left behind by the next press is taken out of full screen by that press's job, after this one has arrived.
+          if (await settle(true)) seenFullscreen = true;
+        } catch {
+          if (mine !== generation) return;
+          end();
+          deps.fail("Could not switch to full screen.");
         }
-        await deps.window.setFullscreen(true);
-        enteredFullscreen = true;
-        if (mine !== generation) return;
-        seenFullscreen = await deps.window.isFullscreen();
-      } catch {
-        if (mine !== generation) return;
-        end();
-        deps.fail("Could not switch to full screen.");
-      }
-    });
+      }),
+    );
   }
 
   function leave(): Promise<void> {
     if (!view.on) return Promise.resolve();
     end();
-    return enqueue(async () => {
-      if (!enteredFullscreen) return;
-      enteredFullscreen = false;
-      try {
-        await deps.window.setFullscreen(false);
-      } catch {
-        deps.fail("Could not leave full screen.");
-      }
-      await refocus();
-    });
+    return enqueue(() =>
+      transition(async () => {
+        if (!enteredFullscreen) return;
+        enteredFullscreen = false;
+        try {
+          await deps.window.setFullscreen(false);
+          await settle(false);
+        } catch {
+          deps.fail("Could not leave full screen.");
+        }
+      }),
+    );
   }
 
   /** Called on every resize of the window: ends the presentation when the window has left full screen without us. */
   async function syncWithWindow(): Promise<void> {
-    if (!view.on) return;
+    if (!view.on || transitions > 0) return;
     const mine = generation;
     let fullscreen: boolean;
     try {
@@ -132,13 +153,12 @@ export function createPresentation(deps: PresentationDeps) {
     } catch {
       return;
     }
-    if (mine !== generation) return;
+    if (mine !== generation || transitions > 0) return;
     if (fullscreen) seenFullscreen = true;
     else if (seenFullscreen) {
       // The system has done it already: nothing to switch off.
       enteredFullscreen = false;
       end();
-      await refocus();
     }
   }
 

@@ -28,6 +28,8 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.defaultPrevented || event.isComposing || (takesTyping(event.target) && !passesTextField(event))) return;
   const command = commandForKey(event, isMac);
   if (!command || (event.repeat && !repeats(command))) return;
+  // Esc is a key of the presentation only: outside of it, it stays with whatever else may want it.
+  if (command === "leavePresent" && !presentation.view.on) return;
   event.preventDefault();
   runCommand(command);
 }
@@ -62,14 +64,16 @@ onBeforeUnmount(() => {
 <template>
   <!-- inert: while the help or the About dialog is open, nothing behind it takes focus or clicks -->
   <div class="app" :class="{ present: presentation.view.on }" :inert="overlayOpen()">
-    <!-- The presentation leaves only the image: no toolbar, panel, filmstrip or status bar (docs/design.md) -->
+    <!-- The presentation leaves only the image: no toolbar, panel, filmstrip or status bar (docs/design.md). The panel and the filmstrip
+         stay mounted and are only hidden, so what they hold (the header filter, open rows, the strip's scroll position) is still there
+         afterwards. -->
     <Toolbar v-if="!presentation.view.on" />
     <div class="main" :class="{ nopanel: !state.panelOpen || presentation.view.on }" :style="mainStyle">
       <div class="stage">
         <ImageView />
-        <Filmstrip v-if="!presentation.view.on" />
+        <Filmstrip />
       </div>
-      <SidePanel v-if="state.panelOpen && !presentation.view.on" />
+      <SidePanel v-if="state.panelOpen" v-show="!presentation.view.on" />
     </div>
     <StatusBar v-if="!presentation.view.on" />
   </div>

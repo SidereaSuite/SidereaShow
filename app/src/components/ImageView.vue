@@ -145,7 +145,8 @@ function onPointerMove(event: PointerEvent): void {
   presentation.pointerMoved(event.clientX, event.clientY);
   const p = point(event);
   if (grab) panTo(p.x - grab.x, p.y - grab.y);
-  hoverAt(p);
+  // The pixel read-out is in the status bar, which the presentation hides: no request per mouse move then.
+  if (!presentation.view.on) hoverAt(p);
 }
 
 function onPointerUp(event: PointerEvent): void {
@@ -159,7 +160,7 @@ function onWheel(event: WheelEvent): void {
   event.preventDefault();
   const p = point(event);
   zoomBy(wheelFactor(event), p);
-  hoverAt(p);
+  if (!presentation.view.on) hoverAt(p);
 }
 
 // A double click switches between Fit and 100 % around the pointer.

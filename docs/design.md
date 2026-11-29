@@ -104,16 +104,23 @@ Von links: **Open** (Icon + Text), Dateiname (gekürzt in der Mitte, Tooltip mit
 
 ## Vollbild-Präsentation
 
-- `F` oder **Present** (Toolbar, am Mac auch View > Present): Fenster geht in den Vollbildmodus des Systems (am Mac der eigene Space),
+- `F` (Windows und Linux auch `F11`) oder **Present** (Toolbar, am Mac auch View > Present): Fenster geht in den Vollbildmodus des Systems (am Mac der eigene Space),
   Toolbar, Panel, Filmstreifen und Statusleiste verschwinden, der Bildbereich wird schwarz (`--present-bg`, `#000`, in beiden Themes)
   statt `--canvas`, das Bild passt sich der neuen Größe an (Fit folgt, ein gezoomter Ausschnitt bleibt). Ohne Bild tut `F` nichts.
 - Info-Zeile bleibt, wenn sie an war (unten mittig, `--fs-present` = 15 px, Plakette wie sonst); die Zoom-Plakette entfällt. ←/→ blättert,
   Zoom per Taste, Rad und `0` funktioniert weiter. `P` tut nichts (das Panel ist ohnehin weg), `I` schaltet die Info-Zeile.
 - Mausbewegung blendet für 2 s oben mittig eine schmale Plakette mit „‹ 12 / 48 ›“ und **Exit** ein (alles klickbar; sie bleibt, solange der
   Zeiger auf ihr ruht); danach verschwindet sie samt Mauszeiger. Beim Start zeigt sie sich einmal 2 s lang.
+- Panel und Filmstreifen bleiben eingehängt und werden nur ausgeblendet, damit Filter, aufgeklappte Zeilen und Scrollposition nach dem
+  Beenden noch da sind.
 - Esc oder `F` beendet: das vorige Layout kommt zurück, das Fenster verlässt den Vollbildmodus – war es schon vorher im Vollbild, bleibt es
   dort und nur die Bedienflächen kommen zurück.
-- Verlässt das System den Vollbildmodus selbst (grüner Knopf, Ctrl+Cmd+F), endet die Präsentation mit (Fenster-Resize wird geprüft).
+- Verlässt das System den Vollbildmodus selbst (grüner Knopf, Ctrl+Cmd+F), endet die Präsentation mit (Fenster-Resize wird geprüft). Jeder
+  Wechsel wartet, bis das Fenster wirklich angekommen ist (die macOS-Animation läuft nach `setFullscreen` weiter), und Resizes während
+  des eigenen Wechsels zählen nicht als Ausstieg des Systems.
+- Tastaturfokus: am Mac nimmt das Fenster dem Web View beim Verlassen des Vollbilds den Fokus (alle Tasten tot bis zum Klick). Die Rust-Seite
+  (`app/src-tauri/src/focus.rs`) gibt ihn zurück, sobald die Resizes des Hauptfensters 200 ms ruhen – ohne Fenster-Capability, auch für das
+  Vollbild über den grünen Knopf.
 - Hilfe und About öffnen sich über der Präsentation (`F1`, `?`); Esc schließt zuerst sie, erst das nächste Esc die Präsentation.
 
 ## Zustände und Zugänglichkeit

@@ -3,6 +3,7 @@
 //! Vue frontend (`app/src`), documented in `docs/ipc.md`.
 
 mod dto;
+mod focus;
 mod header;
 mod latest;
 mod menu;
@@ -473,6 +474,7 @@ pub fn run() {
                 let _ = handle.emit("thumbnail-ready", ThumbnailReadyDto::from(event));
             });
             app.manage(state);
+            focus::keep_web_view_focused(app.handle());
             // Windows and Linux start the app with the file as an argument; so does a start from a terminal on the Mac.
             opening::queue(app.handle(), opening::startup_paths());
             Ok(())

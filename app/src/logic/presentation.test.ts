@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BAR_MS, FOCUS_RETRY_MS, createPresentation, type FullscreenWindow } from "./presentation";
+import { BAR_MS, createPresentation, type FullscreenWindow } from "./presentation";
 
 /** A window whose full-screen state the test controls; calls are recorded. */
 function fakeWindow(initial = false) {
@@ -18,9 +18,8 @@ function fakeWindow(initial = false) {
 function setup(options: { initial?: boolean; canPresent?: boolean } = {}) {
   const win = fakeWindow(options.initial ?? false);
   const fail = vi.fn();
-  const restoreFocus = vi.fn(async () => undefined);
-  const presentation = createPresentation({ window: win, canPresent: () => options.canPresent ?? true, fail, restoreFocus });
-  return { win, fail, restoreFocus, presentation };
+  const presentation = createPresentation({ window: win, canPresent: () => options.canPresent ?? true, fail });
+  return { win, fail, presentation };
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -96,40 +95,103 @@ describe("entering and leaving", () => {
   });
 });
 
-describe("the keyboard focus", () => {
-  it("goes back to the web view after the window has left full screen, which takes the focus away on macOS", async () => {
-    const { win, restoreFocus, presentation } = setup();
-    await presentation.enter();
-    expect(restoreFocus).not.toHaveBeenCalled();
-    await presentation.leave();
-    expect(win.calls).toEqual(["set:true", "set:false"]);
-    expect(restoreFocus).toHaveBeenCalledTimes(1);
+/**
+ * A window like the Mac's: `setFullscreen` returns at once, the state changes only when the animation ends, and every change is
+ * announced as a resize (the test calls `syncWithWindow` for it, as App.vue does on `onResized`).
+ */
+function animatedWindow(animationMs: number, onResize: () => Promise<void>) {
+  const win = {
+    fullscreen: false,
+    calls: [] as boolean[],
+    isFullscreen: async () => win.fullscreen,
+    setFullscreen: async (on: boolean) => {
+      win.calls.push(on);
+      setTimeout(() => {
+        win.fullscreen = on;
+        void onResize();
+      }, animationMs);
+    },
+  };
+  return win;
+}
+
+describe("a window that finishes its full-screen animation later", () => {
+  function animated(animationMs = 600) {
+    let sync: () => Promise<void> = async () => undefined;
+    const win = animatedWindow(animationMs, () => sync());
+    const presentation = createPresentation({ window: win, canPresent: () => true, fail: vi.fn() });
+    sync = presentation.syncWithWindow;
+    return { win, presentation };
+  }
+
+  it("keeps a presentation that is started while the leaving animation still runs", async () => {
+    const { win, presentation } = animated();
+    const entered = presentation.enter();
+    await vi.advanceTimersByTimeAsync(700);
+    await entered;
+    expect(win.fullscreen).toBe(true);
+    // Esc and F again before the window is out of full screen: the late resize of the exit must not end the new presentation.
+    void presentation.leave();
+    const again = presentation.enter();
+    await vi.advanceTimersByTimeAsync(5000);
+    await again;
+    expect(presentation.view.on).toBe(true);
+    expect(win.fullscreen).toBe(true);
   });
 
-  it("asks again once the leaving animation is over, because macOS takes the focus again when it ends", async () => {
-    const { restoreFocus, presentation } = setup();
-    await presentation.enter();
-    await presentation.leave();
-    expect(restoreFocus).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(FOCUS_RETRY_MS - 1);
-    expect(restoreFocus).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(1);
-    expect(restoreFocus).toHaveBeenCalledTimes(2);
+  it("F, Esc, F in a row ends up presenting in full screen and stays there", async () => {
+    const { win, presentation } = animated();
+    const jobs = [presentation.enter(), presentation.leave(), presentation.enter()];
+    await vi.advanceTimersByTimeAsync(8000);
+    await Promise.all(jobs);
+    expect(presentation.view.on).toBe(true);
+    expect(win.fullscreen).toBe(true);
   });
 
-  it("goes back after the system has left full screen as well", async () => {
-    const { win, restoreFocus, presentation } = setup();
-    await presentation.enter();
+  it("Esc right after the window went into full screen takes it out again once the animation is over", async () => {
+    const { win, presentation } = animated();
+    const entered = presentation.enter();
+    const left = presentation.leave();
+    await vi.advanceTimersByTimeAsync(8000);
+    await Promise.all([entered, left]);
+    expect(presentation.view.on).toBe(false);
+    expect(win.fullscreen).toBe(false);
+  });
+
+  it("does not send the window back while it is still going in", async () => {
+    const { win, presentation } = animated();
+    void presentation.enter();
+    await vi.advanceTimersByTimeAsync(100);
+    const left = presentation.leave();
+    await vi.advanceTimersByTimeAsync(300);
+    // 400 ms into the 600 ms going-in animation: nothing may have been asked of the window yet.
+    expect(win.calls).toEqual([true]);
+    await vi.advanceTimersByTimeAsync(8000);
+    await left;
+    expect(win.calls).toEqual([true, false]);
+    expect(win.fullscreen).toBe(false);
+  });
+
+  it("still ends the presentation when the system leaves full screen later on", async () => {
+    const { win, presentation } = animated();
+    const entered = presentation.enter();
+    await vi.advanceTimersByTimeAsync(700);
+    await entered;
     win.fullscreen = false;
     await presentation.syncWithWindow();
-    expect(restoreFocus).toHaveBeenCalledTimes(1);
+    expect(presentation.view.on).toBe(false);
   });
 
-  it("is left alone when the window stayed in full screen", async () => {
-    const { restoreFocus, presentation } = setup({ initial: true });
-    await presentation.enter();
-    await presentation.leave();
-    expect(restoreFocus).not.toHaveBeenCalled();
+  it("gives up waiting for a window that never gets there, and keeps presenting", async () => {
+    const { win, presentation } = animated(1_000_000);
+    const entered = presentation.enter();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await entered;
+    expect(win.fullscreen).toBe(false);
+    expect(presentation.view.on).toBe(true);
+    // The window comes later: that is no exit either.
+    await presentation.syncWithWindow();
+    expect(presentation.view.on).toBe(true);
   });
 });
 
@@ -227,9 +289,6 @@ describe("the bar and the cursor", () => {
     await presentation.enter();
     await presentation.leave();
     expect(presentation.view.bar).toBe(false);
-    // Only the second try to give the focus back is left; the bar has no timer.
-    expect(vi.getTimerCount()).toBe(1);
-    vi.advanceTimersByTime(FOCUS_RETRY_MS);
     expect(vi.getTimerCount()).toBe(0);
   });
 

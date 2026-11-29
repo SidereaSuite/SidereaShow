@@ -2,8 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { scrollToShow, tabStop, tileLeft, trackWidth, visibleRange } from "../logic/filmstrip";
 import FilmTile from "./FilmTile.vue";
-import { openFolderFile, requestThumbnailRange, state, toggleFilmstrip } from "../state";
+import { openFolderFile, presentation, requestThumbnailRange, state, toggleFilmstrip } from "../state";
 
+// Hidden, not removed, in the presentation, so the scroll position and the tiles are still there afterwards.
 // The filmstrip of the folder (docs/design.md): a tile per file, the current one framed and kept in view, "n / m" at the right, folded
 // away with the chevron. Only the tiles near the viewport exist as elements, and only for those are thumbnails asked for.
 
@@ -96,7 +97,7 @@ const position = computed(() => `${index.value + 1} / ${count.value}`);
 </script>
 
 <template>
-  <nav v-if="shown" ref="nav" class="film" :class="{ folded: !state.filmstripOpen }" aria-label="Files in this folder">
+  <nav v-if="shown" v-show="!presentation.view.on" ref="nav" class="film" :class="{ folded: !state.filmstripOpen }" aria-label="Files in this folder">
     <div v-show="state.filmstripOpen" ref="strip" class="strip" @scroll.passive="measure" @wheel="onWheel">
       <ul class="track" :style="{ width: `${trackWidth(count)}px` }">
         <li v-for="tile in tiles" :key="tile.i" class="slot" :style="{ left: `${tileLeft(tile.i)}px` }" :aria-posinset="tile.i + 1" :aria-setsize="count">

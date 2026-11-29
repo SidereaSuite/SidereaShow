@@ -2,7 +2,7 @@
 //
 //   Cmd/Ctrl+O  open     0  fit     1  100 %     + / −  zoom     A  Auto     L  Linked     D  Debayer     P  panel     I  info line
 //   F1 or ?  help     ← / →  previous and next file of the folder     Home / End  first and last file
-//   F  full-screen presentation on or off     Esc  leave the presentation (a no-op outside of it)
+//   F (F11 on Windows and Linux)  full-screen presentation on or off     Esc  leave the presentation (a no-op outside of it)
 //
 // Tab is not a command: it moves the keyboard focus, so the image area is no focus trap (docs/design.md).
 //
@@ -49,6 +49,9 @@ export function commandForKey(event: KeyInput, mac: boolean): CommandId | null {
       return "toggleInfoLine";
     case "f":
       return "present";
+    case "f11":
+      // The habitual key for full screen on Windows and Linux; F11 on the Mac belongs to the system (show desktop).
+      return mac ? null : "present";
     case "escape":
       return "leavePresent";
     case "f1":

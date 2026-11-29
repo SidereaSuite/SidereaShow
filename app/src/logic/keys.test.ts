@@ -66,6 +66,11 @@ describe("commandForKey", () => {
     }
   });
 
+  it("also presents with F11 on Windows and Linux, and leaves F11 to the system on the Mac", () => {
+    expect(commandForKey(key("F11"), false)).toBe("present");
+    expect(commandForKey(key("F11"), true)).toBeNull();
+  });
+
   it("takes no F with Ctrl, Cmd or Alt, which belong to the system (find)", () => {
     expect(commandForKey(key("f", { ctrlKey: true }), false)).toBeNull();
     expect(commandForKey(key("f", { metaKey: true }), true)).toBeNull();

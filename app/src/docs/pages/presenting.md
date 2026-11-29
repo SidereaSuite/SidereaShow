@@ -9,7 +9,7 @@ To show your images to others, or just to see them large, present them in full s
 
 ## Start and stop
 
-Press **F** or click **Present** in the toolbar (on a Mac also **View > Present**). The window goes into the full-screen mode of your system. The toolbar, the panel, the filmstrip and the status bar disappear, and the area around the image turns black. Without an open image there is nothing to present.
+Press **F** (on Windows and Linux also **F11**) or click **Present** in the toolbar (on a Mac also **View > Present**). The window goes into the full-screen mode of your system. The toolbar, the panel, the filmstrip and the status bar disappear, and the area around the image turns black. Without an open image there is nothing to present.
 
 Press **Esc** or **F** again, or click **Exit**, to leave. The window goes back to what it was. If it already was in full screen before you pressed **F**, it stays in full screen and only the toolbar, panel, filmstrip and status bar come back.
 

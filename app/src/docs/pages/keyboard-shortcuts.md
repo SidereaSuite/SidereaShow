@@ -22,7 +22,7 @@ On Windows and Linux **Ctrl+0**, **Ctrl+1**, **Ctrl++** and **Ctrl+−** work li
 | **P** | Show or hide the panel |
 | **←** and **→** | Previous and next file of the folder; no wrap-around (also with the focus in the filmstrip) |
 | **Home** and **End** | First and last file of the folder |
-| **F** | Full-screen presentation on or off |
+| **F** (also **F11** on Windows and Linux) | Full-screen presentation on or off |
 | **Esc** | Close this help; in a presentation, leave it |
 | **F1** or **?** | Open this help (**F1** also works while a text field has the focus) |
 
