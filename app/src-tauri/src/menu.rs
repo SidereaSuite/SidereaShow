@@ -79,8 +79,12 @@ pub fn install(app: &App) -> tauri::Result<()> {
         ],
     )?;
     app.set_menu(menu)?;
-    window_menu.set_as_windows_menu_for_nsapp()?;
-    help_menu.set_as_help_menu_for_nsapp()?;
+    // These two exist only in the macOS build of Tauri; the module still has to compile on Windows and Linux.
+    #[cfg(target_os = "macos")]
+    {
+        window_menu.set_as_windows_menu_for_nsapp()?;
+        help_menu.set_as_help_menu_for_nsapp()?;
+    }
 
     app.on_menu_event(|app, event| {
         let _ = app.emit("menu-action", event.id().as_ref());
