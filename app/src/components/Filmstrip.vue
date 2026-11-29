@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { scrollToShow, tileLeft, trackWidth, visibleRange } from "../logic/filmstrip";
+import { scrollToShow, tabStop, tileLeft, trackWidth, visibleRange } from "../logic/filmstrip";
 import FilmTile from "./FilmTile.vue";
 import { openFolderFile, requestThumbnailRange, state, toggleFilmstrip } from "../state";
 
@@ -22,6 +22,8 @@ const scrollLeft = ref(0);
 const width = ref(0);
 
 const rendered = computed(() => visibleRange(scrollLeft.value, width.value, count.value, OVERSCAN));
+// The tile Tab reaches: the current one, or the first rendered one while the current one is scrolled out.
+const stop = computed(() => tabStop(index.value, rendered.value.start, rendered.value.end));
 const tiles = computed(() => {
   const files = state.folder?.files ?? [];
   const out: { i: number; name: string }[] = [];
@@ -98,7 +100,7 @@ const position = computed(() => `${index.value + 1} / ${count.value}`);
     <div v-show="state.filmstripOpen" ref="strip" class="strip" @scroll.passive="measure" @wheel="onWheel">
       <ul class="track" :style="{ width: `${trackWidth(count)}px` }">
         <li v-for="tile in tiles" :key="tile.i" class="slot" :style="{ left: `${tileLeft(tile.i)}px` }" :aria-posinset="tile.i + 1" :aria-setsize="count">
-          <FilmTile :name="tile.name" :current="tile.i === index" :thumb="state.thumbs[tile.i]" @open="openFolderFile(tile.i)" />
+          <FilmTile :name="tile.name" :current="tile.i === index" :tabbable="tile.i === stop" :thumb="state.thumbs[tile.i]" @open="openFolderFile(tile.i)" />
         </li>
       </ul>
     </div>

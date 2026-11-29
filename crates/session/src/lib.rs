@@ -27,6 +27,7 @@ pub use settings::{SETTINGS_FILE, Settings};
 pub use thumbs::{Thumb, ThumbStatus};
 pub use view::{DebayerInfo, HistogramKind, Session, Shown, ViewInfo, ViewState};
 
+use cache::FileStamp;
 use show_core::{
     BayerPattern, Image, RenderError, SampleKind, StretchMode, debayer_bilinear, default_params,
 };
@@ -46,6 +47,9 @@ pub enum SessionError {
     /// A file that failed to open earlier and has not changed since; the text is the original message.
     #[error("{0}")]
     Remembered(String),
+    /// A newer request took over while this one was being decoded; the work was dropped at a safe point.
+    #[error("The request was overtaken by a newer one.")]
+    Cancelled,
 }
 
 /// What the window shows about the current image.
@@ -78,6 +82,8 @@ pub struct Loaded {
     bayer_hint: bool,
     /// The debayered image, when it was made ahead of time (the prefetch does that while the user looks at another file).
     derived: Option<Derived>,
+    /// The stamp of the file as it was before it was read; the cache and the "image on screen" are keyed by it.
+    stamp: Option<FileStamp>,
 }
 
 /// The debayered image of a mosaic and the pattern it was made with.
@@ -107,17 +113,35 @@ pub(crate) fn first_image_hdu(doc: &Document) -> Option<usize> {
 impl Loaded {
     /// Opens a file and decodes its first image.
     pub fn load(path: &Path) -> Result<Loaded, SessionError> {
+        Self::load_cancellable(path, &|| false)
+    }
+
+    /// [`Loaded::load`] that asks `cancel` at the safe points (after the headers, after the samples are read, before the pyramid and
+    /// the statistics are built) and gives up with [`SessionError::Cancelled`] when it says yes: a request that was overtaken
+    /// does not pay for the rest of the work.
+    pub fn load_cancellable(
+        path: &Path,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Loaded, SessionError> {
         let doc = Arc::new(show_io::open(path)?);
+        if cancel() {
+            return Err(SessionError::Cancelled);
+        }
         let hdu = first_image_hdu(&doc).ok_or(SessionError::NoImage)?;
-        Self::decode(doc, hdu, 0)
+        Self::decode(doc, hdu, 0, cancel)
     }
 
     /// The same document with another HDU or cube plane decoded.
     pub fn select(&self, hdu: usize, plane: usize) -> Result<Loaded, SessionError> {
-        Self::decode(Arc::clone(&self.doc), hdu, plane)
+        Self::decode(Arc::clone(&self.doc), hdu, plane, &|| false)
     }
 
-    fn decode(doc: Arc<Document>, hdu: usize, plane: usize) -> Result<Loaded, SessionError> {
+    fn decode(
+        doc: Arc<Document>,
+        hdu: usize,
+        plane: usize,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Loaded, SessionError> {
         let info = doc
             .hdus
             .get(hdu)
@@ -126,6 +150,9 @@ impl Loaded {
         // A cube is read plane by plane; mono and RGB images come as one piece.
         let cube = !matches!(info.depth, 0..=1 | 3);
         let image = show_io::read_image(&doc, hdu, cube.then_some(plane))?;
+        if cancel() {
+            return Err(SessionError::Cancelled);
+        }
         let source = Source::new(image);
         let stretched =
             default_params(source.pyramid().image(), source.stats()).mode != StretchMode::AutoStf;
@@ -143,6 +170,7 @@ impl Loaded {
             stretched,
             bayer_hint,
             derived: None,
+            stamp: None,
         })
     }
 
@@ -175,6 +203,17 @@ impl Loaded {
     /// Whether the debayered image was made ahead of time.
     pub fn has_debayered(&self) -> bool {
         self.derived.is_some()
+    }
+
+    /// Notes the stamp the file had before it was read.
+    #[must_use]
+    pub(crate) fn with_stamp(mut self, stamp: FileStamp) -> Loaded {
+        self.stamp = Some(stamp);
+        self
+    }
+
+    pub(crate) fn stamp(&self) -> Option<&FileStamp> {
+        self.stamp.as_ref()
     }
 
     /// Both are images of the same opened document (another HDU or plane of one file).
@@ -243,6 +282,17 @@ mod tests {
             out_h: height,
             channel: ChannelView::Rgb,
         }
+    }
+
+    #[test]
+    fn a_load_that_is_cancelled_gives_up_before_it_builds_anything() {
+        let dir = TempDir::new();
+        let path = dir.write("a.fits", &u16_fits(8, 4, |x, y| (x + 10 * y) as u16));
+        assert!(matches!(
+            Loaded::load_cancellable(&path, &|| true),
+            Err(SessionError::Cancelled)
+        ));
+        assert!(Loaded::load_cancellable(&path, &|| false).is_ok());
     }
 
     #[test]

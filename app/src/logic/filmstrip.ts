@@ -86,3 +86,6 @@ export function farthest(held: readonly number[], centre: number, keep: number):
   if (held.length <= keep) return [];
   return [...held].sort((a, b) => Math.abs(b - centre) - Math.abs(a - centre)).slice(0, held.length - keep);
 }
+
+/** The tile the Tab key reaches: the current one, or the first one that exists while the current one is scrolled out of the rendered range. */
+export const tabStop = (index: number, start: number, end: number): number => (index >= start && index < end ? index : start);

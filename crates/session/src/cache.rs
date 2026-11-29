@@ -17,7 +17,9 @@ use crate::{Loaded, first_image_hdu};
 /// (`ctime`, which a program cannot set and which moves with every write or replace, also with a metadata-only change such as an
 /// extended attribute, which only costs one more decode); on Windows the creation time. That one is weaker: NTFS gives a file that
 /// is created or renamed onto a name just freed the old creation time (file system tunneling), so on Windows only size and mtime
-/// do the work until the file index or change time is added. All of it comes from the one `metadata()` call that reads the size; no file content is read.
+/// do the work until the file index or change time is added. On a filesystem whose change time has a granularity of a second (ext3,
+/// HFS+, some network shares) a same-size rewrite within the same second as the first read stays undetected. All of it comes from the
+/// one `metadata()` call that reads the size; no file content is read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FileStamp {
     mtime: Option<SystemTime>,
@@ -161,7 +163,7 @@ impl Cache {
             victims.push(old.loaded);
         }
         self.bytes += bytes;
-        self.evict(Some(&key), shown, &mut victims);
+        self.evict(Some(&key), shown, &[], &mut victims);
         if !keep_new && self.over_limit() {
             if let Some(entry) = self.lru.remove(&key) {
                 self.bytes -= entry.bytes;
@@ -169,6 +171,52 @@ impl Cache {
             }
             return (false, victims);
         }
+        (true, victims)
+    }
+
+    /// Whether an image of `extra` bytes fits next to what a prefetch must not push out: the `shown` image and the cached images of
+    /// the other prefetch `targets`. `own` is the file of the new image (an older entry of it is replaced, so it does not count).
+    pub fn fits_next_to(
+        &self,
+        extra: usize,
+        shown: Option<&CacheKey>,
+        targets: &[PathBuf],
+        own: &Path,
+    ) -> bool {
+        let (bytes, count) = self
+            .lru
+            .iter()
+            .filter(|(key, _)| {
+                key.path != own && (Some(*key) == shown || targets.contains(&key.path))
+            })
+            .fold((0_usize, 0_usize), |(b, n), (_, entry)| {
+                (b + entry.bytes, n + 1)
+            });
+        bytes.saturating_add(extra) <= self.budget && count < self.capacity
+    }
+
+    /// Adds a prefetched image. Unlike [`Cache::insert`] it never pushes out the shown image or the cached image of another target:
+    /// when it does not fit next to those, it is not added at all (and nothing is evicted for it). It returns whether it was added,
+    /// and the images that left (the new one among them when it was refused).
+    #[must_use]
+    pub fn insert_prefetch(
+        &mut self,
+        key: CacheKey,
+        loaded: Arc<Loaded>,
+        shown: Option<&CacheKey>,
+        targets: &[PathBuf],
+    ) -> (bool, Vec<Arc<Loaded>>) {
+        if !self.fits_next_to(loaded.bytes(), shown, targets, &key.path) {
+            return (false, vec![loaded]);
+        }
+        let bytes = loaded.bytes();
+        let mut victims = Vec::new();
+        if let Some(old) = self.lru.insert(key.clone(), Entry { loaded, bytes }) {
+            self.bytes -= old.bytes;
+            victims.push(old.loaded);
+        }
+        self.bytes += bytes;
+        self.evict(Some(&key), shown, targets, &mut victims);
         (true, victims)
     }
 
@@ -190,7 +238,7 @@ impl Cache {
     #[must_use]
     pub fn trim(&mut self, shown: Option<&CacheKey>) -> Vec<Arc<Loaded>> {
         let mut victims = Vec::new();
-        self.evict(None, shown, &mut victims);
+        self.evict(None, shown, &[], &mut victims);
         victims
     }
 
@@ -198,17 +246,18 @@ impl Cache {
         self.lru.len() > self.capacity || self.bytes > self.budget
     }
 
-    /// Drops the least recently used images that are neither `newest` nor `shown`, until the limits hold.
+    /// Drops the least recently used images that are neither `newest` nor `shown` nor of a file in `keep`, until the limits hold.
     fn evict(
         &mut self,
         newest: Option<&CacheKey>,
         shown: Option<&CacheKey>,
+        keep: &[PathBuf],
         victims: &mut Vec<Arc<Loaded>>,
     ) {
         while self.over_limit() {
-            let victim = self
-                .lru
-                .oldest_where(|key, _| Some(key) != newest && Some(key) != shown);
+            let victim = self.lru.oldest_where(|key, _| {
+                Some(key) != newest && Some(key) != shown && !keep.contains(&key.path)
+            });
             let Some(entry) = victim.and_then(|key| self.lru.remove(&key)) else {
                 break;
             };
@@ -379,16 +428,22 @@ mod tests {
         let path = dir.write("a.fits", &[1_u8; 4096]);
         let before = FileStamp::of(&path).unwrap();
         let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
-        // Linux stamps inodes with a coarse clock (one tick, a few milliseconds before kernel 6.13): the rewrite needs a tick of its own.
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        std::fs::write(&path, [2_u8; 4096]).unwrap();
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(mtime)
-            .unwrap();
-        let after = FileStamp::of(&path).unwrap();
+        // The change time moves with the clock of the filesystem (a jiffy on Linux, a second on some filesystems): rewrite until it did.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let after = loop {
+            std::fs::write(&path, [2_u8; 4096]).unwrap();
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(mtime)
+                .unwrap();
+            let after = FileStamp::of(&path).unwrap();
+            if after != before || std::time::Instant::now() > deadline {
+                break after;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
         assert_eq!(after.len, before.len);
         assert_eq!(after.mtime, before.mtime);
         assert_ne!(after, before);

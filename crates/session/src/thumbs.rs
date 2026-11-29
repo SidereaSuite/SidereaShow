@@ -68,8 +68,9 @@ pub struct ThumbStore {
     queue: VecDeque<PathBuf>,
 }
 
-/// Requests that are not served yet are kept, but not without bound.
-const QUEUE_LIMIT: usize = 4096;
+/// Requests that are not served yet are kept, but not without bound: as many as the thumbnails the store keeps, since a result that is
+/// older than that many newer ones is gone before anybody looks at it.
+const QUEUE_LIMIT: usize = 512;
 
 impl ThumbStore {
     pub fn new(capacity: usize) -> ThumbStore {
@@ -283,6 +284,17 @@ fn reduce(
     let mut planes = vec![vec![0.0_f32; out_w * out_h]; channels];
     let mean = |sum: f32, n: u32| if n == 0 { f32::NAN } else { sum / n as f32 };
     for (c, plane) in planes.iter_mut().enumerate() {
+        // The mosaic sites of this channel: one for red and blue, two for green.
+        let sites: Vec<(usize, usize)> = bayer
+            .map(|pattern| {
+                let (red, blue) = red_blue_sites(pattern);
+                match c {
+                    0 => vec![red],
+                    1 => green_sites(red, blue).to_vec(),
+                    _ => vec![blue],
+                }
+            })
+            .unwrap_or_default();
         plane
             .par_chunks_mut(out_w)
             .enumerate()
@@ -304,13 +316,7 @@ fn reduce(
                                 }
                             }
                         }
-                        Some(pattern) => {
-                            let (red, blue) = red_blue_sites(pattern);
-                            let sites: Vec<(usize, usize)> = match c {
-                                0 => vec![red],
-                                1 => green_sites(red, blue).to_vec(),
-                                _ => vec![blue],
-                            };
+                        Some(_) => {
                             let src = &image.planes[0];
                             for cy in y0..y1 {
                                 for cx in x0..x1 {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GAP, PAD, PITCH, TILE, extensionOf, farthest, isCurrentGeneration, middleTruncate, missing, scrollToShow, stepTarget, tileLeft, trackWidth, visibleRange } from "./filmstrip";
+import { GAP, PAD, PITCH, TILE, extensionOf, tabStop, farthest, isCurrentGeneration, middleTruncate, missing, scrollToShow, stepTarget, tileLeft, trackWidth, visibleRange } from "./filmstrip";
 
 describe("stepTarget", () => {
   it("goes to the neighbour and does not wrap around at the ends", () => {
@@ -123,5 +123,17 @@ describe("thumbnails by folder generation", () => {
     const held = [0, 1, 2, 50, 51, 52, 100];
     expect(farthest(held, 50, 4).sort((a, b) => a - b)).toEqual([0, 1, 100]);
     expect(farthest(held, 50, 10)).toEqual([]);
+  });
+});
+
+describe("tabStop", () => {
+  it("is the current tile while it is rendered", () => {
+    expect(tabStop(12, 8, 20)).toBe(12);
+  });
+
+  it("is the first rendered tile while the current one is scrolled out, so Tab still reaches the strip", () => {
+    expect(tabStop(2, 8, 20)).toBe(8);
+    expect(tabStop(40, 8, 20)).toBe(8);
+    expect(tabStop(20, 8, 20)).toBe(8);
   });
 });

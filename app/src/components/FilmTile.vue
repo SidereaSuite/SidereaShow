@@ -6,7 +6,7 @@ import type { ThumbEntry } from "../state";
 // One tile of the filmstrip: the thumbnail fitted into 72 x 72, or a placeholder with the file extension until it is made, or an error
 // marker when the file could not be read. The name stands below, cut in the middle.
 
-const props = defineProps<{ name: string; current: boolean; thumb: ThumbEntry | undefined }>();
+const props = defineProps<{ name: string; current: boolean; tabbable: boolean; thumb: ThumbEntry | undefined }>();
 defineEmits<{ open: [] }>();
 
 /** About as many characters as fit under a tile in --fs-xs. */
@@ -33,8 +33,8 @@ watch(() => props.thumb, draw, { flush: "post" });
 </script>
 
 <template>
-  <button class="tile" :class="{ current }" :tabindex="current ? 0 : -1" :aria-current="current ? 'true' : undefined" :aria-label="label" :title="name" @click="$emit('open')">
-    <span class="frame" :class="{ failed }">
+  <button class="tile" :class="{ current }" :tabindex="tabbable ? 0 : -1" :aria-current="current ? 'true' : undefined" :aria-label="label" :title="name" @click="$emit('open')">
+    <span class="frame" :class="{ failed, placeholder: thumb?.state !== 'ready' }">
       <canvas v-if="thumb?.state === 'ready'" ref="canvas" class="pic" aria-hidden="true"></canvas>
       <template v-else>
         <svg v-if="failed" class="mark" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -92,7 +92,7 @@ watch(() => props.thumb, draw, { flush: "post" });
   object-fit: contain;
 }
 /* Not made yet: a raised surface with the extension. A file that could not be read gets the danger colour and a mark besides. */
-.frame:not(:has(.pic)) {
+.frame.placeholder {
   background: var(--raised);
 }
 .ext {

@@ -85,6 +85,11 @@ impl ViewState {
         }
     }
 
+    /// Whether Debayer is on: the neighbours of a Bayer frame are prepared in colour only then.
+    pub fn debayer_enabled(&self) -> bool {
+        self.debayer
+    }
+
     /// The Auto choice that carries from file to file (what the app stores in its settings).
     pub fn auto_preference(&self) -> bool {
         self.auto

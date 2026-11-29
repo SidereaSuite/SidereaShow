@@ -13,6 +13,7 @@ async function start(): Promise<void> {
   createApp(App).mount("#app");
   openDroppedFiles();
   void watchOpenedFiles();
+  if (import.meta.env.DEV) void import("./devTiming").then((timing) => timing.installDevTiming());
 }
 
 void start();

@@ -245,9 +245,14 @@ export async function openFile(path: string): Promise<void> {
   const token = loads.next();
   state.loading = true;
   browsingTo = null;
+  indexPending = null;
   try {
     const doc = await api.openPath(path, token);
-    if (!loads.isCurrent(token)) return;
+    if (!loads.isCurrent(token)) {
+      // The backend arrived at this file anyway (the answer was overtaken only in the window): its folder may not be the one shown.
+      void refreshFolder();
+      return;
+    }
     showDocument(doc, doc.path === state.doc?.path);
     void refreshFolder();
   } catch (error) {
@@ -274,15 +279,27 @@ function showFailure(message: string, file: string): void {
 
 // ---- folder and filmstrip ----------------------------------------------------------------------------------------------
 
-/** Most thumbnails the window holds; the ones farthest from the current file go first. */
+/** Most thumbnails the window holds; the ones farthest from the tiles in view go first. */
 const THUMBS_KEPT = 400;
 
-/** The indices of the folder (this generation) that have been asked for; a tile asks only once. */
-let requested = new Set<number>();
+/** The indices of the folder (this generation) whose thumbnail has been read from the backend once; the event follows for a pending one. */
+let read = new Set<number>();
+/** The range last sent to the backend: the same one is not sent twice in a row. */
+let lastAsked: { gen: number; start: number; end: number } | null = null;
+/** The middle of the tiles in view: the thumbnails far from it are let go first. */
+let viewCentre: number | null = null;
 /** The position of a file that is being opened from the folder: until it is there, a folder read must not move the position back. */
 let browsingTo: number | null = null;
 /** The newest `folder` read; an older answer is dropped. */
 const folderReads = createLatest();
+
+/** Forgets what is known of the thumbnails (the folder is another one). */
+export function resetThumbnails(): void {
+  state.thumbs = {};
+  read = new Set();
+  lastAsked = null;
+  viewCentre = null;
+}
 
 /** Reads the folder of the open file. Another generation means another list: the thumbnails of the old one are dropped. */
 export async function refreshFolder(): Promise<void> {
@@ -290,10 +307,7 @@ export async function refreshFolder(): Promise<void> {
   try {
     const folder = await api.folder();
     if (!folderReads.isCurrent(token)) return;
-    if (folder.folderGen !== state.folder?.folderGen) {
-      state.thumbs = {};
-      requested = new Set();
-    }
+    if (folder.folderGen !== state.folder?.folderGen) resetThumbnails();
     // The list of a big folder is read-only data: no reason to make it deeply reactive.
     state.folder = { ...folder, index: browsingTo ?? folder.index, files: markRaw(folder.files) };
   } catch {
@@ -301,29 +315,58 @@ export async function refreshFolder(): Promise<void> {
   }
 }
 
-/** The file at `index` of the folder. The position moves at once (the strip shows it, the next key press goes on from it); the file follows. */
+/** At most one `open_index` is on its way; the position a later key press asked for waits here (only the latest counts). */
+let indexBusy = false;
+let indexPending: number | null = null;
+
+/**
+ * The file at `index` of the folder. The position moves at once (the strip shows it, the next key press goes on from it); the file
+ * follows. A key that is held does not start a decode per repeat: while one request is on its way only the latest position is kept, and it
+ * is sent when the answer is there.
+ */
 async function openIndex(index: number): Promise<void> {
+  const folder = state.folder;
+  if (!folder?.files[index]) return;
+  folder.index = index;
+  browsingTo = index;
+  if (indexBusy) {
+    indexPending = index;
+    return;
+  }
+  indexBusy = true;
+  try {
+    let target: number | null = index;
+    while (target !== null) {
+      await loadIndex(target);
+      target = indexPending;
+      indexPending = null;
+    }
+  } finally {
+    indexBusy = false;
+    browsingTo = null;
+  }
+}
+
+/** One `open_index`. */
+async function loadIndex(index: number): Promise<void> {
   const folder = state.folder;
   const entry = folder?.files[index];
   if (!folder || !entry) return;
   const token = loads.next();
   state.loading = true;
-  folder.index = index;
-  browsingTo = index;
   try {
-    const doc = await api.openIndex(index, token);
+    const doc = await api.openIndex(index, folder.folderGen, token);
     // Frames of one night have one size: the view (zoom, position) stays, so a star can be followed from frame to frame.
     if (loads.isCurrent(token)) showDocument(doc, true);
   } catch (error) {
     const message = api.errorText(error);
-    if (!loads.isCurrent(token) || message === api.SUPERSEDED) return;
+    if (!loads.isCurrent(token)) return;
+    // "superseded" for a request that is still the newest means the folder is another one by now: read it again.
+    if (message === api.SUPERSEDED) void refreshFolder();
     // The backend moved to this file although it could not show it: the position stays, and the next key goes on from here.
-    showFailure(message, entry.fileName);
+    else showFailure(message, entry.fileName);
   } finally {
-    if (loads.isCurrent(token)) {
-      state.loading = false;
-      browsingTo = null;
-    }
+    if (loads.isCurrent(token)) state.loading = false;
   }
 }
 
@@ -338,25 +381,36 @@ function browse(step: Step): void {
   if (target !== null) void openIndex(target);
 }
 
-/** Asks for the thumbnails of the tiles `[start, end)`: the ones the backend may have made already are read, the others are asked for. */
+/**
+ * Asks for the thumbnails of the tiles `[start, end)`. The range goes to the backend whenever it differs from the last one sent, and
+ * the backend puts it in front of everything asked before: tiles that come back into view are made first, not after what was
+ * scrolled past. A tile that has a thumbnail is not asked for; one that failed is (the backend retries a failure that was only a read
+ * problem). What the backend had made before is not announced again, so a tile is read once when it is first asked for.
+ */
 export function requestThumbnailRange(start: number, end: number): void {
   const folder = state.folder;
   if (!folder) return;
   const gen = folder.folderGen;
-  const wanted = missing(Math.max(0, start), Math.min(end, folder.files.length), (i) => state.thumbs[i] !== undefined || requested.has(i));
+  const from = Math.max(0, start);
+  const to = Math.min(end, folder.files.length);
+  viewCentre = (from + to) >> 1;
+  const wanted = missing(from, to, (i) => state.thumbs[i]?.state === "ready");
   const first = wanted[0];
   const last = wanted[wanted.length - 1];
   if (first === undefined || last === undefined) return;
-  for (const i of wanted) requested.add(i);
+  if (lastAsked && lastAsked.gen === gen && lastAsked.start === first && lastAsked.end === last + 1) return;
+  lastAsked = { gen, start: first, end: last + 1 };
+  const toRead = wanted.filter((i) => !read.has(i));
+  for (const i of toRead) read.add(i);
   api
     .requestThumbnails(first, last + 1, gen)
     .then(() => {
-      // What the backend had made before is not announced again: read it now. The rest comes with `thumbnail-ready`.
-      if (state.folder?.folderGen === gen) for (const i of wanted) void takeThumbnail(i, gen);
+      if (state.folder?.folderGen === gen) for (const i of toRead) void takeThumbnail(i, gen);
     })
     .catch((error) => {
       // Not asked after all: the next scroll may ask again.
-      for (const i of wanted) requested.delete(i);
+      for (const i of toRead) read.delete(i);
+      lastAsked = null;
       folderChanged(error);
     });
 }
@@ -371,26 +425,36 @@ async function takeThumbnail(index: number, gen: number): Promise<void> {
   try {
     const thumb = await api.thumbnail(index, gen);
     if (state.folder?.folderGen !== gen || thumb.state === "pending" || state.thumbs[index]?.state === "ready") return;
-    state.thumbs[index] = thumb.state === "failed" ? { state: "failed" } : markRaw({ state: "ready", width: thumb.width, height: thumb.height, rgba: thumb.rgba });
-    letGoOfFarThumbnails();
+    if (thumb.state === "failed") markFailed(index);
+    else {
+      state.thumbs[index] = markRaw({ state: "ready", width: thumb.width, height: thumb.height, rgba: thumb.rgba });
+      letGoOfFarThumbnails();
+    }
   } catch (error) {
     folderChanged(error);
   }
+}
+
+/** A tile that failed is shown with the error marker, and asked for again when it is next in view. */
+function markFailed(index: number): void {
+  state.thumbs[index] = { state: "failed" };
+  read.delete(index);
 }
 
 /** The event `thumbnail-ready`: a thumbnail of the folder generation the window knows is made, or failed. */
 export function thumbnailReady(event: ThumbnailReadyDto): void {
   const folder = state.folder;
   if (!folder || !isCurrentGeneration(event.folderGen, folder.folderGen) || event.index < 0 || event.index >= folder.files.length) return;
-  if (event.failed) state.thumbs[event.index] = { state: "failed" };
+  if (event.failed) markFailed(event.index);
   else void takeThumbnail(event.index, folder.folderGen);
 }
 
+/** Keeps the thumbnails nearest to the tiles in view (to the current file while nothing has been asked for yet). */
 function letGoOfFarThumbnails(): void {
   const held = Object.keys(state.thumbs).map(Number);
-  for (const index of farthest(held, state.folder?.index ?? 0, THUMBS_KEPT)) {
+  for (const index of farthest(held, viewCentre ?? state.folder?.index ?? 0, THUMBS_KEPT)) {
     delete state.thumbs[index];
-    requested.delete(index);
+    read.delete(index);
   }
 }
 

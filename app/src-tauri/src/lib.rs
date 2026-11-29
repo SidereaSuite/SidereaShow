@@ -29,7 +29,11 @@ pub(crate) struct CommandError(String);
 
 impl From<SessionError> for CommandError {
     fn from(error: SessionError) -> Self {
-        Self(error.to_string())
+        match error {
+            // A load that gave up because a newer request took over answers like any superseded request.
+            SessionError::Cancelled => Self(SUPERSEDED.to_owned()),
+            other => Self(other.to_string()),
+        }
     }
 }
 
@@ -193,7 +197,9 @@ async fn open_path(
         let path = PathBuf::from(path);
         // Both the listing and the decode happen outside the lock.
         let listing = Library::scan(&path);
-        let loaded = state.library.load(&path);
+        // A newer request makes this one give up at the next safe point of the decode.
+        let overtaken = || state.loads.is_superseded(epoch, request_id);
+        let loaded = state.library.load_cancellable(&path, false, &overtaken);
         install(&state, epoch, request_id, loaded, |library| {
             library.arrive(&path, listing);
         })
@@ -201,11 +207,13 @@ async fn open_path(
     .await
 }
 
-/// Opens the file at a position of the folder list (the arrow keys and the filmstrip of SIDSHOW-14). Superseded like `open_path`; a
-/// broken file gives its error, and the folder position moves there all the same.
+/// Opens the file at a position of the folder list (the arrow keys and the filmstrip of SIDSHOW-14); `folder_gen` is the generation of
+/// the list the index comes from. Superseded like `open_path` (also when the folder is another by now); a broken file gives its
+/// error, and the folder position moves there all the same.
 #[tauri::command]
 async fn open_index(
     index: usize,
+    folder_gen: u64,
     epoch: u64,
     request_id: u64,
     state: Shared<'_>,
@@ -216,11 +224,13 @@ async fn open_index(
         if state.loads.is_superseded(epoch, request_id) {
             return Err(superseded());
         }
-        let path = state.library.path_at(index).ok_or_else(|| {
-            CommandError("There is no file at that position of the folder.".to_owned())
-        })?;
-        // Browsing: a file already found broken answers with its error at once instead of being read again.
-        let loaded = state.library.load_browsing(&path);
+        // Browsing: a file already found broken answers with its error at once instead of being read again. An index belongs to
+        // the folder generation it was read with: for another folder it opens nothing (the window reads the folder again).
+        let overtaken = || state.loads.is_superseded(epoch, request_id);
+        let (path, loaded) = state
+            .library
+            .browse_load(index, folder_gen, &overtaken)
+            .ok_or_else(superseded)?;
         install(&state, epoch, request_id, loaded, |library| {
             library.arrive(&path, None);
         })
@@ -419,9 +429,13 @@ async fn set_debayer(
     state: Shared<'_>,
 ) -> CommandResult<ViewStateDto> {
     let pattern = pattern.as_deref().map(parse_pattern).transpose()?;
-    // The neighbours are prepared the way the window will show them.
-    state.library.set_prefetch_debayer(enabled);
-    change_view(state, move |session| session.set_debayer(enabled, pattern)).await
+    let app = Arc::clone(state.inner());
+    let result = change_view(state, move |session| session.set_debayer(enabled, pattern)).await;
+    // The neighbours are prepared the way the window will show them: by the state as it is now, which keeps a change that was
+    // overtaken as well.
+    app.library
+        .set_prefetch_debayer(app.session.view_state().debayer_enabled());
+    result
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

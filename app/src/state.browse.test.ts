@@ -16,7 +16,7 @@ vi.mock("./api", () => ({
 }));
 
 import * as api from "./api";
-import { loadSettings, runCommand, state, toggleFilmstrip } from "./state";
+import { loadSettings, resetThumbnails, runCommand, state, toggleFilmstrip } from "./state";
 import type { DocumentDto, FolderDto } from "./types";
 
 const files = (count: number) => Array.from({ length: count }, (_, i) => ({ path: `/n/f_${i}.fits`, fileName: `f_${i}.fits` }));
@@ -43,7 +43,7 @@ const flush = async (): Promise<void> => {
 beforeEach(() => {
   vi.clearAllMocks();
   state.folder = folderOf(10, 4);
-  state.thumbs = {};
+  resetThumbnails();
   state.doc = documentOf(4);
   state.error = null;
 });
@@ -58,21 +58,22 @@ describe("stepping through the folder with the keys", () => {
   it("opens the next and the previous file and moves the position at once", async () => {
     vi.mocked(api.openIndex).mockResolvedValue(documentOf(5));
     runCommand("next");
-    expect(api.openIndex).toHaveBeenCalledWith(5, expect.any(Number));
+    expect(api.openIndex).toHaveBeenCalledWith(5, 1, expect.any(Number));
     expect(state.folder?.index).toBe(5);
     await flush();
     expect(state.doc?.fileName).toBe("f_5.fits");
     vi.mocked(api.openIndex).mockResolvedValue(documentOf(4));
     runCommand("previous");
-    expect(api.openIndex).toHaveBeenLastCalledWith(4, expect.any(Number));
+    expect(api.openIndex).toHaveBeenLastCalledWith(4, 1, expect.any(Number));
   });
 
-  it("jumps to the first and the last file", () => {
+  it("jumps to the first and the last file", async () => {
     vi.mocked(api.openIndex).mockResolvedValue(documentOf(0));
     runCommand("first");
-    expect(api.openIndex).toHaveBeenLastCalledWith(0, expect.any(Number));
+    expect(api.openIndex).toHaveBeenLastCalledWith(0, 1, expect.any(Number));
+    await flush();
     runCommand("last");
-    expect(api.openIndex).toHaveBeenLastCalledWith(9, expect.any(Number));
+    expect(api.openIndex).toHaveBeenLastCalledWith(9, 1, expect.any(Number));
   });
 
   it("does not wrap around at either end", () => {
@@ -91,21 +92,72 @@ describe("stepping through the folder with the keys", () => {
     expect(api.openIndex).not.toHaveBeenCalled();
   });
 
-  it("goes on from the position the last press reached, also while the first one is still loading", async () => {
+  it("sends one request at a time while a key is held: the first press and the latest one, nothing between", async () => {
     let first: (doc: DocumentDto) => void = () => undefined;
     vi.mocked(api.openIndex)
       .mockImplementationOnce(() => new Promise<DocumentDto>((resolve) => (first = resolve)))
-      .mockResolvedValueOnce(documentOf(6));
+      .mockResolvedValueOnce(documentOf(7));
     runCommand("next");
     runCommand("next");
-    expect(vi.mocked(api.openIndex).mock.calls.map((call) => call[0])).toEqual([5, 6]);
-    await flush();
-    expect(state.doc?.fileName).toBe("f_6.fits");
-    // The answer of the older press arrives late and is not shown.
+    runCommand("next");
+    // The position moves with every press, the backend hears of the first only.
+    expect(state.folder?.index).toBe(7);
+    expect(vi.mocked(api.openIndex).mock.calls.map((call) => call[0])).toEqual([5]);
     first(documentOf(5));
     await flush();
-    expect(state.doc?.fileName).toBe("f_6.fits");
-    expect(state.folder?.index).toBe(6);
+    expect(vi.mocked(api.openIndex).mock.calls.map((call) => call[0])).toEqual([5, 7]);
+    expect(state.doc?.fileName).toBe("f_7.fits");
+    expect(state.folder?.index).toBe(7);
+    expect(state.loading).toBe(false);
+  });
+
+  it("goes on from the position the last press reached", async () => {
+    let first: (doc: DocumentDto) => void = () => undefined;
+    vi.mocked(api.openIndex).mockImplementationOnce(() => new Promise<DocumentDto>((resolve) => (first = resolve))).mockResolvedValueOnce(documentOf(6));
+    runCommand("next");
+    runCommand("next");
+    first(documentOf(5));
+    await flush();
+    runCommand("next");
+    expect(api.openIndex).toHaveBeenLastCalledWith(7, 1, expect.any(Number));
+  });
+
+  it("drops the key that waits when another file is opened meanwhile", async () => {
+    let first: (doc: DocumentDto) => void = () => undefined;
+    vi.mocked(api.openIndex).mockImplementationOnce(() => new Promise<DocumentDto>((resolve) => (first = resolve)));
+    vi.mocked(api.openPath).mockResolvedValue(documentOf(0));
+    vi.mocked(api.folder).mockResolvedValue(folderOf(10, 0, 1));
+    runCommand("next");
+    runCommand("next");
+    const { openFile } = await import("./state");
+    void openFile("/n/f_0.fits");
+    first(documentOf(5));
+    await flush();
+    expect(api.openIndex).toHaveBeenCalledTimes(1);
+    expect(state.doc?.fileName).toBe("f_0.fits");
+  });
+
+  it("reads the folder again when the backend says the folder is another one by now", async () => {
+    vi.mocked(api.openIndex).mockRejectedValueOnce("superseded");
+    vi.mocked(api.folder).mockResolvedValue(folderOf(3, 1, 9));
+    runCommand("next");
+    await flush();
+    expect(api.folder).toHaveBeenCalled();
+    expect(state.folder?.folderGen).toBe(9);
+    expect(state.error).toBeNull();
+  });
+
+  it("reads the folder again when an open is overtaken, because the backend may have moved to its folder anyway", async () => {
+    let answer: (doc: DocumentDto) => void = () => undefined;
+    vi.mocked(api.openPath).mockImplementationOnce(() => new Promise<DocumentDto>((resolve) => (answer = resolve)));
+    vi.mocked(api.openIndex).mockResolvedValue(documentOf(5));
+    vi.mocked(api.folder).mockResolvedValue(folderOf(3, 0, 4));
+    const { openFile } = await import("./state");
+    void openFile("/b/f_0.fits");
+    runCommand("next");
+    answer(documentOf(0));
+    await flush();
+    expect(api.folder).toHaveBeenCalled();
   });
 
   it("shows the error state for a broken file and goes on from there", async () => {
@@ -119,7 +171,7 @@ describe("stepping through the folder with the keys", () => {
     vi.mocked(api.openIndex).mockResolvedValueOnce(documentOf(6));
     runCommand("next");
     await flush();
-    expect(api.openIndex).toHaveBeenLastCalledWith(6, expect.any(Number));
+    expect(api.openIndex).toHaveBeenLastCalledWith(6, 1, expect.any(Number));
     expect(state.error).toBeNull();
     expect(state.doc?.fileName).toBe("f_6.fits");
   });
@@ -163,7 +215,7 @@ async function refresh(): Promise<void> {
 }
 
 describe("thumbnails", () => {
-  it("asks for the thumbnails of the tiles in view once and reads the ones that exist already", async () => {
+  it("asks for the thumbnails of the tiles in view and reads the ones that exist already", async () => {
     vi.mocked(api.requestThumbnails).mockResolvedValue(undefined);
     vi.mocked(api.thumbnail).mockImplementation(async (index) => (index === 3 ? ready() : { state: "pending" }));
     const { requestThumbnailRange } = await import("./state");
@@ -173,14 +225,40 @@ describe("thumbnails", () => {
     expect(api.requestThumbnails).toHaveBeenCalledWith(2, 6, 1);
     expect(state.thumbs[3]?.state).toBe("ready");
     expect(state.thumbs[2]).toBeUndefined();
-    // The same tiles again: nothing is asked twice.
+    // The same tiles again: nothing is sent twice in a row, and nothing is read twice.
+    const reads = vi.mocked(api.thumbnail).mock.calls.length;
     requestThumbnailRange(2, 6);
     await flush();
     expect(api.requestThumbnails).toHaveBeenCalledTimes(1);
-    // A range that reaches further asks for the part that is new.
-    requestThumbnailRange(4, 8);
+    expect(vi.mocked(api.thumbnail).mock.calls.length).toBe(reads);
+  });
+
+  it("asks again for tiles that come back into view, so they go to the front of the backend queue", async () => {
+    vi.mocked(api.requestThumbnails).mockResolvedValue(undefined);
+    vi.mocked(api.thumbnail).mockResolvedValue({ state: "pending" });
+    state.folder = folderOf(100, 4);
+    const { requestThumbnailRange } = await import("./state");
+    requestThumbnailRange(0, 5);
+    requestThumbnailRange(50, 55);
+    requestThumbnailRange(0, 5);
     await flush();
-    expect(api.requestThumbnails).toHaveBeenLastCalledWith(6, 8, 1);
+    expect(vi.mocked(api.requestThumbnails).mock.calls.map((call) => [call[0], call[1]])).toEqual([
+      [0, 5],
+      [50, 55],
+      [0, 5],
+    ]);
+    // Only the first read of a pending tile is made: the event follows.
+    expect(vi.mocked(api.thumbnail).mock.calls.filter((call) => call[0] === 0)).toHaveLength(1);
+  });
+
+  it("asks again for a tile that failed, the backend retries a failure that was only a read problem", async () => {
+    vi.mocked(api.requestThumbnails).mockResolvedValue(undefined);
+    vi.mocked(api.thumbnail).mockResolvedValue({ state: "pending" });
+    const { requestThumbnailRange, thumbnailReady } = await import("./state");
+    thumbnailReady({ index: 2, failed: true, folderGen: 1 });
+    requestThumbnailRange(0, 4);
+    await flush();
+    expect(api.requestThumbnails).toHaveBeenCalledWith(0, 4, 1);
   });
 
   it("takes a thumbnail when the backend says it is ready", async () => {
@@ -239,6 +317,22 @@ describe("thumbnails", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(Object.keys(state.thumbs).length).toBeLessThanOrEqual(400);
     expect(state.thumbs[1000]).toBeDefined();
+  });
+});
+
+describe("the thumbnails the window keeps", () => {
+  it("keeps the ones around the tiles in view, not around the current file", async () => {
+    state.folder = folderOf(3000, 0);
+    vi.mocked(api.requestThumbnails).mockResolvedValue(undefined);
+    vi.mocked(api.thumbnail).mockResolvedValue(ready(1, 1));
+    const { requestThumbnailRange, thumbnailReady } = await import("./state");
+    // The strip is scrolled to tile 1500 while the current file is tile 0, and the thumbnails arrive for what is in view.
+    requestThumbnailRange(1490, 1510);
+    for (let i = 1000; i < 2000; i += 1) thumbnailReady({ index: i, failed: false, folderGen: 1 });
+    await flush();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(Object.keys(state.thumbs).length).toBeLessThanOrEqual(400);
+    for (let i = 1490; i < 1510; i += 1) expect(state.thumbs[i], `tile ${i}`).toBeDefined();
   });
 });
 

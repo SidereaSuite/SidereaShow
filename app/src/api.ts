@@ -19,8 +19,12 @@ export const errorText = (error: unknown): string => (typeof error === "string" 
 export const openPath = (path: string, requestId: number): Promise<DocumentDto> => invoke("open_path", { path, epoch: EPOCH, requestId });
 export const selectHdu = (hdu: number, plane: number, requestId: number): Promise<DocumentDto> =>
   invoke("select_hdu", { hdu, plane, epoch: EPOCH, requestId });
-/** The file at a position of the folder (arrow keys, filmstrip); superseded like `openPath`. */
-export const openIndex = (index: number, requestId: number): Promise<DocumentDto> => invoke("open_index", { index, epoch: EPOCH, requestId });
+/**
+ * The file at a position of the folder with the generation `folderGen` (arrow keys, filmstrip); superseded like `openPath`, also when
+ * the folder is another one by now.
+ */
+export const openIndex = (index: number, folderGen: number, requestId: number): Promise<DocumentDto> =>
+  invoke("open_index", { index, folderGen, epoch: EPOCH, requestId });
 export const folder = (): Promise<FolderDto> => invoke("folder");
 /** Rejects with `superseded` when the folder changed since `folderGen` was read: ask `folder()` again. */
 export const requestThumbnails = (start: number, end: number, folderGen: number): Promise<void> =>
@@ -41,9 +45,13 @@ export const setChannelView = (view: ChannelName): Promise<ViewStateDto> => invo
 export const setDebayer = (enabled: boolean, pattern?: PatternName): Promise<ViewStateDto> => invoke("set_debayer", { enabled, pattern: pattern ?? null });
 export const takeOpenedFiles = (): Promise<string[]> => invoke("take_opened_files");
 
+/** Dev builds measure the time from a key press to the drawn tile (`devTiming.ts`): this is called when a tile has arrived. */
+export const hooks: { tileArrived?: () => void } = {};
+
 /** The visible part of the image: `outW * outH * 4` bytes of RGBA, as the raw body of the response. */
 export async function renderView(request: Omit<ViewRequestDto, "epoch">): Promise<Uint8ClampedArray<ArrayBuffer>> {
   const bytes = await invoke<ArrayBuffer>("render_view", { request: { ...request, epoch: EPOCH } });
+  hooks.tileArrived?.();
   return new Uint8ClampedArray(bytes);
 }
 
