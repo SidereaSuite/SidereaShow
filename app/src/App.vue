@@ -9,9 +9,9 @@ import SidePanel from "./components/SidePanel.vue";
 import StatusBar from "./components/StatusBar.vue";
 import Toolbar from "./components/Toolbar.vue";
 import { parseMenuId, repeats } from "./logic/commands";
-import { commandForKey } from "./logic/keys";
+import { commandForKey, passesTextField } from "./logic/keys";
 import { isMac } from "./logic/platform";
-import { runCommand, state } from "./state";
+import { overlayOpen, runCommand, state } from "./state";
 
 // The panel is part of the grid: a dragged width goes in as a custom property, the default is the token --side.
 const mainStyle = computed(() => (state.panelWidth === null ? {} : { "--panel-w": `${state.panelWidth}px` }));
@@ -23,8 +23,8 @@ function takesTyping(target: EventTarget | null): boolean {
 
 function onKeydown(event: KeyboardEvent): void {
   // The help and the About dialog have their own keys; the viewer's keys do not reach the window under them.
-  if (state.helpOpen || state.aboutOpen) return;
-  if (event.defaultPrevented || event.isComposing || takesTyping(event.target)) return;
+  if (overlayOpen()) return;
+  if (event.defaultPrevented || event.isComposing || (takesTyping(event.target) && !passesTextField(event))) return;
   const command = commandForKey(event, isMac);
   if (!command || (event.repeat && !repeats(command))) return;
   event.preventDefault();
@@ -52,7 +52,7 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- inert: while the help or the About dialog is open, nothing behind it takes focus or clicks -->
-  <div class="app" :inert="state.helpOpen || state.aboutOpen">
+  <div class="app" :inert="overlayOpen()">
     <Toolbar />
     <div class="main" :class="{ nopanel: !state.panelOpen }" :style="mainStyle">
       <div class="stage">
@@ -63,7 +63,8 @@ onBeforeUnmount(() => {
     </div>
     <StatusBar />
   </div>
-  <HelpView v-if="state.helpOpen" />
+  <!-- About opened from the help sits above it: the help is inert then, so Tab cannot leave the About dialog -->
+  <HelpView v-if="state.helpOpen" :inert="state.aboutOpen" />
   <AboutDialog v-if="state.aboutOpen" />
 </template>
 

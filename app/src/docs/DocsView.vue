@@ -66,7 +66,8 @@ function onSearchKey(event: KeyboardEvent): void {
       </template>
     </nav>
 
-    <div ref="content" class="content">
+    <!-- Focusable so that the arrow keys, Page Down and Space scroll the text without a mouse -->
+    <div ref="content" class="content" tabindex="0" role="region" :aria-label="page?.title ?? 'Help page'">
       <article v-if="page" class="page">
         <p class="crumb">{{ page.group }}</p>
         <!-- The text comes from the bundled pages and is rendered by renderBody, which lets no raw HTML through (docs.ts). -->
@@ -151,7 +152,7 @@ function onSearchKey(event: KeyboardEvent): void {
 }
 .page {
   width: 100%;
-  max-width: 816px;
+  max-width: var(--measure);
   margin: 0 auto;
   padding: 36px clamp(16px, 5vw, 48px) 48px;
 }
@@ -167,25 +168,25 @@ function onSearchKey(event: KeyboardEvent): void {
 }
 .text :deep(h1) {
   margin: 0 0 14px;
-  font-size: 28px;
+  font-size: var(--fs-xl);
   font-weight: 600;
-  line-height: 36px;
+  line-height: 1.3;
 }
 .text :deep(h1 + p) {
-  font-size: 15px;
-  line-height: 22px;
+  font-size: var(--fs-l);
+  line-height: 1.45;
   color: var(--muted);
 }
 .text :deep(h2) {
   margin: 28px 0 14px;
-  font-size: 18px;
+  font-size: var(--fs-l);
   font-weight: 600;
-  line-height: 26px;
+  line-height: 1.45;
 }
 .text :deep(p),
 .text :deep(li) {
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--fs);
+  line-height: 1.55;
 }
 .text :deep(p) {
   margin: 0 0 14px;
@@ -223,13 +224,13 @@ function onSearchKey(event: KeyboardEvent): void {
 }
 .text :deep(td) {
   padding: 9px 12px;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--fs);
+  line-height: 1.55;
   vertical-align: top;
   border-top: 1px solid var(--line-strong);
 }
 .text :deep(code) {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 </style>

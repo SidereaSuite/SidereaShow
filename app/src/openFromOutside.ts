@@ -2,7 +2,7 @@
 
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import * as api from "./api";
-import { openFile, state } from "./state";
+import { openFile, overlayOpen, state } from "./state";
 
 /** Files dropped onto the window open like the Open dialog; the first one is shown. Outside the Tauri window there is nothing to listen to. */
 export function openDroppedFiles(): void {
@@ -10,6 +10,11 @@ export function openDroppedFiles(): void {
     void getCurrentWebview()
       .onDragDropEvent((event) => {
         const payload = event.payload;
+        // The help and the About dialog cover the window: a drop onto them opens nothing and draws no frame.
+        if (overlayOpen()) {
+          state.dropping = false;
+          return;
+        }
         if (payload.type === "enter" || payload.type === "over") state.dropping = true;
         else if (payload.type === "leave") state.dropping = false;
         else if (payload.type === "drop") {

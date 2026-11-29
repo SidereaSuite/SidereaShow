@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseMenuId, patternOf, repeats } from "./commands";
-import { commandForKey, type KeyInput } from "./keys";
+import { commandForKey, passesTextField, type KeyInput } from "./keys";
 import { PANEL_MAX, PANEL_MIN, clampPanelWidth, panelWidthFromSetting } from "./panel";
 
 const key = (k: string, mods: Partial<KeyInput> = {}): KeyInput => ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
@@ -68,6 +68,13 @@ describe("commandForKey", () => {
     expect(commandForKey(key("d", { metaKey: true }), true)).toBeNull();
     expect(commandForKey(key("x"), false)).toBeNull();
     expect(commandForKey(key("Enter"), false)).toBeNull();
+  });
+});
+
+describe("passesTextField", () => {
+  it("lets F1 open the help from a text field, and no key that types", () => {
+    expect(passesTextField(key("F1"))).toBe(true);
+    for (const k of ["?", "a", "p", "0", "-", "Escape", "Tab"]) expect(passesTextField(key(k)), k).toBe(false);
   });
 });
 

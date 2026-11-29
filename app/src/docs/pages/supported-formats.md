@@ -5,14 +5,14 @@ order: 7
 ---
 # Supported formats
 
-Siderea Show reads the file itself, not just its name: a file with the wrong extension still opens when the content is a supported format.
+Siderea Show reads the file itself, not just its name: a file with the wrong extension still opens when you drop it onto the window and its content is a supported format. (The Open dialog lists only the extensions in the table.)
 
 | Format | Extensions | Notes |
 |---|---|---|
 | FITS | `.fit` `.fits` `.fts` | 8, 16, 32 and 64-bit integers and 32 and 64-bit floating point, mono, colour (three planes) and cubes; several HDUs |
 | FITS, tile-compressed | `.fz` | see below |
 | XISF | `.xisf` | PixInsight and Siril files, one or more images; compressed with zlib, LZ4 or Zstandard |
-| TIFF | `.tif` `.tiff` | 8, 16 and 32 bits, integer and floating point, grey and RGB |
+| TIFF | `.tif` `.tiff` | 8, 16, 32 and 64-bit integers and 16, 32 and 64-bit floating point, grey and RGB |
 | PNG | `.png` | 8 and 16 bits, grey, RGB, with or without alpha, palette |
 | JPEG | `.jpg` `.jpeg` | grey and RGB |
 
@@ -48,6 +48,6 @@ Monolithic XISF files are read: the header and the data in one file. **Distribut
 
 ## Limits
 
-- An image can have at most **2^29 samples** (about 537 million: width × height × channels). That is about 150 megapixels of mono or 170 megapixels of RGB. Larger files are refused with a message, not opened.
+- An image can have at most **2^29 samples** (about 537 million: width × height × channels). That is about 537 megapixels of mono or 179 megapixels of RGB. Larger files are refused with a message, not opened.
 - A JPEG file can be at most 1 GiB.
 - A file that is cut off, damaged or only partly copied shows an error instead of a half image.

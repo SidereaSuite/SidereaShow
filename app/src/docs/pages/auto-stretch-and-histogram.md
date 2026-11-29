@@ -34,9 +34,9 @@ For colour images a row of buttons picks which channels you see: **RGB**, **R**,
 
 ## Debayer
 
-A raw frame from a colour camera is a mosaic: every pixel has only one colour. When the header names the pattern (`BAYERPAT`), a **Debayer** switch appears. **Color** shows the frame as a colour image, **Raw** shows the mosaic as it was recorded. **D** switches.
+A raw frame from a colour camera is a mosaic: every pixel has only one colour. When the header names the pattern (`BAYERPAT`), a **Debayer** switch appears. **Colour** shows the frame as a colour image, **Raw** shows the mosaic as it was recorded. **D** switches.
 
-If the header has no pattern, the panel shows no Debayer row. On a Mac, **View > Debayer Pattern** lets you pick the pattern of your camera (RGGB, BGGR, GRBG or GBRG); the row then appears. Siderea Show does not look at the image to guess the pattern. If a picked pattern looks wrong, try another one.
+If the file is marked as a Bayer frame but the header has no readable pattern, the row shows a pattern menu (RGGB, BGGR, GRBG, GBRG) next to the switch: pick the one of your camera. A frame with no mark at all shows no Debayer row; on a Mac, **View > Debayer Pattern** lets you pick the pattern, and the row then appears with the same menu. Siderea Show does not look at the image to guess the pattern. If a picked pattern looks wrong, try another one.
 
 ## Histogram
 

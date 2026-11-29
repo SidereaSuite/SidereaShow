@@ -52,6 +52,8 @@
   --fs:13px;             /* base size */
   --fs-s:12px;           /* sub headings, status bar, header comments */
   --fs-xs:11px;          /* filmstrip captions, axis labels */
+  --fs-l:18px;           /* headings of dialogs and help sections */
+  --fs-xl:28px;          /* title of a help page */
 
   /* shape and size */
   --r:5px;               /* buttons, segments, fields (Carbon: radius) */
@@ -63,6 +65,9 @@
   --status:28px;
   --filmstrip:96px;
   --side:320px;          /* right panel default width; dragged between 260 and 560 */
+  --measure:816px;       /* widest column of running text (help pages) */
+  --scrim:rgba(0,0,0,.5);              /* dims the window behind a dialog */
+  --shadow:0 10px 28px rgba(0,0,0,.45); /* dialogs */
 }
 :root[data-theme="light"]{
   color-scheme:light;

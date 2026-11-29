@@ -2,11 +2,18 @@
 
 import { openUrl } from "@tauri-apps/plugin-opener";
 
+const inTauri = (): boolean => "__TAURI_INTERNALS__" in window;
+
 export async function openLink(url: string): Promise<void> {
+  if (!inTauri()) {
+    // A plain browser during UI work: a new tab does the same job.
+    window.open(url, "_blank", "noopener");
+    return;
+  }
   try {
     await openUrl(url);
-  } catch {
-    // Not running inside Tauri (a plain browser during UI work): a new tab does the same job.
-    window.open(url, "_blank", "noopener");
+  } catch (error) {
+    // Inside the app a refusal (capability scope) must stay visible rather than turn into a stray window.
+    console.error("Could not open the link:", error);
   }
 }

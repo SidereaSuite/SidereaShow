@@ -7,6 +7,8 @@ order: 8
 
 On a Mac use **Cmd** where the table says **Ctrl**. The letter keys need no modifier and work when no text field has the focus.
 
+On Windows and Linux **Ctrl+0**, **Ctrl+1**, **Ctrl++** and **Ctrl+−** work like **0**, **1**, **+** and **−**. On a Mac the same combinations with **Cmd** are in the **View** menu.
+
 | Key | What it does |
 |---|---|
 | **Ctrl+O** (**Cmd+O** on a Mac) | Open a file |
@@ -21,7 +23,7 @@ On a Mac use **Cmd** where the table says **Ctrl**. The letter keys need no modi
 | **←** and **→** | Previous and next file of the folder |
 | **F** | Full-screen presentation on or off |
 | **Esc** | Leave the presentation, close this help |
-| **F1** or **?** | Open this help |
+| **F1** or **?** | Open this help (**F1** also works while a text field has the focus) |
 
 ## Moving through the window
 

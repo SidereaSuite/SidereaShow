@@ -25,7 +25,7 @@ From 100 % upwards the pixels are shown as hard squares, not smoothed, so that y
 
 Move the pointer over the image. The status bar at the bottom shows the position and the value of the pixel under it:
 
-`x 3120  y 2088  1832 ADU (0.0280)`
+`x 3120  y 2088 · 1832 ADU (0.0280)`
 
 - **x** and **y** count from the top-left pixel, which is 0 / 0.
 - The number in front is the value stored in the file. For integer files it is the camera value in **ADU**; a 16-bit FITS file written with `BZERO 32768` shows the ADU of the camera, not a negative number. Floating-point files show the number as it is, without a unit.

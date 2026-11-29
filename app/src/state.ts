@@ -402,10 +402,13 @@ export function toggleSection(name: "stretch" | "header"): void {
 
 // ---- commands ----------------------------------------------------------------------------------------------------------
 
+/** The help or the About dialog covers the window. */
+export const overlayOpen = (): boolean => state.helpOpen || state.aboutOpen;
+
 /** One command of the menu bar or the keys. */
 export function runCommand(id: CommandId): void {
   // The help and the About dialog sit above the window: what lies under them is not operated through the keys or the menu bar.
-  if ((state.helpOpen || state.aboutOpen) && id !== "help" && id !== "about") return;
+  if (overlayOpen() && id !== "help" && id !== "about") return;
   switch (id) {
     case "help":
       state.helpOpen = true;

@@ -65,3 +65,6 @@ function zoomCommand(key: string): CommandId | null {
       return null;
   }
 }
+
+/** Keys of the window that a focused text field must not swallow: F1 types nothing, so the help opens from the Header filter too. */
+export const passesTextField = (event: KeyInput): boolean => event.key === "F1";

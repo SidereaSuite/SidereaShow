@@ -78,7 +78,7 @@ onBeforeUnmount(() => {
   z-index: 100;
   display: grid;
   place-items: center;
-  background: rgba(0, 0, 0, 0.5);
+  background: var(--scrim);
 }
 .about {
   display: flex;
@@ -90,7 +90,7 @@ onBeforeUnmount(() => {
   background: var(--panel);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-l);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow);
   outline: none;
   user-select: text;
   -webkit-user-select: text;
@@ -108,7 +108,7 @@ onBeforeUnmount(() => {
 }
 h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--fs-l);
 }
 p {
   margin: 0;

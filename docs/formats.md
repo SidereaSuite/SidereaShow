@@ -246,7 +246,7 @@ auch wenn es kein 2×2-Bayer-Muster ist (dann `None`).
   `zlib` 1032 : 1, `lz4`/`lz4hc` 255 : 1, `zstd` 32768 : 1 (4-Byte-RLE-Block für 128 KiB) — und erst dann der Ausgabepuffer einmal in der angegebenen
   Größe reserviert (`try_reserve_exact`). Die Decoder lesen nie mehr als diese Größe (`zlib`/`zstd` brechen bei „Größe + 1“ ab,
   LZ4 schreibt in einen Puffer genau dieser Größe); `ruzstd` begrenzt das Fenster auf 128 MiB. Die angegebene Größe ist damit durch die
-  komprimierten Bytes und durch die 2²⁹-Sample-Grenze (≈ 537 Mio. Samples, also z. B. 151 MP Mono oder ca. 170 MP RGB; höchstens 4 GiB bei Float64) begrenzt. Alle großen
+  komprimierten Bytes und durch die 2²⁹-Sample-Grenze (≈ 537 Mio. Samples, also z. B. 537 MP Mono oder ca. 179 MP RGB; höchstens 4 GiB bei Float64) begrenzt. Alle großen
   Puffer (Entpackziel, Zurückmischen, `f32`-Ebenen) werden mit `try_reserve_exact` angelegt; schlägt das fehl, meldet `read_image`
   `Unsupported("This image is too large to open (… samples).")` statt abzustürzen. Bytes hinter dem letzten zstd-Frame (Padding) werden ignoriert,
   sobald die angegebene Größe erreicht ist. Gibt es `subblocks`, müssen deren komprimierte Größen in den vorhandenen Daten Platz haben. Kaputte Daten, falsche Größen, ungültiges base64/hex, ungültiges XML,
