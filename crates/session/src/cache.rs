@@ -92,6 +92,8 @@ pub struct Cache {
     capacity: usize,
     budget: usize,
     bytes: usize,
+    /// The second image of a comparison (SIDSHOW-20): protected from eviction like the image on screen while it is shown.
+    compared: Option<CacheKey>,
 }
 
 impl Cache {
@@ -101,7 +103,14 @@ impl Cache {
             capacity,
             budget,
             bytes: 0,
+            compared: None,
         }
+    }
+
+    /// Protects the image `compared` (the second one of a comparison) from eviction, or lifts the protection with `None`. The image
+    /// counts in the budget like any other; a prefetch makes room next to it as it does next to the image on screen.
+    pub fn set_compared(&mut self, compared: Option<CacheKey>) {
+        self.compared = compared;
     }
 
     pub fn len(&self) -> usize {
@@ -174,8 +183,8 @@ impl Cache {
         (true, victims)
     }
 
-    /// Whether an image of `extra` bytes fits next to what a prefetch must not push out: the `shown` image and the cached images of
-    /// the other prefetch `targets`. `own` is the file of the new image (an older entry of it is replaced, so it does not count).
+    /// Whether an image of `extra` bytes fits next to what a prefetch must not push out: the `shown` image, the compared one and the
+    /// cached images of the other prefetch `targets`. `own` is the file of the new image (an older entry of it is replaced, so it does not count).
     pub fn fits_next_to(
         &self,
         extra: usize,
@@ -187,7 +196,10 @@ impl Cache {
             .lru
             .iter()
             .filter(|(key, _)| {
-                key.path != own && (Some(*key) == shown || targets.contains(&key.path))
+                key.path != own
+                    && (Some(*key) == shown
+                        || Some(*key) == self.compared.as_ref()
+                        || targets.contains(&key.path))
             })
             .fold((0_usize, 0_usize), |(b, n), (_, entry)| {
                 (b + entry.bytes, n + 1)
@@ -256,7 +268,10 @@ impl Cache {
     ) {
         while self.over_limit() {
             let victim = self.lru.oldest_where(|key, _| {
-                Some(key) != newest && Some(key) != shown && !keep.contains(&key.path)
+                Some(key) != newest
+                    && Some(key) != shown
+                    && Some(key) != self.compared.as_ref()
+                    && !keep.contains(&key.path)
             });
             let Some(entry) = victim.and_then(|key| self.lru.remove(&key)) else {
                 break;
@@ -375,6 +390,67 @@ mod tests {
         assert!(cache.contains_default(&items[0].0, &items[0].1));
         assert!(!cache.contains_default(&items[1].0, &items[1].1));
         assert!(cache.contains_default(&items[2].0, &items[2].1));
+    }
+
+    #[test]
+    fn the_image_compared_with_the_one_on_screen_is_never_evicted() {
+        let dir = TempDir::new();
+        let items: Vec<_> = (0..4)
+            .map(|i| load(&dir, &format!("{i}.fits"), 8))
+            .collect();
+        let mut cache = Cache::new(2, usize::MAX);
+        let shown = key_of(&items[0]);
+        add(&mut cache, &items[0], None);
+        add(&mut cache, &items[1], Some(&shown));
+        cache.set_compared(Some(key_of(&items[1])));
+        add(&mut cache, &items[2], Some(&shown));
+        add(&mut cache, &items[3], Some(&shown));
+        assert!(
+            cache.contains_default(&items[0].0, &items[0].1),
+            "on screen"
+        );
+        assert!(cache.contains_default(&items[1].0, &items[1].1), "compared");
+        assert!(!cache.contains_default(&items[2].0, &items[2].1));
+        assert!(cache.contains_default(&items[3].0, &items[3].1), "newest");
+        // Lifting the protection lets the next trim bring the cache back within its count.
+        cache.set_compared(None);
+        let victims = cache.trim(Some(&shown));
+        assert_eq!(cache.len(), 2);
+        assert_eq!(victims.len(), 1);
+        assert!(!cache.contains_default(&items[1].0, &items[1].1));
+    }
+
+    #[test]
+    fn a_prefetch_does_not_fit_when_the_compared_image_takes_the_room() {
+        let dir = TempDir::new();
+        let items: Vec<_> = (0..4)
+            .map(|i| load(&dir, &format!("{i}.fits"), 8))
+            .collect();
+        let mut cache = Cache::new(3, usize::MAX);
+        let shown = key_of(&items[0]);
+        let targets = vec![items[2].0.clone(), items[3].0.clone()];
+        add(&mut cache, &items[0], Some(&shown));
+        add(&mut cache, &items[1], Some(&shown));
+        cache.set_compared(Some(key_of(&items[1])));
+        let (first, _) = cache.insert_prefetch(
+            key_of(&items[2]),
+            Arc::clone(&items[2].2),
+            Some(&shown),
+            &targets,
+        );
+        assert!(
+            first,
+            "the shown, the compared and one neighbour fill three"
+        );
+        let (second, _) = cache.insert_prefetch(
+            key_of(&items[3]),
+            Arc::clone(&items[3].2),
+            Some(&shown),
+            &targets,
+        );
+        assert!(!second, "no room for the other neighbour next to both");
+        assert_eq!(cache.len(), 3);
+        assert!(cache.contains_default(&items[1].0, &items[1].1));
     }
 
     #[test]

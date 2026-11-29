@@ -13,9 +13,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use dto::{
-    DocumentDto, FolderDto, HistogramDto, PixelDto, ThumbnailReadyDto, ViewRequestDto,
-    ViewStateDto, document_dto, folder_dto, histogram_dto, parse_channel, parse_histogram_kind,
-    parse_pattern, thumbnail_bytes, view_dto,
+    CompareDto, DocumentDto, FolderDto, HistogramDto, PixelDto, ThumbnailReadyDto, ViewRequestDto,
+    ViewStateDto, compare_dto, document_dto, folder_dto, histogram_dto, parse_channel,
+    parse_histogram_kind, parse_pattern, thumbnail_bytes, view_dto,
 };
 use header::{HeaderDto, header_dto};
 use latest::Latest;
@@ -76,6 +76,10 @@ struct AppState {
     renders: Latest,
     /// The newest `open_path` or `select_hdu`; an older one is not installed (and not decoded when it has not started yet).
     loads: Latest,
+    /// The newest `render_view_b` (the second image of a comparison has its own, so the two draws never supersede each other).
+    renders_b: Latest,
+    /// The newest `compare_open` or `compare_close`; an older open is not installed.
+    compares: Latest,
 }
 
 impl AppState {
@@ -91,6 +95,8 @@ impl AppState {
             config_dir,
             renders: Latest::default(),
             loads: Latest::default(),
+            renders_b: Latest::default(),
+            compares: Latest::default(),
         }
     }
 
@@ -343,6 +349,101 @@ async fn pixel_at(x: f64, y: f64, state: Shared<'_>) -> CommandResult<Option<Pix
         .map(PixelDto::from))
 }
 
+/// Puts a file into the second slot of a comparison (SIDSHOW-20) and answers with what the window needs to place it. The file is read
+/// through the library (so a cached image costs nothing) and protected from eviction while it is the second image. Superseded like
+/// `open_path`, by a newer `compare_open` or `compare_close`; a file that cannot be read rejects with its error and leaves the
+/// slot as it was.
+#[tauri::command]
+async fn compare_open(
+    path: String,
+    epoch: u64,
+    request_id: u64,
+    state: Shared<'_>,
+) -> CommandResult<CompareDto> {
+    let state = Arc::clone(state.inner());
+    state.compares.register(epoch, request_id);
+    blocking(move || {
+        let overtaken = || state.compares.is_superseded(epoch, request_id);
+        if overtaken() {
+            return Err(superseded());
+        }
+        let loaded = state
+            .library
+            .load_cancellable(&PathBuf::from(path), false, &overtaken)?;
+        // Under the session lock, like the install of an image on screen: only the newest request fills the slot and only an
+        // image that is really in the slot is protected in the cache.
+        state
+            .session
+            .set_compare(Arc::clone(&loaded), || {
+                let wanted = !overtaken();
+                if wanted {
+                    state.library.mark_compare(&loaded);
+                }
+                wanted
+            })
+            .ok_or_else(superseded)?;
+        // The view of it (debayer, stretch) is made now, so the first `render_view_b` does not wait for it.
+        let shown = state.session.compare_snapshot().ok_or_else(superseded)?;
+        Ok(compare_dto(&shown))
+    })
+    .await
+}
+
+/// Ends the comparison: the second slot is emptied and the image is an ordinary cache entry again. An open that is still on its way
+/// is not installed afterwards.
+#[tauri::command]
+async fn compare_close(epoch: u64, request_id: u64, state: Shared<'_>) -> CommandResult<()> {
+    let state = Arc::clone(state.inner());
+    state.compares.register(epoch, request_id);
+    // Freeing a large image is not for the main thread.
+    blocking(move || {
+        state.session.clear_compare();
+        state.library.clear_compare();
+        Ok(())
+    })
+    .await
+}
+
+/// The visible part of the second image, like `render_view` for the image on screen: same request, same view state, but its own
+/// statistics and its own "newest request" counter.
+#[tauri::command]
+async fn render_view_b(request: ViewRequestDto, state: Shared<'_>) -> CommandResult<Response> {
+    let state = Arc::clone(state.inner());
+    let (epoch, id) = (request.epoch, request.request_id);
+    state.renders_b.register(epoch, id);
+    let view = request.to_request();
+    blocking(move || {
+        if state.renders_b.is_superseded(epoch, id) {
+            return Err(superseded());
+        }
+        let shown = state
+            .session
+            .compare_snapshot()
+            .ok_or_else(no_second_image)?;
+        Ok(Response::new(shown.render(&view)?))
+    })
+    .await
+}
+
+/// The values of the pixel of the second image at an image position, or `null` outside it.
+#[tauri::command]
+async fn pixel_at_b(x: f64, y: f64, state: Shared<'_>) -> CommandResult<Option<PixelDto>> {
+    let state = Arc::clone(state.inner());
+    // The second image may have to be made for the state of the moment first: that is not for the async runtime.
+    blocking(move || {
+        Ok(state
+            .session
+            .compare_snapshot()
+            .and_then(|shown| shown.pixel_at(x, y))
+            .map(PixelDto::from))
+    })
+    .await
+}
+
+fn no_second_image() -> CommandError {
+    CommandError("There is no second image to compare with.".to_owned())
+}
+
 /// How the image on screen is shown, or `null` without an image.
 #[tauri::command]
 async fn get_view_state(state: Shared<'_>) -> CommandResult<Option<ViewStateDto>> {
@@ -490,6 +591,10 @@ pub fn run() {
             set_settings,
             render_view,
             pixel_at,
+            compare_open,
+            compare_close,
+            render_view_b,
+            pixel_at_b,
             get_view_state,
             get_histogram,
             get_header,

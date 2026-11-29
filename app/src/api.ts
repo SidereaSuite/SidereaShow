@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { parseThumbnail, type ThumbnailBytes } from "./logic/thumbnail";
-import type { ChannelName, DocumentDto, FolderDto, HeaderDto, HistogramDto, PatternName, PixelDto, SettingsDto, ViewRequestDto, ViewStateDto } from "./types";
+import type { ChannelName, CompareDto, DocumentDto, FolderDto, HeaderDto, HistogramDto, PatternName, PixelDto, SettingsDto, ViewRequestDto, ViewStateDto } from "./types";
 
 /** What a request rejects with when a newer one has arrived meanwhile. */
 export const SUPERSEDED = "superseded";
@@ -32,6 +32,12 @@ export const requestThumbnails = (start: number, end: number, folderGen: number)
 export const getSettings = (): Promise<SettingsDto> => invoke("get_settings");
 export const setSettings = (settings: SettingsDto): Promise<void> => invoke("set_settings", { settings });
 export const pixelAt = (x: number, y: number): Promise<PixelDto | null> => invoke("pixel_at", { x, y });
+/** The pixel of the second image of a comparison at an image position, `null` outside it. */
+export const pixelAtB = (x: number, y: number): Promise<PixelDto | null> => invoke("pixel_at_b", { x, y });
+/** Puts a file into the second slot of a comparison; superseded by a newer `compareOpen` or `compareClose`. */
+export const compareOpen = (path: string, requestId: number): Promise<CompareDto> => invoke("compare_open", { path, epoch: EPOCH, requestId });
+/** Ends the comparison: the slot is emptied and an open that is still on its way is not installed. */
+export const compareClose = (requestId: number): Promise<void> => invoke("compare_close", { epoch: EPOCH, requestId });
 export const getViewState = (): Promise<ViewStateDto | null> => invoke("get_view_state");
 /** The histogram of the image on screen, `null` without one. */
 export const getHistogram = (kind: HistogramDto["kind"]): Promise<HistogramDto | null> => invoke("get_histogram", { kind });
@@ -53,6 +59,11 @@ export async function renderView(request: Omit<ViewRequestDto, "epoch">): Promis
   const bytes = await invoke<ArrayBuffer>("render_view", { request: { ...request, epoch: EPOCH } });
   hooks.tileArrived?.();
   return new Uint8ClampedArray(bytes);
+}
+
+/** The visible part of the second image of a comparison, like `renderView`; it has its own request counter. */
+export async function renderViewB(request: Omit<ViewRequestDto, "epoch">): Promise<Uint8ClampedArray<ArrayBuffer>> {
+  return new Uint8ClampedArray(await invoke<ArrayBuffer>("render_view_b", { request: { ...request, epoch: EPOCH } }));
 }
 
 /**

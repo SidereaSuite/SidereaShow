@@ -6,8 +6,15 @@ import type { ThumbEntry } from "../state";
 // One tile of the filmstrip: the thumbnail fitted into 72 x 72, or a placeholder with the file extension until it is made, or an error
 // marker when the file could not be read. The name stands below, cut in the middle.
 
-const props = defineProps<{ name: string; current: boolean; tabbable: boolean; thumb: ThumbEntry | undefined }>();
-defineEmits<{ open: [] }>();
+// While two images are compared, the tiles of both carry their letter; the second one has a frame in the text colour.
+const props = defineProps<{ name: string; current: boolean; second: boolean; badge: string | null; tabbable: boolean; thumb: ThumbEntry | undefined }>();
+const emit = defineEmits<{ open: []; compare: [] }>();
+
+/** A click opens the file; Alt (Option) + click makes it the second image of a comparison. */
+function onClick(event: MouseEvent): void {
+  if (event.altKey) emit("compare");
+  else emit("open");
+}
 
 /** About as many characters as fit under a tile in --fs-xs. */
 const NAME_CHARS = 12;
@@ -16,7 +23,10 @@ const canvas = ref<HTMLCanvasElement | null>(null);
 const shortName = computed(() => middleTruncate(props.name, NAME_CHARS));
 const extension = computed(() => extensionOf(props.name));
 const failed = computed(() => props.thumb?.state === "failed");
-const label = computed(() => (failed.value ? `${props.name}, could not be read` : props.name));
+const label = computed(() => {
+  const text = failed.value ? `${props.name}, could not be read` : props.name;
+  return props.second ? `${text}, second image of the comparison` : text;
+});
 
 function draw(): void {
   const target = canvas.value;
@@ -33,8 +43,17 @@ watch(() => props.thumb, draw, { flush: "post" });
 </script>
 
 <template>
-  <button class="tile" :class="{ current }" :tabindex="tabbable ? 0 : -1" :aria-current="current ? 'true' : undefined" :aria-label="label" :title="name" @click="$emit('open')">
+  <button
+    class="tile"
+    :class="{ current, second }"
+    :tabindex="tabbable ? 0 : -1"
+    :aria-current="current ? 'true' : undefined"
+    :aria-label="label"
+    :title="`${name} (Alt+click: compare with this)`"
+    @click="onClick"
+  >
     <span class="frame" :class="{ failed, placeholder: thumb?.state !== 'ready' }">
+      <span v-if="badge" class="badge mono" aria-hidden="true">{{ badge }}</span>
       <canvas v-if="thumb?.state === 'ready'" ref="canvas" class="pic" aria-hidden="true"></canvas>
       <template v-else>
         <svg v-if="failed" class="mark" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -78,6 +97,23 @@ watch(() => props.thumb, draw, { flush: "post" });
 }
 .tile.current .frame {
   border-color: var(--accent);
+}
+.tile.second .frame {
+  border-color: var(--text);
+}
+.frame {
+  position: relative;
+}
+.badge {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  padding: 0 4px;
+  border-radius: var(--r);
+  background: var(--canvas-chrome);
+  color: var(--on-canvas);
+  font-size: var(--fs-xs);
+  line-height: 14px;
 }
 .tile:focus-visible {
   outline: none;

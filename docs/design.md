@@ -123,6 +123,48 @@ Von links: **Open** (Icon + Text), Dateiname (gekürzt in der Mitte, Tooltip mit
   Vollbild über den grünen Knopf.
 - Hilfe und About öffnen sich über der Präsentation (`F1`, `?`); Esc schließt zuerst sie, erst das nächste Esc die Präsentation.
 
+## Vergleich
+
+Zwei Bilder gegeneinander ansehen (vorher/nachher, zwei Nächte, Fokus, Nachführung), nebeneinander oder abwechselnd an derselben Stelle.
+Ohne Vergleichsmodus ändert sich am Bildbereich nichts: kein zweiter Bereich, keine zusätzliche Anfrage ans Backend.
+
+- **Ein- und Ausstieg:** `C`, der Schalter **Compare** in der Toolbar (links von **Present**) oder am Mac View > Compare. Esc beendet den
+  Vergleich. Der Esc-Weg ist innen nach außen: Hilfe/About zuerst, dann der Vergleich, dann die Präsentation. `B` schaltet das Blinken
+  (siehe unten) und startet den Vergleich dabei, wenn er noch aus ist. Ein Ordner mit nur einer Datei hat kein zweites Bild: dann bleibt
+  der Vergleich aus und die Statusleiste nennt es als Hinweis.
+- **Das Bild A** ist das Bild, das ohnehin gezeigt wird (Panel, Header und Info-Zeile gehören ihm). **Das Bild B** kommt aus dem
+  Filmstreifen: **Alt/Option+Klick** auf eine Kachel setzt B (und startet den Vergleich, wenn er aus ist). Ohne Wahl ist B die nächste
+  Datei des Ordners, am Ende des Ordners die vorige. ←/→ blättert weiter nur A; B bleibt, bis eine andere Kachel gewählt wird. Die
+  Kachel von B trägt eine Marke „B“ und einen 2-px-Rahmen in `--text` (der Rahmen von A bleibt `--accent`).
+- **Nebeneinander (Standard):** der Bildbereich teilt sich in zwei gleich große Flächen (je die Hälfte minus 0,5 px), dazwischen eine
+  1-px-Linie `--line`. Jede Fläche hat oben links eine kleine Plakette (`--canvas-chrome`, `--r-l`, 4 × 8 px Innenabstand, `--on-canvas`) mit
+  Buchstabe (`--font-mono`) und Dateiname („A · M31_L_0012.fits“, Mitte gekürzt); sie fängt keine Mauszeiger-Ereignisse ab.
+- **Gekoppelt:** beide Flächen zeigen denselben Maßstab und denselben Bildpunkt an derselben Stelle der Fläche. Zoom und Pan wirken in
+  beiden Flächen, gleich in welcher man sie macht. Bilder unterschiedlicher Größe sitzen mit dem **linken oberen Pixel** aufeinander; das
+  kleinere endet früher, der Rest ist `--canvas`. **Fit** passt das größere der beiden ein, das Ziehen hält von beiden mindestens
+  48 px im Fenster. Beim Wechsel zwischen Nebeneinander und Blinken bleibt der Bildpunkt in der Mitte der Fläche stehen (bei Fit passt
+  Fit neu ein).
+- **Gleiche Ansicht, eigene Statistik:** Auto, Linked, Kanalwahl und Debayer gelten für beide Bilder; jedes Bild rechnet seinen eigenen
+  Auto-Stretch aus seinen eigenen Statistiken (zwei Nächte mit verschiedenem Himmelshintergrund bleiben so vergleichbar „gut gestreckt“).
+  Panel (Histogramm, Header) und Info-Zeile zeigen immer A.
+- **Blinken:** `B` oder der Schalter **Blink** in der Vergleichsleiste. Beide Bilder liegen in **einer** Fläche übereinander an
+  derselben Stelle und derselben Ansicht; es ist abwechselnd A und B sichtbar. Beide Kacheln sind schon gezeichnet, das Umschalten
+  ist ein Sichtbarkeitswechsel ohne Wartezeit. Eine Plakette oben links nennt, welches Bild gerade steht („A · Name“, „B · Name“). Das
+  Intervall (Zeit je Bild) steht auf 1,0 s und lässt sich zwischen 0,5 und 2 s in einem kleinen Popover einstellen (Regler mit Zahl,
+  Schritt 0,1 s). **Leertaste** hält das Blinken an und lässt es weiterlaufen (Plakette: „· held“); beim Anhalten bleibt das gerade
+  sichtbare Bild stehen. Höchstens zwei Wechsel je Sekunde, also unter der Grenze für Blitzreize.
+- **Vergleichsleiste** (Plakette oben rechts, wie die Zoom-Plakette): Segment **Side by side | Blink**, im Blinken zusätzlich der
+  Haltknopf („Hold“ / „Resume“) und das Intervall („1.0 s“, Klick öffnet das Popover), rechts **Exit**. In der Präsentation erscheint sie
+  mit der Leiste des Mauszeigers (2 s) unter der Positionsleiste.
+- **Statusleiste:** im Vergleich steht vor dem Pixelwert das Bild unter dem Mauszeiger („A“ oder „B“); Größe, Bittiefe und Farbe der
+  linken Hälfte sind dann die dieses Bildes. Im Blinken zählt das gerade sichtbare Bild.
+- **Präsentation:** der Vergleich funktioniert dort genauso (nebeneinander oder Blinken); die Statusleiste ist weg, also auch der
+  Pixelwert. `B`, `C` und Leertaste gelten weiter.
+- **Fehler:** lässt sich B nicht lesen, steht in der Fläche von B derselbe Fehlerzustand wie sonst (Icon, ein Satz, Dateiname); A bleibt
+  bedienbar, und Alt+Klick auf eine andere Kachel setzt ein neues B.
+- **Barrierefreiheit:** die Flächen sind je ein `img` mit Buchstabe, Dateiname und Größe; Blinken beginnt nie von selbst (nur auf
+  `B` oder den Schalter); ein Wechsel meldet sich nicht per `aria-live` (das wäre bei 1 s ein Dauerrauschen).
+
 ## Zustände und Zugänglichkeit
 
 - **Fokus:** 2-px-Ring `--accent` mit 1 px Abstand an jedem bedienbaren Element; keine Fokusfalle im Bildbereich (Tab verlässt ihn).

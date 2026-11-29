@@ -509,16 +509,47 @@ impl Library {
     /// Records that the window now shows `loaded`: only the image on screen is safe from eviction, so a load that is overtaken and
     /// never installed must not call this. The app calls it, then [`Library::arrive`], under the lock that installs the image.
     pub fn mark_shown(&self, loaded: &Loaded) {
+        if let Some(key) = self.key_of(loaded) {
+            lock(&self.inner.state).shown = Some(key);
+        }
+    }
+
+    /// The cache key of an image under the stamp it was read with: another load of the same file may have noted a newer one meanwhile.
+    fn key_of(&self, loaded: &Loaded) -> Option<CacheKey> {
         let path = &loaded.document().path;
-        // The stamp the image was read under: another load of the same file may have noted a newer one meanwhile.
         let stamp = loaded
             .stamp()
             .cloned()
             .or_else(|| lock(&self.inner.state).stamps.get(path).cloned())
-            .or_else(|| FileStamp::of(path).ok());
-        if let Some(stamp) = stamp {
-            lock(&self.inner.state).shown = Some(CacheKey::of(path, loaded, &stamp));
-        }
+            .or_else(|| FileStamp::of(path).ok())?;
+        Some(CacheKey::of(path, loaded, &stamp))
+    }
+
+    /// Records that the window compares the shown image with `loaded` (SIDSHOW-20): the cache does not drop it while it is shown, and
+    /// it counts in the byte budget like any image. A comparison has one such image; marking another replaces the mark.
+    pub fn mark_compare(&self, loaded: &Loaded) {
+        let Some(key) = self.key_of(loaded) else {
+            return;
+        };
+        let shown = lock(&self.inner.state).shown.clone();
+        let victims = {
+            let mut cache = lock(&self.inner.cache);
+            cache.set_compared(Some(key));
+            // The image it replaces is an ordinary entry again.
+            cache.trim(shown.as_ref())
+        };
+        self.inner.retire(victims);
+    }
+
+    /// Ends the protection of the compared image; the cache may drop it from now on (it is trimmed back to its limits at once).
+    pub fn clear_compare(&self) {
+        let shown = lock(&self.inner.state).shown.clone();
+        let victims = {
+            let mut cache = lock(&self.inner.cache);
+            cache.set_compared(None);
+            cache.trim(shown.as_ref())
+        };
+        self.inner.retire(victims);
     }
 
     pub fn folder(&self) -> FolderInfo {
@@ -1339,6 +1370,77 @@ mod tests {
         assert!(library.wait_prefetch_idle(WAIT));
         assert!(library.is_cached(&files[2]));
         assert_eq!(library.cache_usage().0, 2);
+    }
+
+    // ---- comparison (SIDSHOW-20) -------------------------------------------------------------------------------------
+
+    #[test]
+    fn the_compared_image_stays_in_the_cache_while_the_user_browses_on() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 9);
+        let library = Library::new(config());
+        library.open(&files[0]).unwrap();
+        assert!(library.wait_prefetch_idle(WAIT));
+        let second = library.load(&files[6]).unwrap();
+        library.mark_compare(&second);
+        let decodes = library.decode_count();
+        for file in &files[1..5] {
+            library.open(file).unwrap();
+            assert!(library.wait_prefetch_idle(WAIT));
+        }
+        assert!(
+            library.is_cached(&files[6]),
+            "the compared image was dropped"
+        );
+        // Loading it again is a cache hit, not a decode.
+        let before = library.decode_count();
+        let again = library.load(&files[6]).unwrap();
+        assert_eq!(library.decode_count(), before);
+        assert!(Arc::ptr_eq(&again, &second));
+        assert!(before > decodes, "browsing decoded the neighbours");
+    }
+
+    #[test]
+    fn the_compared_image_counts_in_the_cache_and_goes_when_the_comparison_ends() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 9);
+        let library = Library::new(LibraryConfig {
+            cache_capacity: 2,
+            ..no_prefetch()
+        });
+        library.open(&files[0]).unwrap();
+        let second = library.load(&files[6]).unwrap();
+        library.mark_compare(&second);
+        let (count, bytes) = library.cache_usage();
+        assert_eq!(count, 2);
+        assert!(bytes >= second.bytes(), "B is part of the budget");
+        // A third image does not push out the shown one or the compared one: the cache is one over until the comparison ends.
+        library.load(&files[3]).unwrap();
+        assert_eq!(library.cache_usage().0, 3);
+        assert!(library.is_cached(&files[6]) && library.is_cached(&files[0]));
+        library.clear_compare();
+        assert!(
+            !library.is_cached(&files[6]),
+            "the cache is trimmed at once"
+        );
+        assert!(library.is_cached(&files[0]));
+        assert_eq!(library.cache_usage().0, 2);
+    }
+
+    #[test]
+    fn marking_another_image_as_compared_frees_the_first() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 9);
+        let library = Library::new(no_prefetch());
+        library.open(&files[0]).unwrap();
+        let first = library.load(&files[5]).unwrap();
+        library.mark_compare(&first);
+        let second = library.load(&files[7]).unwrap();
+        library.mark_compare(&second);
+        library.open(&files[1]).unwrap();
+        library.open(&files[2]).unwrap();
+        assert!(library.is_cached(&files[7]));
+        assert!(!library.is_cached(&files[5]));
     }
 
     #[test]

@@ -22,6 +22,34 @@ describe("commandForKey", () => {
     expect(commandForKey(key("P", { shiftKey: true }), true)).toBe("togglePanel");
   });
 
+  it("maps C to the comparison, B to blinking and Space to holding the blink", () => {
+    for (const mac of [false, true]) {
+      expect(commandForKey(key("c"), mac)).toBe("toggleCompare");
+      expect(commandForKey(key("C", { shiftKey: true }), mac)).toBe("toggleCompare");
+      expect(commandForKey(key("b"), mac)).toBe("toggleBlink");
+      expect(commandForKey(key("B", { shiftKey: true }), mac)).toBe("toggleBlink");
+      expect(commandForKey(key(" "), mac)).toBe("holdBlink");
+    }
+  });
+
+  it("leaves C, B and Space with a modifier to the system (Cmd+C copies)", () => {
+    expect(commandForKey(key("c", { metaKey: true }), true)).toBeNull();
+    expect(commandForKey(key("c", { ctrlKey: true }), false)).toBeNull();
+    expect(commandForKey(key("b", { altKey: true }), false)).toBeNull();
+    expect(commandForKey(key(" ", { ctrlKey: true }), false)).toBeNull();
+  });
+
+  it("does not let a held C, B or Space repeat", () => {
+    expect(repeats("toggleCompare")).toBe(false);
+    expect(repeats("toggleBlink")).toBe(false);
+    expect(repeats("holdBlink")).toBe(false);
+  });
+
+  it("knows the comparison commands by their menu ids", () => {
+    expect(parseMenuId("toggleCompare")).toBe("toggleCompare");
+    expect(parseMenuId("toggleBlink")).toBe("toggleBlink");
+  });
+
   it("browses the folder with the arrow keys, Home and End, on every platform", () => {
     for (const mac of [false, true]) {
       expect(commandForKey(key("ArrowLeft"), mac)).toBe("previous");

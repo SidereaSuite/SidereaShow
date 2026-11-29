@@ -21,6 +21,10 @@ JSON-Felder sind **camelCase**. Spätere Tickets erweitern die Liste (Header, Hi
 | `select_hdu` | `hdu: number, plane: number, epoch: number, requestId: number` | `DocumentDto` |
 | `render_view` | `request: ViewRequestDto` | **Binär:** `outW · outH · 4` Bytes RGBA, oberste Zeile zuerst |
 | `pixel_at` | `x: number, y: number` (Bildkoordinaten, Dezimalwerte) | `PixelDto` oder `null` |
+| `compare_open` | `path: string, epoch: number, requestId: number` | `CompareDto`: legt die Datei in den zweiten Platz des Vergleichs (siehe „Vergleich“) |
+| `compare_close` | `epoch: number, requestId: number` | – (leert den zweiten Platz) |
+| `render_view_b` | `request: ViewRequestDto` | **Binär:** wie `render_view`, für das zweite Bild |
+| `pixel_at_b` | `x: number, y: number` | `PixelDto` oder `null` (zweites Bild) |
 | `get_view_state` | – | `ViewStateDto` oder `null` ohne Bild |
 | `set_auto_stretch` | `on: boolean` | `ViewStateDto` |
 | `set_linked` | `on: boolean` | `ViewStateDto` |
@@ -140,6 +144,41 @@ Reihenfolge, in der der Nutzer sie macht.
 
 `get_view_state` liefert denselben Zustand ohne Änderung (das Fenster nutzt es, um nach einem Fehler wieder einzusteigen).
 
+### Vergleich: `compare_open`, `compare_close`, `render_view_b`, `pixel_at_b`
+
+Der Vergleich zweier Bilder (SIDSHOW-20, Oberfläche: `docs/design.md`, „Vergleich“) hat in der Session einen **zweiten Platz**, „B“, neben dem Bild auf dem Schirm („A“).
+Gewählt wurden **eigene Commands für B** statt eines `slot`-Parameters an den bestehenden: der Weg ohne Vergleich bleibt Zeile für Zeile derselbe (kein Zweig, kein
+zusätzlicher Parameter in `render_view` und `pixel_at`), und B hat eigene „neueste Anfrage zählt“-Zähler, so dass sich das Zeichnen von A und B nie gegenseitig überholt.
+Die Ansicht (`set_auto_stretch`, `set_linked`, `set_channel_view`, `set_debayer`) bleibt **eine**: sie gilt für beide Bilder.
+
+- `compare_open(path, epoch, requestId)` liest die Datei über die `Library` (ein Bild aus dem Cache kostet nichts, `Library::load_cancellable`), legt sie in den zweiten
+  Platz (`Session::set_compare`, unter der Session-Sperre wie der Einsatz eines Bildes: nur die neueste Anfrage füllt den Platz) und merkt sie in der `Library` als
+  Vergleichsbild (`Library::mark_compare`). Antwort: `CompareDto { path, fileName, image: ImageDto, imageId }` (Größe und Format des Bildes, wie es gezeigt wird; `imageId`
+  zählt je Bild im Platz hoch). Es zählt zur Art „Vergleich“ (`compares` in `AppState`): eine neuere `compare_open` oder `compare_close` überholt eine ältere mit
+  `"superseded"`; eine Datei, die sich nicht lesen lässt, lehnt mit ihrem Fehlertext ab und lässt den Platz, wie er war. Der Ordner und die Position der `Library` ändern sich
+  nicht, und auch das Vorabladen richtet sich weiter nach A.
+- `compare_close(epoch, requestId)` beendet den Vergleich: Platz leeren, Schutz im Cache aufheben (der Cache wird sofort auf seine Grenzen zurückgeschnitten). Ein
+  `compare_open`, der noch unterwegs ist, wird danach nicht mehr eingesetzt. Das Freigeben eines großen Bildes läuft in `spawn_blocking`.
+- `render_view_b(request)` und `pixel_at_b(x, y)` sind `render_view` und `pixel_at` für B, mit denselben Formen. `render_view_b` hat einen eigenen Zähler (`renders_b`). Ist der
+  Platz leer, lehnt `render_view_b` mit „There is no second image to compare with.“ ab, `pixel_at_b` antwortet `null`.
+
+**B sieht die Ansicht von A.** Der Platz hält nur das dekodierte Bild (`Loaded`). Was man davon sieht (`Shown`: Debayer, Auto-Stretch aus **den eigenen Statistiken von B**, Tabellen)
+entsteht beim ersten Zugriff (`Session::compare_snapshot`) für den Zustand dieses Augenblicks und wird gemerkt, solange sich der Zustand nicht ändert. Ändert A die Ansicht
+(Auto, Linked, Kanal, Debayer), ist B beim nächsten Zugriff neu abgeleitet (das debayerte Bild und die Tabellen werden dabei wiederverwendet, wo die Änderung sie nicht berührt), so
+dass die beiden nie auseinanderlaufen und keine Änderung zwei Dinge anstoßen muss. Ein Ableiten zugleich: ein Mutex (`compare_derive`) lässt eine gleichzeitige Anfrage
+(Zeichnen und Pixelwert) warten, statt das Mosaik zweimal zu debayern. Die Wahl „Auto“ auf einem bereits gestreckten Bild gilt für B nur, wenn B auch gestreckt ist (wie beim
+Blättern); ein gewähltes Debayer-Muster gilt auch für B, wenn dessen Header keines hat.
+
+**Cache und Speicher.** Das Bild von B liegt wie jedes im Cache der `Library` und zählt im Budget (Zahl und Bytes); solange es im Platz liegt, wird es wie das Bild auf dem
+Schirm **nie verdrängt** (`Cache::set_compared`, geschützt unter dem Stempel, mit dem es geladen wurde) und ein Vorabladen schiebt es nicht hinaus: `Cache::fits_next_to` zählt
+es neben dem Bild auf dem Schirm mit, passt eine Nachbarin nicht daneben, wird sie nicht aufgenommen (bei drei Einträgen bleibt dann für A, B und einen Nachbarn Platz; der
+zweite Nachbar fällt weg, wie bisher bei zu wenig Platz). Wird B durch eine andere Datei ersetzt oder der Vergleich beendet, ist das Bild wieder ein gewöhnlicher Eintrag. Das
+debayerte Bild von B (`Shown`) zählt, wie das von A, **nicht** zum Cache-Budget, solange es gezeigt wird: bei einem 26-MP-Mosaik kommen während des Vergleichs etwa 420 MB dazu.
+
+Tests: `crates/session/src/view.rs` (`the_second_slot_…`, `both_images_follow_the_same_view_state_…`, `two_callers_asking_…`), `crates/session/src/cache.rs`
+(`the_image_compared_with_…`, `a_prefetch_does_not_fit_when_the_compared_…`), `crates/session/src/library.rs` (`the_compared_image_…`, `marking_another_image_…`),
+`app/src-tauri/src/dto.rs` (`the_second_image_of_a_comparison_…`).
+
 ### `get_header`
 
 Die Karten des angezeigten Bildes (seiner HDU) in Dateireihenfolge und die daraus berechneten Werte. Es wird nichts dekodiert, die Antwort ist billig;
@@ -186,6 +225,7 @@ Luminanz), das reicht für die Breite des Panels und hält die Antwort klein. Da
   `debayer` (`available`: Einzelebenen-Bild, das ein Mosaik sein kann; `enabled`: gerade debayert; `pattern`: Muster aus Header oder Wahl, sonst `null`;
   `fromHeader`), `black` und `white` (Schwarz- und Weißpunkt des Stretch auf 0…1, je Kanal; ohne Auto 0 und 1).
 - **`HistogramDto`:** `kind`, `colour`, `bins` (siehe `get_histogram`).
+- **`CompareDto`:** `path`, `fileName`, `image` (`ImageDto`), `imageId` (siehe „Vergleich“).
 
 ## Nebenläufigkeit
 

@@ -19,6 +19,9 @@ export type CommandId =
   | "toggleLinked"
   | "toggleDebayer"
   | "toggleInfoLine"
+  | "toggleCompare"
+  | "toggleBlink"
+  | "holdBlink"
   | "present"
   | "leavePresent"
   | "help"
@@ -40,6 +43,9 @@ const commandIds: readonly string[] = [
   "toggleLinked",
   "toggleDebayer",
   "toggleInfoLine",
+  "toggleCompare",
+  "toggleBlink",
+  "holdBlink",
   "present",
   "leavePresent",
   "help",

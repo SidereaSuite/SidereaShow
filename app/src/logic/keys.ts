@@ -1,8 +1,10 @@
 // The keys of the window (the native menu of the Mac has the same commands, see commands.ts).
 //
 //   Cmd/Ctrl+O  open     0  fit     1  100 %     + / −  zoom     A  Auto     L  Linked     D  Debayer     P  panel     I  info line
+//   C  compare two images     B  blink between them (and start the comparison)     Space  hold or resume the blinking
 //   F1 or ?  help     ← / →  previous and next file of the folder     Home / End  first and last file
-//   F (F11 on Windows and Linux)  full-screen presentation on or off     Esc  leave the presentation (a no-op outside of it)
+//   F (F11 on Windows and Linux)  full-screen presentation on or off
+//   Esc  leave the comparison, else the presentation (a no-op outside of both; the help and About take it themselves)
 //
 // Tab is not a command: it moves the keyboard focus, so the image area is no focus trap (docs/design.md).
 //
@@ -47,6 +49,12 @@ export function commandForKey(event: KeyInput, mac: boolean): CommandId | null {
       return "togglePanel";
     case "i":
       return "toggleInfoLine";
+    case "c":
+      return "toggleCompare";
+    case "b":
+      return "toggleBlink";
+    case " ":
+      return "holdBlink";
     case "f":
       return "present";
     case "f11":

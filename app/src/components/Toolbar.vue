@@ -15,6 +15,12 @@ function onHdu(event: Event): void {
   select.blur();
 }
 
+// Compare is a switch like the others; it hands the focus back, so the Space of the blink does not press this button again.
+function onCompare(event: Event): void {
+  runCommand("toggleCompare");
+  (event.currentTarget as HTMLElement).blur();
+}
+
 // Dragging the plane slider asks for every plane it passes; only the newest answer is shown (state.ts). While the thumb is held it
 // shows where it is, not the plane that has arrived last.
 const dragPlane = ref<number | null>(null);
@@ -91,6 +97,16 @@ function onPlane(event: Event): void {
       Debayer
     </button>
     <span class="sep"></span>
+    <button
+      class="btn"
+      :class="{ on: state.compare.on }"
+      :aria-pressed="state.compare.on"
+      :disabled="!doc"
+      title="Compare two images side by side, or blink between them (C)"
+      @click="onCompare"
+    >
+      Compare
+    </button>
     <button class="btn" :disabled="!doc" title="Show only the image in full screen (F)" @click="runCommand('present')">Present</button>
     <button class="btn icon" :class="{ on: state.panelOpen }" :title="`Panel (P)`" aria-label="Toggle panel" :aria-pressed="state.panelOpen" @click="togglePanel()">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">

@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { scrollToShow, tabStop, tileLeft, trackWidth, visibleRange } from "../logic/filmstrip";
 import FilmTile from "./FilmTile.vue";
-import { openFolderFile, presentation, requestThumbnailRange, state, toggleFilmstrip } from "../state";
+import { openFolderFile, presentation, requestThumbnailRange, setCompareImage, state, toggleFilmstrip } from "../state";
 
 // Hidden, not removed, in the presentation, so the scroll position and the tiles are still there afterwards.
 // The filmstrip of the folder (docs/design.md): a tile per file, the current one framed and kept in view, "n / m" at the right, folded
@@ -94,6 +94,12 @@ function onWheel(event: WheelEvent): void {
 }
 
 const position = computed(() => `${index.value + 1} / ${count.value}`);
+
+/** The file that is the second image of the comparison, by its path (the folder may have been listed again since it was chosen). */
+const secondPath = computed(() => (state.compare.on ? (state.compare.b?.path ?? null) : null));
+const isSecond = (i: number): boolean => secondPath.value !== null && state.folder?.files[i]?.path === secondPath.value;
+/** A and B are told apart on the tiles while two images are compared. */
+const badgeOf = (i: number): string | null => (!state.compare.on ? null : isSecond(i) ? "B" : i === index.value ? "A" : null);
 </script>
 
 <template>
@@ -101,7 +107,16 @@ const position = computed(() => `${index.value + 1} / ${count.value}`);
     <div v-show="state.filmstripOpen" ref="strip" class="strip" @scroll.passive="measure" @wheel="onWheel">
       <ul class="track" :style="{ width: `${trackWidth(count)}px` }">
         <li v-for="tile in tiles" :key="tile.i" class="slot" :style="{ left: `${tileLeft(tile.i)}px` }" :aria-posinset="tile.i + 1" :aria-setsize="count">
-          <FilmTile :name="tile.name" :current="tile.i === index" :tabbable="tile.i === stop" :thumb="state.thumbs[tile.i]" @open="openFolderFile(tile.i)" />
+          <FilmTile
+            :name="tile.name"
+            :current="tile.i === index"
+            :second="isSecond(tile.i)"
+            :badge="badgeOf(tile.i)"
+            :tabbable="tile.i === stop"
+            :thumb="state.thumbs[tile.i]"
+            @open="openFolderFile(tile.i)"
+            @compare="setCompareImage(tile.i)"
+          />
         </li>
       </ul>
     </div>

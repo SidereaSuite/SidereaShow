@@ -65,6 +65,16 @@ export interface DocumentDto {
   view: ViewStateDto;
 }
 
+/** The second image of a comparison, as `compare_open` answers. */
+export interface CompareDto {
+  path: string;
+  fileName: string;
+  /** Size and format of the image as shown. */
+  image: ImageDto;
+  /** Identifies the image in the second slot; changes with every `compare_open` that is installed. */
+  imageId: number;
+}
+
 export interface PixelDto {
   x: number;
   y: number;

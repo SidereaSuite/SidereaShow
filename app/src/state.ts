@@ -9,11 +9,25 @@ import { patternOf, type CommandId } from "./logic/commands";
 import { movePinned, shiftPinned, togglePinned, uniquePins } from "./logic/header";
 import { farthest, isCurrentGeneration, missing, stepTarget, type Step } from "./logic/filmstrip";
 import { createCoalescer, createLatest } from "./logic/latest";
+import {
+  BLINK_DEFAULT_S,
+  clampInterval,
+  clampSize,
+  createBlinker,
+  escapeTarget,
+  fitSize,
+  paneSize,
+  secondIndex,
+  viewCentre as imageCentre,
+  viewFromCentre,
+  type Layout,
+  type Slot,
+} from "./logic/compare";
 import { createPresentation } from "./logic/presentation";
 import { clampPanelWidth, panelWidthFromSetting, panelWidthToSetting } from "./logic/panel";
 import { createViewControl, optimisticDebayer } from "./logic/viewChange";
 import { actualSize, clampPan, fitView, imagePixel, zoomAt, type Size, type View } from "./logic/viewport";
-import type { ChannelName, DocumentDto, FolderDto, HeaderDto, PatternName, PixelDto, SettingsDto, ThumbnailReadyDto, ViewStateDto } from "./types";
+import type { ChannelName, CompareDto, DocumentDto, FolderDto, HeaderDto, PatternName, PixelDto, SettingsDto, ThumbnailReadyDto, ViewStateDto } from "./types";
 
 // Panel open and width live in settings.json of the app config folder (see "settings" below); only the folded sections stay here.
 const STORE_SECTIONS = "show.panel.sections";
@@ -53,10 +67,25 @@ function rememberedSections(): { stretch: boolean; header: boolean } {
 /** What the filmstrip knows of a thumbnail that is not pending: the pixels, or that the file could not be read. */
 export type ThumbEntry = { state: "failed" } | { state: "ready"; width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer> };
 
+/** The state of the comparison; see `state.compare`. */
+export interface CompareState {
+  on: boolean;
+  layout: Layout;
+  b: CompareDto | null;
+  error: { message: string; file: string } | null;
+  loading: boolean;
+  shows: Slot;
+  held: boolean;
+  interval: number;
+  generation: number;
+  drawn: number;
+}
+
 export interface HoverPixel {
   x: number;
   y: number;
   value: PixelDto | null;
+  slot: Slot;
 }
 
 export const state = reactive({
@@ -103,20 +132,59 @@ export const state = reactive({
   filmstripOpen: true,
   /** A short message that goes away by itself (a settings file that could not be written); it is no error of the image. */
   notice: null as string | null,
+  /** The comparison of two images (docs/design.md, "Vergleich"); `on` is off for the ordinary single view. */
+  compare: {
+    on: false,
+    layout: "side",
+    /** The second image (B) as the backend has it; null before it arrives and when it could not be read. */
+    b: null,
+    /** B could not be read: what went wrong and with which file (shown in the place of B). */
+    error: null,
+    /** B is being opened. */
+    loading: false,
+    /** Which image is visible while blinking. */
+    shows: "a",
+    /** The blinking is held (Space). */
+    held: false,
+    /** Seconds per image while blinking. */
+    interval: BLINK_DEFAULT_S,
+    /** Counts up with every image put in the second slot; the tile of B is drawn for one of them. */
+    generation: 0,
+    /** The generation whose tile has been drawn: blinking waits for it, so it never flashes an empty pane. */
+    drawn: 0,
+  } as CompareState,
 });
 
-const imageSize = (): Size | null => (state.doc ? { w: state.doc.image.width, h: state.doc.image.height } : null);
+const sizeOf = (image: { width: number; height: number }): Size => ({ w: image.width, h: image.height });
+
+/** The size of the image of a slot, null when there is none. */
+function slotImage(slot: Slot): Size | null {
+  if (slot === "b") return state.compare.on && state.compare.b ? sizeOf(state.compare.b.image) : null;
+  return state.doc ? sizeOf(state.doc.image) : null;
+}
+
+/** What Fit has to show: with a comparison both images whole (they sit on each other at the top-left pixel). */
+function fitImage(): Size | null {
+  const a = slotImage("a");
+  return a ? fitSize(a, slotImage("b")) : null;
+}
+
+/** What panning keeps in reach: with a comparison the part both images have, so neither can be dragged out of the area. */
+function clampImage(): Size | null {
+  const a = slotImage("a");
+  return a ? clampSize(a, slotImage("b")) : null;
+}
 
 // ---- view --------------------------------------------------------------------------------------------------------------
 
 function setView(view: View): void {
-  const image = imageSize();
+  const image = clampImage();
   state.view = image ? clampPan(view, state.box, image, state.dpr) : view;
   refreshHover();
 }
 
 export function fit(): void {
-  const image = imageSize();
+  const image = fitImage();
   if (!image || state.box.w === 0) return;
   state.view = fitView(state.box, image, state.dpr);
   state.fitted = true;
@@ -149,6 +217,36 @@ export function setBox(box: Size): void {
   else if (state.doc) setView(state.view);
 }
 
+/** The size of the whole image area; the pane the images are drawn in follows from it and from the layout of the comparison. */
+let full: Size = { w: 0, h: 0 };
+/** The layout the box was last made for: null for the single view. */
+let appliedLayout: Layout | null = null;
+
+/** The window reports the size of the whole image area (CSS pixels). */
+export function setFullSize(size: Size): void {
+  full = size;
+  applyBox();
+}
+
+/**
+ * Sets the box (the size of one pane) from the area and the layout. A change of layout keeps the image point in the middle of the pane
+ * where it was (or fits again, when the view is fitted); a plain resize of the window behaves as it does without a comparison.
+ */
+function applyBox(): void {
+  const layout = state.compare.on ? state.compare.layout : null;
+  const box = paneSize(full, layout);
+  if (layout === appliedLayout || full.w === 0) {
+    appliedLayout = layout;
+    setBox(box);
+    return;
+  }
+  appliedLayout = layout;
+  const centre = imageCentre(state.view, state.box, state.dpr);
+  state.box = box;
+  if (state.fitted) fit();
+  else if (state.doc) setView(viewFromCentre(centre, state.view.scale, box, state.dpr));
+}
+
 export function setDpr(dpr: number): void {
   state.dpr = dpr;
   if (state.fitted) fit();
@@ -158,33 +256,54 @@ export function setDpr(dpr: number): void {
 
 /** The newest `render_view` request; a tile that comes back for an older one is dropped (ImageView.vue). */
 export const renders = createLatest();
+/** The newest `render_view_b` request (the second image of a comparison counts apart from the first). */
+export const rendersB = createLatest();
 
 /** Where the pointer rests, in CSS pixels of the area; null when it is outside the window or has not moved yet. */
 let lastPointer: { x: number; y: number } | null = null;
 
+/** The slot the pointer last pointed at, for a refresh after the view moved under it. */
+let lastSlot: Slot | undefined;
+
 // Only one `pixel_at` runs at a time, and after it only the last position that arrived meanwhile.
-const pixelReader = createCoalescer<{ x: number; y: number }>(async ({ x, y }) => {
+const pixelReader = createCoalescer<{ x: number; y: number; slot: Slot }>(async ({ x, y, slot }) => {
   const generation = state.imageGeneration;
-  const value = await api.pixelAt(x + 0.5, y + 0.5).catch(() => null);
-  if (generation === state.imageGeneration && state.hover && state.hover.x === x && state.hover.y === y) state.hover = { x, y, value };
+  const secondGeneration = state.compare.generation;
+  const value = await (slot === "b" ? api.pixelAtB : api.pixelAt)(x + 0.5, y + 0.5).catch(() => null);
+  const current = state.hover;
+  if (generation === state.imageGeneration && secondGeneration === state.compare.generation && current && current.x === x && current.y === y && current.slot === slot) {
+    state.hover = { x, y, value, slot };
+  }
 });
 
-/** Where the pointer is, in CSS pixels of the area, or null when it left. Asks for the pixel value without piling up requests. */
-export function hoverAt(point: { x: number; y: number } | null): void {
+/** The image the pointer reads: with a comparison the one in the pane it is over, while blinking the visible one; A without one. */
+function hoverSlot(slot: Slot | undefined): Slot {
+  if (!state.compare.on) return "a";
+  return state.compare.layout === "blink" ? state.compare.shows : (slot ?? "a");
+}
+
+/**
+ * Where the pointer is, in CSS pixels of its pane, or null when it left; `slot` is the pane (side by side). Asks for the pixel value
+ * without piling up requests.
+ */
+export function hoverAt(point: { x: number; y: number } | null, slot?: Slot): void {
   lastPointer = point;
-  const image = imageSize();
+  lastSlot = slot;
+  const target = hoverSlot(slot);
+  const image = slotImage(target);
   const pixel = point && image ? imagePixel(state.view, image, point.x, point.y, state.dpr) : null;
   if (!pixel) {
     state.hover = null;
     return;
   }
-  state.hover = { x: pixel.x, y: pixel.y, value: state.hover && state.hover.x === pixel.x && state.hover.y === pixel.y ? state.hover.value : null };
-  pixelReader.push(pixel);
+  const same = state.hover && state.hover.x === pixel.x && state.hover.y === pixel.y && state.hover.slot === target;
+  state.hover = { x: pixel.x, y: pixel.y, slot: target, value: same && state.hover ? state.hover.value : null };
+  pixelReader.push({ ...pixel, slot: target });
 }
 
 /** After the view moved under a resting pointer (a key, a button, Fit) the pixel under it is another one. */
 function refreshHover(): void {
-  if (lastPointer) hoverAt(lastPointer);
+  if (lastPointer) hoverAt(lastPointer, lastSlot);
 }
 
 // ---- files -------------------------------------------------------------------------------------------------------------
@@ -481,6 +600,150 @@ export async function watchFullscreen(): Promise<UnlistenFn | undefined> {
   }
 }
 
+// ---- comparison --------------------------------------------------------------------------------------------------------
+
+/** The newest `compare_open` or `compare_close`; the answer of an older one is dropped, as the backend does not install it either. */
+const secondLoads = createLatest();
+
+/** Flips the visible image while blinking. */
+function flip(): void {
+  state.compare.shows = state.compare.shows === "a" ? "b" : "a";
+  // The pointer now rests on the other image.
+  refreshHover();
+}
+
+const blinker = createBlinker(flip);
+
+/** Makes the blink timer match the state: it runs only while blinking, not held, and with the second image drawn. */
+function syncBlink(): void {
+  const c = state.compare;
+  blinker.sync(c.on && c.layout === "blink" && !c.held && c.b !== null && c.drawn === c.generation, c.interval);
+}
+
+/** The tile of the second image for `generation` is on the screen: blinking may begin. A tile of an image that has been replaced is ignored. */
+export function markSecondDrawn(generation: number): void {
+  if (generation !== state.compare.generation) return;
+  state.compare.drawn = generation;
+  syncBlink();
+}
+
+/** Takes up a layout: blinking starts with A and not held. */
+function useLayout(layout: Layout): void {
+  const c = state.compare;
+  c.on = true;
+  c.layout = layout;
+  c.shows = "a";
+  c.held = false;
+  applyBox();
+  syncBlink();
+  refreshHover();
+}
+
+/** After the second image arrived or went: Fit follows the sizes of both. */
+function refit(): void {
+  if (state.fitted) fit();
+  else if (state.doc) setView(state.view);
+}
+
+/** Opens a file as the second image. The first image and its view stay; a file that cannot be read shows its error in the place of B. */
+async function loadSecond(entry: { path: string; fileName: string }): Promise<void> {
+  const token = secondLoads.next();
+  const c = state.compare;
+  c.loading = true;
+  try {
+    const b = await api.compareOpen(entry.path, token);
+    if (!secondLoads.isCurrent(token)) return;
+    c.b = b;
+    c.error = null;
+    c.generation += 1;
+    refit();
+    syncBlink();
+  } catch (error) {
+    const message = api.errorText(error);
+    if (!secondLoads.isCurrent(token) || message === api.SUPERSEDED) return;
+    c.b = null;
+    c.error = { message, file: entry.fileName };
+    refit();
+    syncBlink();
+  } finally {
+    if (secondLoads.isCurrent(token)) c.loading = false;
+  }
+}
+
+/** Starts the comparison in `layout`; the second image is `index` of the folder, by default the one after the current file. */
+async function startCompare(layout: Layout, index?: number): Promise<void> {
+  if (!state.doc) return;
+  const folder = state.folder;
+  const target = index ?? secondIndex(folder?.index ?? 0, folder?.files.length ?? 0);
+  const entry = target === null ? undefined : folder?.files[target];
+  if (!entry) {
+    showNotice("Compare needs a second image: this folder has only one file.");
+    return;
+  }
+  useLayout(layout);
+  await loadSecond(entry);
+}
+
+/** The comparison on or off (C, the Compare button, the View menu). */
+export function toggleCompare(): void {
+  if (state.compare.on) leaveCompare();
+  else void startCompare("side");
+}
+
+/** Blinking on or off (B): without a comparison it starts one that blinks, with one it changes between blinking and side by side. */
+export function toggleBlink(): void {
+  if (!state.compare.on) void startCompare("blink");
+  else setCompareLayout(state.compare.layout === "blink" ? "side" : "blink");
+}
+
+/** Side by side or blinking. */
+export function setCompareLayout(layout: Layout): void {
+  if (!state.compare.on || layout === state.compare.layout) return;
+  useLayout(layout);
+}
+
+/** Holds the blinking, or lets it go on (Space); nothing outside blinking. */
+export function holdBlink(): void {
+  const c = state.compare;
+  if (!c.on || c.layout !== "blink") return;
+  c.held = !c.held;
+  syncBlink();
+}
+
+/** Whether Space means something right now: only while blinking, so a button that has the focus keeps its Space otherwise. */
+export const blinkActive = (): boolean => state.compare.on && state.compare.layout === "blink";
+
+/** Time per image of the blink in seconds, kept within 0.5 and 2. */
+export function setBlinkInterval(seconds: number): void {
+  state.compare.interval = clampInterval(seconds);
+  syncBlink();
+}
+
+/** Ends the comparison: one image again, the second slot of the backend is emptied (Esc, C, Exit). */
+export function leaveCompare(): void {
+  const c = state.compare;
+  if (!c.on) return;
+  c.on = false;
+  c.b = null;
+  c.error = null;
+  c.loading = false;
+  c.shows = "a";
+  c.held = false;
+  const token = secondLoads.next();
+  void api.compareClose(token).catch(() => undefined);
+  applyBox();
+  syncBlink();
+  refreshHover();
+}
+
+/** The file at `index` of the folder becomes the second image (Alt+click on a tile); it starts the comparison when there is none. */
+export async function setCompareImage(index: number): Promise<void> {
+  const entry = state.folder?.files[index];
+  if (!state.doc || !entry) return;
+  if (state.compare.on) await loadSecond(entry);
+  else await startCompare("side", index);
+}
+
 // ---- notice ------------------------------------------------------------------------------------------------------------
 
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -685,8 +948,21 @@ export function runCommand(id: CommandId): void {
     case "present":
       void presentation.toggle();
       break;
-    case "leavePresent":
-      void presentation.leave();
+    case "leavePresent": {
+      // Esc closes the innermost thing first (the help and About took it above already): the comparison, then the presentation.
+      const target = escapeTarget({ overlay: overlayOpen(), compare: state.compare.on, presenting: presentation.view.on });
+      if (target === "compare") leaveCompare();
+      else if (target === "presentation") void presentation.leave();
+      break;
+    }
+    case "toggleCompare":
+      toggleCompare();
+      break;
+    case "toggleBlink":
+      toggleBlink();
+      break;
+    case "holdBlink":
+      holdBlink();
       break;
     case "toggleAuto":
       if (state.doc) void setAuto(!state.doc.view.auto);

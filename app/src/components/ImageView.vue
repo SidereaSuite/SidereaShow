@@ -1,71 +1,120 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
 import iconUrl from "../../../docs/design/icon/icon.svg?url";
 import * as api from "../api";
-import { formatZoom } from "../logic/format";
+import { paneOrigin, panePoint, type Slot } from "../logic/compare";
+import { formatZoom, splitFileName } from "../logic/format";
 import { infoText } from "../logic/infoLine";
 import { liveTransform, renderRequest, tileCssSize, wheelFactor, type Size, type View } from "../logic/viewport";
-import { fit, hoverAt, openDialog, panTo, presentation, renders, runCommand, setBox, setDpr, showActualSize, state, zoomBy } from "../state";
+import { fit, hoverAt, markSecondDrawn, openDialog, panTo, presentation, renders, rendersB, runCommand, setDpr, setFullSize, showActualSize, state, zoomBy } from "../state";
+import ComparePlate from "./ComparePlate.vue";
 
 // The image area. The window never holds the image: it asks the backend for the visible part in device pixels. While the view
 // changes (wheel, pinch, drag) the last tile is moved and scaled with a CSS transform, so the image follows at once, and a sharp
 // tile for the final view is requested after the interaction has been quiet for SETTLE_MS. Only the newest request counts.
+//
+// A comparison (docs/design.md, "Vergleich") adds a second pane with the same machinery for the second image: side by side the two
+// panes share the area, blinking puts them on each other and shows one at a time. Without a comparison there is the one pane.
 
 /** How long the view has to stand still before the sharp tile is requested. */
 const SETTLE_MS = 80;
 
 const box = ref<HTMLElement | null>(null);
-const canvas = ref<HTMLCanvasElement | null>(null);
-/** The view, the area size and the pixel ratio the tile on the canvas was rendered for. */
-const tile = ref<{ view: View; box: Size; dpr: number } | null>(null);
 
-let timer: ReturnType<typeof setTimeout> | undefined;
-let lastKey = "";
+/** The view, the area size and the pixel ratio the tile on a canvas was rendered for. */
+interface Tile {
+  view: View;
+  box: Size;
+  dpr: number;
+}
 
-const requestKey = (): string => JSON.stringify([state.imageGeneration, state.viewGeneration, state.view, state.box, state.dpr]);
+/** Whether the second pane exists. */
+const comparing = computed(() => state.compare.on && state.doc !== null);
+/** The layout of the comparison, null for the single view. */
+const layout = computed(() => (comparing.value ? state.compare.layout : null));
 
-async function render(): Promise<void> {
-  const target = canvas.value;
-  if (!state.doc || !target || state.box.w === 0) return;
-  const key = requestKey();
-  if (key === lastKey) return;
-  lastKey = key;
-  const id = renders.next();
-  const generation = state.imageGeneration;
-  const viewGeneration = state.viewGeneration;
-  const view = { ...state.view };
-  const area = { ...state.box };
-  const dpr = state.dpr;
-  const request = renderRequest(view, area, dpr);
-  try {
-    const rgba = await api.renderView({ requestId: id, ...request });
-    // A newer request, another image or another view has taken over meanwhile.
-    if (!renders.isCurrent(id) || generation !== state.imageGeneration || viewGeneration !== state.viewGeneration) return;
-    if (target.width !== request.outW || target.height !== request.outH) {
-      target.width = request.outW;
-      target.height = request.outH;
-    }
-    target.getContext("2d")?.putImageData(new ImageData(rgba, request.outW, request.outH), 0, 0);
-    tile.value = { view, box: area, dpr };
-    state.drawError = null;
-  } catch (error) {
-    const message = api.errorText(error);
-    if (message !== api.SUPERSEDED && renders.isCurrent(id)) {
-      lastKey = "";
-      state.drawError = message;
+/** One pane: the canvas of an image, the tile on it and the request that draws it. Slot A is the image on screen, slot B the second image. */
+function createPane(slot: Slot): { canvas: Ref<HTMLCanvasElement | null>; tile: Ref<Tile | null>; render: () => Promise<void>; reset: () => void } {
+  const canvas = ref<HTMLCanvasElement | null>(null);
+  const tile = ref<Tile | null>(null);
+  const latest = slot === "a" ? renders : rendersB;
+  let lastKey = "";
+  /** Counts up with every image in the pane; a tile made for an older one is dropped. */
+  const generationOf = (): number => (slot === "a" ? state.imageGeneration : state.compare.generation);
+  const ready = (): boolean => state.doc !== null && (slot === "a" || (state.compare.on && state.compare.b !== null));
+  const requestKey = (): string => JSON.stringify([generationOf(), state.viewGeneration, state.view, state.box, state.dpr]);
+
+  async function render(): Promise<void> {
+    const target = canvas.value;
+    if (!ready() || !target || state.box.w === 0) return;
+    const key = requestKey();
+    if (key === lastKey) return;
+    lastKey = key;
+    const id = latest.next();
+    const generation = generationOf();
+    const viewGeneration = state.viewGeneration;
+    const view = { ...state.view };
+    const area = { ...state.box };
+    const dpr = state.dpr;
+    const request = renderRequest(view, area, dpr);
+    try {
+      const rgba = await (slot === "a" ? api.renderView : api.renderViewB)({ requestId: id, ...request });
+      // A newer request, another image or another view has taken over meanwhile.
+      if (!latest.isCurrent(id) || generation !== generationOf() || viewGeneration !== state.viewGeneration) return;
+      if (target.width !== request.outW || target.height !== request.outH) {
+        target.width = request.outW;
+        target.height = request.outH;
+      }
+      target.getContext("2d")?.putImageData(new ImageData(rgba, request.outW, request.outH), 0, 0);
+      tile.value = { view, box: area, dpr };
+      state.drawError = null;
+      // Blinking waits for the second image to be on its canvas.
+      if (slot === "b") markSecondDrawn(generation);
+    } catch (error) {
+      const message = api.errorText(error);
+      if (message !== api.SUPERSEDED && latest.isCurrent(id)) {
+        lastKey = "";
+        state.drawError = message;
+      }
     }
   }
+
+  /** The pane is gone (the comparison ended): the next time it is drawn again whatever the view. */
+  function reset(): void {
+    lastKey = "";
+    tile.value = null;
+  }
+
+  return { canvas, tile, render, reset };
+}
+
+const paneA = createPane("a");
+const paneB = createPane("b");
+const tile = paneA.tile;
+const tileB = paneB.tile;
+const bindA = (el: unknown): void => {
+  paneA.canvas.value = el as HTMLCanvasElement | null;
+};
+const bindB = (el: unknown): void => {
+  paneB.canvas.value = el as HTMLCanvasElement | null;
+};
+
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function draw(): void {
+  void paneA.render();
+  void paneB.render();
 }
 
 function schedule(delay: number): void {
   clearTimeout(timer);
-  if (delay === 0) void render();
-  else timer = setTimeout(() => void render(), delay);
+  if (delay === 0) draw();
+  else timer = setTimeout(draw, delay);
 }
 
 // A new image or a new view (Auto, channel, Debayer) is drawn at once; a change of the view waits until it has settled.
 watch(
-  () => [state.imageGeneration, state.viewGeneration],
+  () => [state.imageGeneration, state.viewGeneration, state.compare.generation, comparing.value],
   () => schedule(0),
   { flush: "post" },
 );
@@ -81,19 +130,33 @@ watch(
     if (empty) tile.value = null;
   },
 );
+watch(comparing, (on) => {
+  if (!on) paneB.reset();
+});
+// A new second image: the old tile stays until the new one is there (the view is the same), but the old one is not the image of the new one.
+watch(
+  () => state.compare.b === null,
+  (empty) => {
+    if (empty) tileB.value = null;
+  },
+);
 
-const tileStyle = computed(() => {
-  const t = tile.value;
-  if (!t || !state.doc) return { visibility: "hidden" as const };
+/** The style of the canvas of a pane: the tile moves with the view until a sharp one arrives. */
+function tileStyleOf(t: Tile | null): Record<string, string> {
+  if (!t || !state.doc) return { visibility: "hidden" };
   const m = liveTransform(t.view, state.view);
   // The tile has a whole number of device pixels; its CSS size is that over the pixel ratio, so it is never resampled.
   const css = tileCssSize(t.box, t.dpr);
   return { width: `${css.w}px`, height: `${css.h}px`, transform: `translate(${m.tx}px, ${m.ty}px) scale(${m.k})` };
-});
+}
+const tileStyle = computed(() => tileStyleOf(tile.value));
+const tileStyleB = computed(() => tileStyleOf(tileB.value));
 
 // ---- size and pixel ratio ----------------------------------------------------------------------------------------------
 
 let observer: ResizeObserver | undefined;
+/** The size of the whole area (not of one pane). */
+let fullSize: Size = { w: 0, h: 0 };
 let ratioQuery: MediaQueryList | undefined;
 
 function watchRatio(): void {
@@ -108,7 +171,10 @@ onMounted(() => {
   const el = box.value;
   if (!el) return;
   observer = new ResizeObserver(([entry]) => {
-    if (entry) setBox({ w: entry.contentRect.width, h: entry.contentRect.height });
+    if (!entry) return;
+    fullSize = { w: entry.contentRect.width, h: entry.contentRect.height };
+    // The panes of a comparison are parts of this area: the state works out their size.
+    setFullSize(fullSize);
   });
   observer.observe(el);
   el.addEventListener("wheel", onWheel, { passive: false });
@@ -123,20 +189,24 @@ onBeforeUnmount(() => {
 
 // ---- pointer -----------------------------------------------------------------------------------------------------------
 
+/** The pointer in CSS pixels of the whole area. */
 function point(event: { clientX: number; clientY: number }): { x: number; y: number } {
   const rect = box.value?.getBoundingClientRect();
   return { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) };
 }
 
-let grab: { x: number; y: number } | null = null;
+/** The pane under a point of the area and the point in that pane: the view and the hover work in the coordinates of a pane. */
+const paneAt = (p: { x: number; y: number }): { slot: Slot; x: number; y: number } => panePoint(fullSize, layout.value, state.compare.shows, p.x, p.y);
+
+let grab: { x: number; y: number; slot: Slot } | null = null;
 const dragging = ref(false);
 
 function onPointerDown(event: PointerEvent): void {
   if (event.button !== 0 || !state.doc || (event.target as HTMLElement).closest(".plate, button")) return;
   // Clicking the image takes the focus off a control, so the letter keys (A, L, D, P) reach the window again: a focused list takes them.
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-  const p = point(event);
-  grab = { x: p.x - state.view.x, y: p.y - state.view.y };
+  const hit = paneAt(point(event));
+  grab = { x: hit.x - state.view.x, y: hit.y - state.view.y, slot: hit.slot };
   dragging.value = true;
   box.value?.setPointerCapture(event.pointerId);
 }
@@ -144,9 +214,16 @@ function onPointerDown(event: PointerEvent): void {
 function onPointerMove(event: PointerEvent): void {
   presentation.pointerMoved(event.clientX, event.clientY);
   const p = point(event);
-  if (grab) panTo(p.x - grab.x, p.y - grab.y);
+  if (grab) {
+    // The drag goes on in the pane it began in, also when the pointer crosses the divider.
+    const origin = paneOrigin(fullSize, layout.value, grab.slot);
+    panTo(p.x - origin.x - grab.x, p.y - origin.y - grab.y);
+  }
   // The pixel read-out is in the status bar, which the presentation hides: no request per mouse move then.
-  if (!presentation.view.on) hoverAt(p);
+  if (!presentation.view.on) {
+    const hit = paneAt(p);
+    hoverAt(hit, hit.slot);
+  }
 }
 
 function onPointerUp(event: PointerEvent): void {
@@ -158,15 +235,15 @@ function onPointerUp(event: PointerEvent): void {
 function onWheel(event: WheelEvent): void {
   if (!state.doc) return;
   event.preventDefault();
-  const p = point(event);
-  zoomBy(wheelFactor(event), p);
-  if (!presentation.view.on) hoverAt(p);
+  const hit = paneAt(point(event));
+  zoomBy(wheelFactor(event), hit);
+  if (!presentation.view.on) hoverAt(hit, hit.slot);
 }
 
 // A double click switches between Fit and 100 % around the pointer.
 function onDoubleClick(event: MouseEvent): void {
   if (!state.doc || (event.target as HTMLElement).closest(".plate, button")) return;
-  if (state.fitted) zoomBy(1 / state.view.scale, point(event));
+  if (state.fitted) zoomBy(1 / state.view.scale, paneAt(point(event)));
   else fit();
 }
 
@@ -177,14 +254,30 @@ const info = computed(() => (state.doc && state.infoLine ? infoText(state.pinned
 const presenting = computed(() => presentation.view.on);
 const position = computed(() => ({ n: state.folder ? state.folder.index + 1 : 1, m: state.folder?.files.length ?? 1 }));
 
-const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.image.width} by ${state.doc.image.height} pixels` : "Image area"));
+const label = computed(() => {
+  if (!state.doc) return "Image area";
+  const text = `${state.doc.fileName}, ${state.doc.image.width} by ${state.doc.image.height} pixels`;
+  return comparing.value ? `Image A: ${text}` : text;
+});
+const labelB = computed(() => (state.compare.b ? `Image B: ${state.compare.b.fileName}, ${state.compare.b.image.width} by ${state.compare.b.image.height} pixels` : "Image B"));
+
+// The plates with the names of the images: one per pane side by side, the visible image's alone while blinking.
+const names = computed(() => {
+  if (!comparing.value) return [];
+  const a = { slot: "a" as const, ...splitFileName(state.doc?.fileName ?? "") };
+  const b = { slot: "b" as const, ...splitFileName(state.compare.b?.fileName ?? state.compare.error?.file ?? "") };
+  if (state.compare.layout === "blink") return [state.compare.shows === "a" ? a : b];
+  return [a, b];
+});
+/** While blinking, which image is not visible: its pane is hidden (both stay drawn, so a flip costs nothing). */
+const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && state.compare.shows !== slot;
 </script>
 
 <template>
   <div
     ref="box"
     class="view"
-    :class="{ dropping: state.dropping, dragging, present: presenting, still: presenting && !presentation.view.bar }"
+    :class="{ dropping: state.dropping, dragging, present: presenting, still: presenting && !presentation.view.bar, side: layout === 'side', blink: layout === 'blink' }"
     role="group"
     aria-label="Image area"
     @pointerdown="onPointerDown"
@@ -195,11 +288,34 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
     @dblclick="onDoubleClick"
   >
     <!-- Only the picture is the image for screen readers; the states and the zoom plate around it stay operable. -->
-    <div class="picture" role="img" :aria-label="label">
-      <canvas ref="canvas" class="tile" :style="tileStyle"></canvas>
+    <div class="picture pa" :class="{ hidden: comparing && hidden('a') }" role="img" :aria-label="label">
+      <canvas :ref="bindA" class="tile" :style="tileStyle"></canvas>
     </div>
+    <template v-if="comparing">
+      <div v-if="layout === 'side'" class="divider" aria-hidden="true"></div>
+      <div class="picture pb" :class="{ hidden: hidden('b') }" role="img" :aria-label="labelB">
+        <canvas :ref="bindB" class="tile" :style="tileStyleB"></canvas>
+      </div>
+      <!-- B could not be read: the same error state as for A, in the place of B. -->
+      <div v-if="state.compare.error" class="state second" :class="{ hidden: hidden('b') }" role="alert">
+        <svg class="state-icon danger" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3 2.5 20h19L12 3Z" />
+          <path d="M12 10v4.5" />
+          <circle cx="12" cy="17.3" r=".6" fill="currentColor" />
+        </svg>
+        <p class="sentence">{{ state.compare.error.message }}</p>
+        <p class="file mono">{{ state.compare.error.file }}</p>
+        <p class="hint">Alt+click another file in the filmstrip to compare with it.</p>
+      </div>
+      <div v-for="n in names" :key="n.slot" class="plate name" :class="`n${n.slot}`" :title="n.head + n.tail">
+        <span class="letter mono">{{ n.slot.toUpperCase() }}</span>
+        <span class="head">{{ n.head }}</span><span class="tail">{{ n.tail }}</span>
+        <span v-if="layout === 'blink' && state.compare.held" class="held">· held</span>
+      </div>
+      <ComparePlate v-if="!presenting || presentation.view.bar" :presenting="presenting" />
+    </template>
 
-    <div v-if="state.loading" class="loading" role="progressbar" aria-label="Opening"></div>
+    <div v-if="state.loading || state.compare.loading" class="loading" role="progressbar" aria-label="Opening"></div>
 
     <div v-if="state.error" class="state" role="alert">
       <svg class="state-icon danger" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -234,7 +350,7 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
       <button class="plate-btn" aria-label="Previous file" :disabled="position.n <= 1" @click="runCommand('previous')">‹</button>
       <span class="mono position">{{ position.n }} / {{ position.m }}</span>
       <button class="plate-btn" aria-label="Next file" :disabled="position.n >= position.m" @click="runCommand('next')">›</button>
-      <button class="btn" title="Leave the presentation (Esc)" @click="runCommand('leavePresent')">Exit</button>
+      <button class="btn" title="Leave the presentation" @click="presentation.leave()">Exit</button>
     </div>
 
     <div v-if="state.doc && !presenting" class="plate zoom">
@@ -281,6 +397,26 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+}
+/* A comparison: side by side the two panes share the area around a 1 px divider; blinking puts them on each other. */
+.view.side .pa {
+  right: calc(50% + 0.5px);
+}
+.view.side .pb,
+.view.side .state.second {
+  left: calc(50% + 0.5px);
+}
+.divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 0.5px);
+  width: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.hidden {
+  visibility: hidden;
 }
 
 .tile {
@@ -336,6 +472,9 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
   background: var(--canvas);
   cursor: default;
 }
+.state.second {
+  z-index: 1;
+}
 .state .app-icon {
   margin-bottom: 8px;
 }
@@ -389,6 +528,40 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
   transform: translateX(-50%);
   max-width: calc(100% - 32px);
   font-size: var(--fs-present);
+}
+/* The name of an image in its pane: letter and file name, cut in the middle; it takes no mouse events. */
+.name {
+  top: 16px;
+  left: 16px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: calc(50% - 0.5px - 32px);
+  padding: 4px 8px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.view.blink .name {
+  max-width: calc(100% - 32px);
+}
+.view.side .name.nb {
+  left: calc(50% + 0.5px + 16px);
+}
+.name .letter {
+  flex: none;
+  font-weight: 600;
+}
+.name .head {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.name .tail {
+  flex: none;
+}
+.name .held {
+  flex: none;
+  color: var(--on-canvas-muted);
 }
 .present-bar {
   top: 16px;

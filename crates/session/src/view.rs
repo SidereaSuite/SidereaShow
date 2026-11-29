@@ -85,6 +85,15 @@ impl ViewState {
         }
     }
 
+    /// The state the second image of a comparison is shown with: the same choices as the image on screen. The choice made on an
+    /// already stretched image belongs to that image; it carries over only to another stretched one (as it does when browsing).
+    fn for_compare(&self, second: &Loaded) -> ViewState {
+        ViewState {
+            auto_here: self.auto_here.filter(|_| second.stretched()),
+            ..self.clone()
+        }
+    }
+
     /// Whether Debayer is on: the neighbours of a Bayer frame are prepared in colour only then.
     pub fn debayer_enabled(&self) -> bool {
         self.debayer
@@ -342,8 +351,19 @@ impl Pending {
     }
 }
 
+/// The second image of a comparison (SIDSHOW-20): the decoded image and what it looked like for the state it was last made for.
+struct Compare {
+    loaded: Arc<Loaded>,
+    /// Identifies this image to the window (counts up with every image put in the slot).
+    id: u64,
+    /// The image seen through `state`; made again when the view state changes (see [`Session::compare_snapshot`]).
+    shown: Option<(ViewState, Arc<Shown>)>,
+}
+
 struct Inner {
     shown: Option<Arc<Shown>>,
+    compare: Option<Compare>,
+    compare_ids: u64,
     state: ViewState,
     /// Counts up with every change of the state and every installed image. Work that started under an older version is dropped.
     version: u64,
@@ -353,6 +373,8 @@ struct Inner {
 /// a pointer clone or a few field writes, never for decoding, debayering or rendering.
 pub struct Session {
     inner: Mutex<Inner>,
+    /// Serialises the derive of the second image (see [`Session::compare_snapshot`]); never held together with `inner` by a caller.
+    compare_derive: Mutex<()>,
 }
 
 impl Default for Session {
@@ -375,9 +397,12 @@ impl Session {
         Session {
             inner: Mutex::new(Inner {
                 shown: None,
+                compare: None,
+                compare_ids: 0,
                 state,
                 version: 0,
             }),
+            compare_derive: Mutex::new(()),
         }
     }
 
@@ -544,6 +569,72 @@ impl Session {
         Ok(())
     }
 
+    /// Puts `loaded` into the second slot of a comparison (SIDSHOW-20), replacing the image that was there. `commit` runs under the
+    /// lock right before and decides whether it goes ahead (a newer request may have taken over); `None` when it says no, else the
+    /// id of the image in the slot. The slot holds the decoded image only; what it looks like is made on the first
+    /// [`Session::compare_snapshot`].
+    pub fn set_compare(&self, loaded: Arc<Loaded>, commit: impl FnOnce() -> bool) -> Option<u64> {
+        let mut inner = self.lock();
+        if !commit() {
+            return None;
+        }
+        inner.compare_ids += 1;
+        let id = inner.compare_ids;
+        inner.compare = Some(Compare {
+            loaded,
+            id,
+            shown: None,
+        });
+        Some(id)
+    }
+
+    /// Empties the second slot.
+    pub fn clear_compare(&self) {
+        let taken = self.lock().compare.take();
+        // Freed here, outside the lock.
+        drop(taken);
+    }
+
+    /// The second image seen through the view state of the session, for use outside the lock; `None` when the slot is empty. The
+    /// image is derived when it is asked for: after a change of the state (Auto, Linked, channel, Debayer) the next call makes it again
+    /// (reusing the debayered image and the stretch tables where the change leaves them alone), and while nothing changed it hands
+    /// out the one it made. It always follows the state of the moment, so the two images of a comparison are never out of step.
+    pub fn compare_snapshot(&self) -> Option<Arc<Shown>> {
+        // One derive at a time: a render and a pixel read-out asked for together must not debayer the same frame twice.
+        let _derive = self
+            .compare_derive
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (loaded, id, state, previous) = {
+            let inner = self.lock();
+            let compare = inner.compare.as_ref()?;
+            let state = inner.state.for_compare(&compare.loaded);
+            if let Some((made_for, shown)) = &compare.shown
+                && *made_for == state
+            {
+                return Some(Arc::clone(shown));
+            }
+            (
+                Arc::clone(&compare.loaded),
+                compare.id,
+                state,
+                compare.shown.as_ref().map(|(_, shown)| Arc::clone(shown)),
+            )
+        };
+        let mut shown = Shown::derive(&loaded, &state, previous.as_deref());
+        shown.id = id;
+        let shown = Arc::new(shown);
+        let mut inner = self.lock();
+        // The slot may have been given another image or emptied while this was made: then the result is still right for the caller's
+        // snapshot but is not kept.
+        if let Some(compare) = inner.compare.as_mut()
+            && compare.id == id
+        {
+            compare.shown = Some((state, Arc::clone(&shown)));
+        }
+        Some(shown)
+    }
+
     pub fn render(&self, req: &ViewRequest) -> Result<Vec<u8>, SessionError> {
         self.snapshot().ok_or(SessionError::NotOpen)?.render(req)
     }
@@ -605,6 +696,149 @@ mod tests {
 
     fn centre(session: &Session) -> Vec<f32> {
         session.pixel_at(8.5, 8.5).unwrap().raw
+    }
+
+    // ---- comparison (SIDSHOW-20) -------------------------------------------------------------------------------------
+
+    /// A ramp of `base + x + 16 * y` in FITS rows (row 0 is the bottom one), so displayed row `y` holds `base + x + 16 * (15 - y)`;
+    /// the brightness is told apart by `base`.
+    fn ramp_file(dir: &TempDir, name: &str, base: u16) -> std::path::PathBuf {
+        dir.write(
+            name,
+            &u16_fits(16, 16, move |x, y| base + (x + 16 * y) as u16),
+        )
+    }
+
+    #[test]
+    fn the_second_slot_holds_another_image_next_to_the_one_on_screen() {
+        let dir = TempDir::new();
+        let session = Session::new();
+        assert!(session.compare_snapshot().is_none());
+        session.open(&ramp_file(&dir, "a.fits", 1000)).unwrap();
+        let id = session
+            .set_compare(open(&ramp_file(&dir, "b.fits", 5000)), || true)
+            .expect("the image went into the slot");
+        let b = session.compare_snapshot().expect("the slot is filled");
+        assert_eq!(b.view_info().image_id, id);
+        assert_eq!(b.pixel_at(2.5, 1.5).unwrap().raw, vec![5226.0]);
+        assert_eq!(session.pixel_at(2.5, 1.5).unwrap().raw, vec![1226.0]);
+        session.clear_compare();
+        assert!(session.compare_snapshot().is_none());
+        assert!(session.snapshot().is_some(), "the image on screen stays");
+    }
+
+    #[test]
+    fn a_new_image_in_the_slot_has_a_new_id_and_a_refused_one_changes_nothing() {
+        let dir = TempDir::new();
+        let session = Session::new();
+        session.open(&ramp_file(&dir, "a.fits", 1000)).unwrap();
+        let first = session
+            .set_compare(open(&ramp_file(&dir, "b.fits", 2000)), || true)
+            .unwrap();
+        let second = session
+            .set_compare(open(&ramp_file(&dir, "c.fits", 3000)), || true)
+            .unwrap();
+        assert_ne!(first, second);
+        assert!(
+            session
+                .set_compare(open(&ramp_file(&dir, "d.fits", 4000)), || false)
+                .is_none()
+        );
+        let b = session.compare_snapshot().unwrap();
+        assert_eq!(b.view_info().image_id, second);
+        assert_eq!(b.pixel_at(0.5, 0.5).unwrap().raw, vec![3240.0]);
+    }
+
+    #[test]
+    fn both_images_follow_the_same_view_state_and_each_has_its_own_stretch() {
+        let dir = TempDir::new();
+        let session = Session::new();
+        session.open(&ramp_file(&dir, "a.fits", 1000)).unwrap();
+        session
+            .set_compare(open(&ramp_file(&dir, "b.fits", 20_000)), || true)
+            .unwrap();
+        let a = session.snapshot().unwrap().view_info();
+        let b = session.compare_snapshot().unwrap().view_info();
+        assert!(a.auto && b.auto);
+        // The auto stretch is worked out from each image's own statistics.
+        assert_ne!(a.black, b.black);
+
+        session.set_auto(false).unwrap().unwrap();
+        let b = session.compare_snapshot().unwrap().view_info();
+        assert!(!b.auto, "Auto off reaches the second image");
+        assert_eq!((b.black, b.white), ([0.0; 3], [1.0; 3]));
+    }
+
+    #[test]
+    fn the_second_image_is_debayered_and_shown_raw_with_the_switch_of_the_session() {
+        let dir = TempDir::new();
+        let session = Session::new();
+        session.open(&mono_file(&dir, "a.fits")).unwrap();
+        session
+            .set_compare(open(&bayer_file(&dir, "b.fits", &[RGGB])), || true)
+            .unwrap();
+        let colour = session.compare_snapshot().unwrap();
+        assert_eq!(colour.view_info().channels, 3);
+        assert_eq!(
+            colour.pixel_at(8.5, 8.5).unwrap().raw,
+            vec![3000.0, 2000.0, 1000.0]
+        );
+        // The unchanged state gives back the image that was made, not a second debayer.
+        assert!(Arc::ptr_eq(&colour, &session.compare_snapshot().unwrap()));
+
+        session.set_debayer(false, None).unwrap().unwrap();
+        assert_eq!(session.compare_snapshot().unwrap().view_info().channels, 1);
+        session.set_debayer(true, None).unwrap().unwrap();
+        assert_eq!(session.compare_snapshot().unwrap().view_info().channels, 3);
+    }
+
+    #[test]
+    fn two_callers_asking_for_the_second_image_at_once_share_one_derive() {
+        let dir = TempDir::new();
+        let session = Session::new();
+        session.open(&mono_file(&dir, "a.fits")).unwrap();
+        session
+            .set_compare(open(&bayer_file(&dir, "b.fits", &[RGGB])), || true)
+            .unwrap();
+        let (one, two) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| session.compare_snapshot().unwrap());
+            let second = scope.spawn(|| session.compare_snapshot().unwrap());
+            (first.join().unwrap(), second.join().unwrap())
+        });
+        assert!(Arc::ptr_eq(&one, &two));
+    }
+
+    #[test]
+    fn the_second_image_is_not_changed_by_another_file_on_screen() {
+        let dir = TempDir::new();
+        let session = Session::new();
+        session.open(&ramp_file(&dir, "a.fits", 1000)).unwrap();
+        session
+            .set_compare(open(&ramp_file(&dir, "b.fits", 5000)), || true)
+            .unwrap();
+        session.open(&ramp_file(&dir, "c.fits", 9000)).unwrap();
+        assert_eq!(
+            session
+                .compare_snapshot()
+                .unwrap()
+                .pixel_at(0.5, 0.5)
+                .unwrap()
+                .raw,
+            vec![5240.0]
+        );
+        assert_eq!(session.pixel_at(0.5, 0.5).unwrap().raw, vec![9240.0]);
+    }
+
+    #[test]
+    fn an_already_stretched_second_image_opens_with_auto_off_like_any_stretched_image() {
+        let dir = TempDir::new();
+        let session = Session::new();
+        session.open(&ramp_file(&dir, "a.fits", 1000)).unwrap();
+        session
+            .set_compare(open(&stretched_file(&dir, "b.fits")), || true)
+            .unwrap();
+        assert!(session.snapshot().unwrap().view_info().auto);
+        assert!(!session.compare_snapshot().unwrap().view_info().auto);
     }
 
     #[test]

@@ -11,7 +11,7 @@ import Toolbar from "./components/Toolbar.vue";
 import { parseMenuId, repeats } from "./logic/commands";
 import { commandForKey, passesTextField } from "./logic/keys";
 import { isMac } from "./logic/platform";
-import { overlayOpen, presentation, runCommand, state, thumbnailReady, watchFullscreen } from "./state";
+import { blinkActive, overlayOpen, presentation, runCommand, state, thumbnailReady, watchFullscreen } from "./state";
 import type { ThumbnailReadyDto } from "./types";
 
 // The panel is part of the grid: a dragged width goes in as a custom property, the default is the token --side.
@@ -28,10 +28,24 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.defaultPrevented || event.isComposing || (takesTyping(event.target) && !passesTextField(event))) return;
   const command = commandForKey(event, isMac);
   if (!command || (event.repeat && !repeats(command))) return;
-  // Esc is a key of the presentation only: outside of it, it stays with whatever else may want it.
-  if (command === "leavePresent" && !presentation.view.on) return;
+  // Esc is a key of the presentation and the comparison only: outside of them, it stays with whatever else may want it.
+  if (command === "leavePresent" && !presentation.view.on && !state.compare.on) return;
+  // Space holds the blinking; at any other time it belongs to the control that has the focus (a button, a tile).
+  if (command === "holdBlink") {
+    if (!blinkActive()) return;
+    spaceHeld = true;
+  }
   event.preventDefault();
   runCommand(command);
+}
+
+// A button takes its click when Space is released: a Space that held the blink must not also press the button that has the focus.
+let spaceHeld = false;
+function onKeyup(event: KeyboardEvent): void {
+  if (event.key === " " && spaceHeld) {
+    spaceHeld = false;
+    event.preventDefault();
+  }
 }
 
 let unlisten: UnlistenFn | undefined;
@@ -39,6 +53,7 @@ let unlistenThumbnails: UnlistenFn | undefined;
 let unlistenFullscreen: UnlistenFn | undefined;
 onMounted(async () => {
   window.addEventListener("keydown", onKeydown);
+  window.addEventListener("keyup", onKeyup);
   try {
     // The native menu bar of the Mac sends the id of the item that was clicked.
     unlisten = await listen<string>("menu-action", (event) => {
@@ -55,6 +70,7 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("keyup", onKeyup);
   unlisten?.();
   unlistenThumbnails?.();
   unlistenFullscreen?.();

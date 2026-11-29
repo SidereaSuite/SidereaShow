@@ -3,13 +3,16 @@ import { computed } from "vue";
 import { formatBits, formatColour, formatPixelValue, formatPosition, formatSize, formatZoom } from "../logic/format";
 import { state } from "../state";
 
-const image = computed(() => state.doc?.image ?? null);
 const hover = computed(() => state.hover);
+/** The image the left part of the bar is about: with a comparison the one under the pointer (the visible one while blinking), else A. */
+const slot = computed(() => (state.compare.on ? (hover.value?.slot ?? (state.compare.layout === "blink" ? state.compare.shows : "a")) : "a"));
+const image = computed(() => (slot.value === "b" && state.compare.b ? state.compare.b.image : (state.doc?.image ?? null)));
 </script>
 
 <template>
   <footer class="status mono" role="status">
     <template v-if="image">
+      <span v-if="state.compare.on" class="item slot" :aria-label="`Image ${slot.toUpperCase()}`">{{ slot.toUpperCase() }}</span>
       <span class="item">{{ formatSize(image.width, image.height) }}</span>
       <span class="item">{{ formatBits(image.bitsPerSample, image.floatingPoint) }}</span>
       <span class="item">{{ formatColour(image.channels, image.cfa) }}</span>
@@ -41,6 +44,10 @@ const hover = computed(() => state.hover);
 .item + .item::before {
   content: "·";
   margin-right: 8px;
+}
+.slot {
+  color: var(--text);
+  font-weight: 600;
 }
 .pos {
   min-width: 14ch;

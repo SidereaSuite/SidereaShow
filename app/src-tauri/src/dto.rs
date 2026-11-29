@@ -7,7 +7,9 @@ use show_core::{
     BayerPattern, ChannelView, HISTOGRAM_BINS, Histogram, PixelValue, SampleKind, ViewRequest,
 };
 use show_io::{Format, HduKind};
-use show_session::{FolderInfo, HistogramKind, Shown, ThumbEvent, ThumbStatus, ViewInfo};
+use show_session::{
+    FolderInfo, HistogramKind, ImageSummary, Shown, ThumbEvent, ThumbStatus, ViewInfo,
+};
 
 /// One image HDU for the HDU menu of the toolbar.
 #[derive(Debug, Serialize, PartialEq)]
@@ -51,6 +53,18 @@ pub struct DocumentDto {
     pub plane_count: usize,
     pub image: ImageDto,
     pub view: ViewStateDto,
+}
+
+/// The second image of a comparison (`compare_open`): what the window needs to place it next to the image on screen.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CompareDto {
+    pub path: String,
+    pub file_name: String,
+    /// Size and format of the image as it is shown (3 channels once debayered).
+    pub image: ImageDto,
+    /// Identifies the image in the second slot; changes with every `compare_open` that is installed.
+    pub image_id: u64,
 }
 
 /// One file of the folder.
@@ -336,16 +350,30 @@ pub fn document_dto(shown: &Shown) -> DocumentDto {
         hdu: summary.hdu,
         plane: summary.plane,
         plane_count,
-        image: ImageDto {
-            width: summary.width,
-            height: summary.height,
-            channels: summary.channels,
-            bits_per_sample: bits_per_sample(summary.sample),
-            floating_point: matches!(summary.sample, SampleKind::F32 | SampleKind::F64),
-            cfa: summary.cfa.map(cfa_name),
-            nonlinear: summary.nonlinear,
-        },
+        image: image_dto(&summary),
         view: view_dto(&shown.view_info()),
+    }
+}
+
+fn image_dto(summary: &ImageSummary) -> ImageDto {
+    ImageDto {
+        width: summary.width,
+        height: summary.height,
+        channels: summary.channels,
+        bits_per_sample: bits_per_sample(summary.sample),
+        floating_point: matches!(summary.sample, SampleKind::F32 | SampleKind::F64),
+        cfa: summary.cfa.map(cfa_name),
+        nonlinear: summary.nonlinear,
+    }
+}
+
+/// The second image of a comparison as `compare_open` answers.
+pub fn compare_dto(shown: &Shown) -> CompareDto {
+    CompareDto {
+        path: shown.document().path.to_string_lossy().into_owned(),
+        file_name: file_name(&shown.document().path),
+        image: image_dto(&shown.summary()),
+        image_id: shown.view_info().image_id,
     }
 }
 
@@ -397,6 +425,48 @@ mod tests {
         assert_eq!(dto.request_id, 7);
         let request = dto.to_request();
         assert_eq!((request.out_w, request.out_h), (640, 480));
+    }
+
+    /// A 4 x 2 unsigned 16-bit FITS file (BZERO 32768), every sample 1000.
+    fn tiny_fits() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for card in [
+            "SIMPLE  =                    T",
+            "BITPIX  =                   16",
+            "NAXIS   =                    2",
+            "NAXIS1  =                    4",
+            "NAXIS2  =                    2",
+            "BZERO   =                32768",
+            "END",
+        ] {
+            bytes.extend(format!("{card:<80}").bytes());
+        }
+        bytes.resize(2880, b' ');
+        for _ in 0..8 {
+            bytes.extend((1000_i32 - 32768).to_be_bytes().iter().skip(2));
+        }
+        bytes.resize(5760, 0);
+        bytes
+    }
+
+    #[test]
+    fn the_second_image_of_a_comparison_is_described_for_the_window() {
+        let dir = std::env::temp_dir().join(format!("show-dto-compare-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("second.fits");
+        std::fs::write(&path, tiny_fits()).unwrap();
+        let session = show_session::Session::new();
+        session.open(&path).unwrap();
+        let shown = session.snapshot().unwrap();
+        let dto = compare_dto(&shown);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let json = serde_json::to_value(&dto).unwrap();
+        assert_eq!(json["fileName"], "second.fits");
+        assert_eq!(json["image"]["width"], 4);
+        assert_eq!(json["image"]["height"], 2);
+        assert_eq!(json["image"]["bitsPerSample"], 16);
+        assert!(json["imageId"].is_u64());
+        assert!(json["path"].as_str().unwrap().ends_with("second.fits"));
     }
 
     #[test]
