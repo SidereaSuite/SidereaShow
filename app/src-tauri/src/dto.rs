@@ -66,6 +66,8 @@ pub struct FolderFileDto {
 #[serde(rename_all = "camelCase")]
 pub struct FolderDto {
     pub index: usize,
+    /// Changes whenever the list changes; `thumbnail` and `request_thumbnails` take it, and `thumbnail-ready` carries it.
+    pub folder_gen: u64,
     pub files: Vec<FolderFileDto>,
 }
 
@@ -75,6 +77,8 @@ pub struct FolderDto {
 pub struct ThumbnailReadyDto {
     pub index: usize,
     pub failed: bool,
+    /// The folder generation `index` belongs to; an event of another generation than the window's is ignored.
+    pub folder_gen: u64,
 }
 
 impl From<ThumbEvent> for ThumbnailReadyDto {
@@ -82,6 +86,7 @@ impl From<ThumbEvent> for ThumbnailReadyDto {
         Self {
             index: event.index,
             failed: event.failed,
+            folder_gen: event.generation,
         }
     }
 }
@@ -347,6 +352,7 @@ pub fn document_dto(shown: &Shown) -> DocumentDto {
 pub fn folder_dto(folder: &FolderInfo) -> FolderDto {
     FolderDto {
         index: folder.index,
+        folder_gen: folder.generation,
         files: folder
             .paths
             .iter()
@@ -362,7 +368,7 @@ pub fn folder_dto(folder: &FolderInfo) -> FolderDto {
 /// little-endian u32 followed by the RGBA pixels.
 pub fn thumbnail_bytes(status: &ThumbStatus) -> Vec<u8> {
     match status {
-        ThumbStatus::Pending => Vec::new(),
+        ThumbStatus::Pending | ThumbStatus::Stale => Vec::new(),
         ThumbStatus::Failed(_) => vec![0; 8],
         ThumbStatus::Ready(thumb) => {
             let mut bytes = Vec::with_capacity(8 + thumb.rgba.len());
@@ -480,11 +486,12 @@ mod tests {
         let folder = FolderInfo {
             paths: vec!["/a/Light_2.fits".into(), "/a/Light_10.fits".into()],
             index: 1,
+            generation: 7,
         };
         let json = serde_json::to_string(&folder_dto(&folder)).unwrap();
         assert_eq!(
             json,
-            r#"{"index":1,"files":[{"path":"/a/Light_2.fits","fileName":"Light_2.fits"},{"path":"/a/Light_10.fits","fileName":"Light_10.fits"}]}"#
+            r#"{"index":1,"folderGen":7,"files":[{"path":"/a/Light_2.fits","fileName":"Light_2.fits"},{"path":"/a/Light_10.fits","fileName":"Light_10.fits"}]}"#
         );
     }
 
@@ -510,10 +517,11 @@ mod tests {
         let dto = ThumbnailReadyDto::from(ThumbEvent {
             index: 4,
             failed: true,
+            generation: 9,
         });
         assert_eq!(
             serde_json::to_string(&dto).unwrap(),
-            r#"{"index":4,"failed":true}"#
+            r#"{"index":4,"failed":true,"folderGen":9}"#
         );
     }
 

@@ -18,7 +18,9 @@ use dto::{
 use header::{HeaderDto, header_dto};
 use latest::Latest;
 use serde::{Serialize, Serializer};
-use show_session::{Library, LibraryConfig, Loaded, Session, SessionError, Settings, Shown};
+use show_session::{
+    Library, LibraryConfig, Loaded, Session, SessionError, Settings, Shown, ThumbStatus,
+};
 use tauri::{Emitter, Manager, State, ipc::Response};
 
 /// The error of a command: the text the window shows. It reaches the frontend as a plain string.
@@ -247,17 +249,31 @@ fn folder(state: Shared<'_>) -> FolderDto {
     folder_dto(&state.library.folder())
 }
 
-/// The thumbnail of the file at `index`, as bytes: empty while it is not made (`thumbnail-ready` follows), eight zero bytes when
-/// it failed, otherwise width and height (u32, little endian) and `width * height * 4` bytes RGBA.
+/// The thumbnail of the file at `index` of the folder with the generation `folder_gen` (from `folder`), as bytes: empty while it is
+/// not made (`thumbnail-ready` follows), eight zero bytes when it failed, otherwise width and height (u32, little endian) and
+/// `width * height * 4` bytes RGBA. A folder that changed since is `"superseded"`: the caller asks `folder` again.
 #[tauri::command]
-fn thumbnail(index: usize, state: Shared<'_>) -> Response {
-    Response::new(thumbnail_bytes(&state.library.thumbnail_status(index)))
+fn thumbnail(index: usize, folder_gen: u64, state: Shared<'_>) -> CommandResult<Response> {
+    match state.library.thumbnail_status(index, folder_gen) {
+        ThumbStatus::Stale => Err(superseded()),
+        status => Ok(Response::new(thumbnail_bytes(&status))),
+    }
 }
 
-/// Asks for the thumbnails of the files `start..end` of the folder; they are made in the background, these first.
+/// Asks for the thumbnails of the files `start..end` of the folder with the generation `folder_gen`; they are made in the
+/// background, these first. A folder that changed since is `"superseded"`.
 #[tauri::command]
-fn request_thumbnails(start: usize, end: usize, state: Shared<'_>) {
-    state.library.request_thumbnails(start..end);
+fn request_thumbnails(
+    start: usize,
+    end: usize,
+    folder_gen: u64,
+    state: Shared<'_>,
+) -> CommandResult<()> {
+    if state.library.request_thumbnails(start..end, folder_gen) {
+        Ok(())
+    } else {
+        Err(superseded())
+    }
 }
 
 #[tauri::command]
@@ -265,17 +281,22 @@ fn get_settings(state: Shared<'_>) -> Settings {
     state.settings().clone()
 }
 
-/// Replaces the settings and writes them to `settings.json` in the app config folder. The Auto choice is not the window's to set
-/// here: it belongs to the view state and is written by `set_auto_stretch`, so a window that holds an older copy cannot undo it.
+/// Replaces the settings and writes them to `settings.json` in the app config folder; the write (with its fsync) runs off the main
+/// thread. The Auto choice is not the window's to set here: it belongs to the view state and is written by `set_auto_stretch`, so a
+/// window that holds an older copy cannot undo it.
 #[tauri::command]
-fn set_settings(settings: Settings, state: Shared<'_>) -> CommandResult<()> {
-    let mut current = state.settings();
-    let auto_stretch = current.auto_stretch;
-    *current = Settings {
-        auto_stretch,
-        ..settings
-    };
-    save_settings(&current, state.config_dir.as_deref())
+async fn set_settings(settings: Settings, state: Shared<'_>) -> CommandResult<()> {
+    let state = Arc::clone(state.inner());
+    blocking(move || {
+        let mut current = state.settings();
+        let auto_stretch = current.auto_stretch;
+        *current = Settings {
+            auto_stretch,
+            ..settings
+        };
+        save_settings(&current, state.config_dir.as_deref())
+    })
+    .await
 }
 
 /// The visible part of the image as raw RGBA bytes (`outW * outH * 4`, top row first), no header and no JSON.

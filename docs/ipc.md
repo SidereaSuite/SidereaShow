@@ -14,8 +14,8 @@ JSON-Felder sind **camelCase**. Spätere Tickets erweitern die Liste (Header, Hi
 | `open_path` | `path: string, epoch: number, requestId: number` | `DocumentDto` |
 | `open_index` | `index: number, epoch: number, requestId: number` | `DocumentDto` |
 | `folder` | – | `FolderDto` |
-| `thumbnail` | `index: number` | **Binär:** leer, 8 Nullbytes oder Breite, Höhe + RGBA (siehe unten) |
-| `request_thumbnails` | `start: number, end: number` | – |
+| `thumbnail` | `index: number, folderGen: number` | **Binär:** leer, 8 Nullbytes oder Breite, Höhe + RGBA (siehe unten) |
+| `request_thumbnails` | `start: number, end: number, folderGen: number` | – |
 | `get_settings` | – | `SettingsDto` |
 | `set_settings` | `settings: SettingsDto` | – (schreibt `settings.json`) |
 | `select_hdu` | `hdu: number, plane: number, epoch: number, requestId: number` | `DocumentDto` |
@@ -39,7 +39,7 @@ wieder, Anfragen der alten Epoche, die noch laufen, werden verworfen (`app/src-t
 `open_index` zählt wie `open_path` zur selben Art von Anfragen: die neueste gewinnt, eine ältere wird weder eingesetzt noch (wenn sie noch nicht
 begonnen hat) dekodiert.
 
-Dazu das Event `thumbnail-ready` (Nutzlast `{ index, failed }`) und das Event `menu-action` (Nutzlast: Id des Menüeintrags, nur macOS), Ids siehe `app/src/logic/commands.ts`.
+Dazu das Event `thumbnail-ready` (Nutzlast `{ index, failed, folderGen }`) und das Event `menu-action` (Nutzlast: Id des Menüeintrags, nur macOS), Ids siehe `app/src/logic/commands.ts`.
 
 ### `open_path`
 
@@ -55,19 +55,21 @@ Der Zustand der Ansicht (Auto, Linked, Kanalwahl, Debayer) bleibt; Auto-Stretch 
 
 `folder` liefert die Dateien des Ordners der offenen Datei (nur unterstützte Endungen, nicht rekursiv, ohne versteckte Dateien und die
 macOS-Begleitdateien `._…`, **natürlich sortiert**: `Light_2` vor `Light_10`, Groß-/Kleinschreibung egal) und die Position der aktuellen:
-`FolderDto { index, files: [{ path, fileName }] }`. Ohne offene Datei ist die Liste leer.
+`FolderDto { index, folderGen, files: [{ path, fileName }] }`. Ohne offene Datei ist die Liste leer.
+
+`folderGen` ist die **Ordner-Generation**: Sie zählt hoch, sobald die Liste ersetzt oder umgeordnet wird (anderer Ordner, eine Datei, die die Liste nicht kannte und einsortiert wurde, ein Neu-Einlesen mit anderem Ergebnis). Ein erneutes Einlesen mit gleicher Liste ändert sie nicht. Ein Index gilt nur zusammen mit der Generation, aus der er stammt. Die Liste wird nur bei `open_path` neu gelesen, nicht bei `open_index`; Dateien, die während des Blätterns dazukommen, erscheinen erst nach dem nächsten `open_path` (SIDSHOW-14 kann ein erneutes Einlesen anbieten).
 
 `open_index(i)` öffnet die Datei an Position `i` (das Fenster rechnet `i` aus `folder.index ± 1` selbst, es gibt kein Umbrechen am Ende). Die
 Position wandert auch dann, wenn die Datei kaputt ist: das Fenster zeigt den Fehlerzustand, der nächste Schritt geht von dort weiter. Eine
-Nachbardatei, die beim Vorabladen als kaputt aufgefallen ist, liefert ihren Fehler sofort (ohne neu zu lesen), bis sich die Datei ändert.
+Datei, deren **Inhalt** sich als kaputt erwiesen hat (beim Vorabladen oder bei einem früheren Öffnen), liefert beim Blättern ihren Fehler sofort (ohne neu zu lesen), bis sich die Datei ändert. Ein Öffnen über `open_path` liest die Datei dagegen immer neu. Ein Lesefehler (Datei nicht erreichbar, Cloud-Platzhalter noch nicht geladen) wird nie gemerkt.
 
 ### `thumbnail`, `request_thumbnails`, `thumbnail-ready`
 
-`request_thumbnails(start, end)` bittet um die Vorschaubilder der Dateien `start..end` (am Ende des Ordners abgeschnitten). Sie entstehen im
+`request_thumbnails(start, end, folderGen)` bittet um die Vorschaubilder der Dateien `start..end` (am Ende des Ordners abgeschnitten). Sie entstehen im
 Hintergrund (Auto-STF, lange Kante 160 px, nie vergrößert), die zuletzt erbetenen zuerst; hinter einem Öffnen oder Vorabladen warten sie.
-Jedes fertige (oder gescheiterte) Vorschaubild meldet das Event `thumbnail-ready { index, failed }`.
+Jedes fertige (oder gescheiterte) Vorschaubild meldet das Event `thumbnail-ready { index, failed, folderGen }`; das Fenster ignoriert ein Event, dessen `folderGen` nicht die von `folder` ist. Hat sich der Ordner seit `folderGen` geändert, lehnen `request_thumbnails` und `thumbnail` mit `"superseded"` ab (das Fenster liest `folder` neu); Aufträge für den verlassenen Ordner, die noch nicht begonnen haben, werden verworfen.
 
-`thumbnail(i)` liefert den Stand als Binärantwort, ohne JSON:
+`thumbnail(i, folderGen)` liefert den Stand als Binärantwort, ohne JSON:
 
 | Antwort | Bedeutung |
 |---|---|
@@ -76,7 +78,7 @@ Jedes fertige (oder gescheiterte) Vorschaubild meldet das Event `thumbnail-ready
 | `u32 LE width`, `u32 LE height`, dann `width · height · 4` Bytes RGBA | das Vorschaubild, oberste Zeile zuerst |
 
 Bis zu 512 Vorschaubilder bleiben im Speicher (LRU); ein verdrängtes ist wieder „leer“ und wird mit `request_thumbnails` neu erbeten.
-Ein Vorschaubild dekodiert die Datei, zeichnet und lässt das Bild wieder los. Liegt es schon im Cache, wird das Bild wiederverwendet.
+Ein Vorschaubild dekodiert die Datei, zeichnet und lässt das Bild wieder los. Liegt es schon im Cache, wird das Bild wiederverwendet. Es läuft höchstens ein Hintergrund-Dekodieren zugleich (Vorabladen oder Vorschaubild), ein Öffnen im Fenster hat Vorrang. Ein Vorschaubild, das an einem Lesefehler scheiterte, wird bei der nächsten Anfrage erneut versucht; eines, dessen Datei kaputt ist, nicht.
 
 ### `get_settings`, `set_settings`
 
@@ -172,7 +174,7 @@ Luminanz), das reicht für die Breite des Panels und hält die Antwort klein. Da
 
 ## DTOs
 
-- **`FolderDto`:** `index`, `files` (`path`, `fileName`).
+- **`FolderDto`:** `index`, `folderGen`, `files` (`path`, `fileName`).
 - **`SettingsDto`:** siehe `get_settings`.
 
 - **`DocumentDto`:** `path`, `fileName`, `format` (`FITS`, `XISF`, …), `hdus` (nur Bild-HDUs: `index`, `name`, `width`, `height`, `depth`),
@@ -215,13 +217,13 @@ Schritten: `Library::scan` und `Library::load` (langsam, außerhalb jeder Sperre
 dann die Prüfung „noch die neueste Anfrage?“ und `Library::arrive` (beides unter der Session-Sperre, als `commit` von `Session::show`) und der Tausch (Position setzen,
 Nachbarn ±1 zum Vorabladen vormerken, nur Speicherarbeit). Eine überholte Anfrage ändert deshalb weder das Bild noch die Position.
 
-**Cache und Vorabladen:** Der Cache hält dekodierte Bilder (Schlüssel: Pfad, HDU, Ebene, Änderungszeit + Größe der Datei), Standard 3 Stück und
-höchstens 2 GiB Samples; es fliegt das am längsten unbenutzte Bild, das Bild der offenen Datei nie. Ein Hintergrund-Thread dekodiert die
+**Cache und Vorabladen:** Der Cache hält dekodierte Bilder (Schlüssel: Pfad, HDU, Ebene und der Dateistempel: Größe, Änderungszeit und auf Unix Inode, Gerät und Änderungszeit des Inodes `ctime`, auf Windows die Erstellzeit; so fällt auch ein gleich großes Überschreiben mit zurückgesetzter Änderungszeit auf, ohne Dateiinhalt zu lesen), Standard 3 Stück und
+höchstens 2 GiB Samples; es fliegt das am längsten unbenutzte Bild, nur das Bild **auf dem Schirm** nie (andere Ebenen und HDUs derselben Datei sind gewöhnliche Einträge, ein Würfel füllt den Cache also nicht). Ein Hintergrund-Thread dekodiert die
 Nachbarn (der in Blätterrichtung zuerst) und trägt sie nur in den Cache ein, nie in die Session. Zieht der Nutzer weiter, werden nicht
 begonnene Nachbarn verworfen und ein gerade fertig werdender, der kein Ziel mehr ist, weggeworfen (ein Dekodieren lässt sich nicht
 unterbrechen). Öffnet der Nutzer eine Datei, die gerade vorgeladen wird, wartet er auf dieses Ergebnis, statt ein zweites Mal zu dekodieren.
-Ein Öffnen hat Vorrang vor Vorabladen und Vorschaubildern. Eine als kaputt erkannte Nachbardatei wird mit Fehlertext und Dateistempel
-gemerkt und nicht erneut gelesen.
+Ein Öffnen hat Vorrang vor Vorabladen und Vorschaubildern. Eine Datei mit kaputtem Inhalt wird mit Fehlertext und Dateistempel
+gemerkt; Vorabladen und Vorschaubilder lesen sie nicht erneut, ein Öffnen über `open_path` schon. Bilder, die den Cache verlassen, gibt der Vorabladen-Thread frei, nicht der Aufrufer unter der Session-Sperre.
 
 **Nur lesend:** Die Session und die Library lesen Dateien und Ordner und schreiben nie hinein; die einzige geschriebene Datei ist
 `settings.json` im App-Config-Ordner (`crates/session/src/library.rs`, Test `browsing_prefetching_and_thumbnails_never_write_into_the_folder`).

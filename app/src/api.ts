@@ -22,7 +22,9 @@ export const selectHdu = (hdu: number, plane: number, requestId: number): Promis
 /** The file at a position of the folder (arrow keys, filmstrip); superseded like `openPath`. */
 export const openIndex = (index: number, requestId: number): Promise<DocumentDto> => invoke("open_index", { index, epoch: EPOCH, requestId });
 export const folder = (): Promise<FolderDto> => invoke("folder");
-export const requestThumbnails = (start: number, end: number): Promise<void> => invoke("request_thumbnails", { start, end });
+/** Rejects with `superseded` when the folder changed since `folderGen` was read: ask `folder()` again. */
+export const requestThumbnails = (start: number, end: number, folderGen: number): Promise<void> =>
+  invoke("request_thumbnails", { start, end, folderGen });
 export const getSettings = (): Promise<SettingsDto> => invoke("get_settings");
 export const setSettings = (settings: SettingsDto): Promise<void> => invoke("set_settings", { settings });
 export const pixelAt = (x: number, y: number): Promise<PixelDto | null> => invoke("pixel_at", { x, y });
@@ -45,7 +47,10 @@ export async function renderView(request: Omit<ViewRequestDto, "epoch">): Promis
   return new Uint8ClampedArray(bytes);
 }
 
-/** The thumbnail of the file at `index` of the folder: pending (ask `requestThumbnails`, wait for `thumbnail-ready`), failed or pixels. */
-export async function thumbnail(index: number): Promise<ThumbnailBytes> {
-  return parseThumbnail(await invoke<ArrayBuffer>("thumbnail", { index }));
+/**
+ * The thumbnail of the file at `index` of the folder with the generation `folderGen`: pending (ask `requestThumbnails`, wait for
+ * `thumbnail-ready`), failed or pixels. Rejects with `superseded` when the folder changed since `folderGen` was read.
+ */
+export async function thumbnail(index: number, folderGen: number): Promise<ThumbnailBytes> {
+  return parseThumbnail(await invoke<ArrayBuffer>("thumbnail", { index, folderGen }));
 }

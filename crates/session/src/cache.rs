@@ -8,12 +8,41 @@ use std::time::SystemTime;
 use crate::lru::Lru;
 use crate::{Loaded, first_image_hdu};
 
-/// Size and modification time of a file. A cached image or error is valid only for the stamp it was made under, so a file that
-/// is replaced or grows (a capture still writing) is read again.
+/// Identity of a file as it is on disk: size, modification time and, where the platform has it, a change time or id that a
+/// same-size rewrite cannot hide. A cached image or error is valid only for the stamp it was made under, so a file that is replaced
+/// or grows (a capture still writing) is read again.
+///
+/// Size and mtime alone miss a new file of the same length whose mtime is equal: capture tools that overwrite one name, `cp -p` /
+/// `rsync -t`, and FAT/exFAT cards with a 2 s mtime resolution. So the stamp adds, on Unix, inode, device and the change time
+/// (`ctime`, which a program cannot set and which moves with every write or replace); on Windows the creation time (a replaced
+/// file is a new file). All of it comes from the one `metadata()` call that reads the size; no file content is read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FileStamp {
     mtime: Option<SystemTime>,
     len: u64,
+    identity: [i64; 4],
+}
+
+#[cfg(unix)]
+fn identity(meta: &std::fs::Metadata) -> [i64; 4] {
+    use std::os::unix::fs::MetadataExt;
+    [
+        meta.ino() as i64,
+        meta.dev() as i64,
+        meta.ctime(),
+        meta.ctime_nsec(),
+    ]
+}
+
+#[cfg(windows)]
+fn identity(meta: &std::fs::Metadata) -> [i64; 4] {
+    use std::os::windows::fs::MetadataExt;
+    [meta.creation_time() as i64, 0, 0, 0]
+}
+
+#[cfg(not(any(unix, windows)))]
+fn identity(_meta: &std::fs::Metadata) -> [i64; 4] {
+    [0; 4]
 }
 
 impl FileStamp {
@@ -22,6 +51,7 @@ impl FileStamp {
         Ok(FileStamp {
             mtime: meta.modified().ok(),
             len: meta.len(),
+            identity: identity(&meta),
         })
     }
 }
@@ -109,60 +139,79 @@ impl Cache {
         self.default_of(path, stamp, false).is_some()
     }
 
-    /// Adds an image and drops the least recently used ones until count and bytes fit again. Nothing of the file `current` is
-    /// dropped (it is on screen), and neither is the new image, unless it is only a prefetch (`keep_new` false): a neighbour that
-    /// does not fit next to the current image is not worth evicting anything for, so it is dropped again. Returns whether the new
-    /// image is in the cache afterwards.
+    /// Adds an image and drops the least recently used ones until count and bytes fit again. The image `shown` is on screen and is
+    /// never dropped (other planes or HDUs of the same file are ordinary entries), and neither is the new image, unless it is only
+    /// a prefetch (`keep_new` false): a neighbour that does not fit next to the shown image is not worth evicting anything for, so
+    /// it is dropped again. Returns whether the new image is in the cache afterwards, and the images that left it: the caller drops
+    /// them after releasing its locks (freeing a large image is not instant).
+    #[must_use]
     pub fn insert(
         &mut self,
         key: CacheKey,
         loaded: Arc<Loaded>,
-        current: Option<&Path>,
+        shown: Option<&CacheKey>,
         keep_new: bool,
-    ) -> bool {
+    ) -> (bool, Vec<Arc<Loaded>>) {
         let bytes = loaded.bytes();
+        let mut victims = Vec::new();
         if let Some(old) = self.lru.insert(key.clone(), Entry { loaded, bytes }) {
             self.bytes -= old.bytes;
+            victims.push(old.loaded);
         }
         self.bytes += bytes;
-        self.evict(&key, current);
+        self.evict(Some(&key), shown, &mut victims);
         if !keep_new && self.over_limit() {
             if let Some(entry) = self.lru.remove(&key) {
                 self.bytes -= entry.bytes;
+                victims.push(entry.loaded);
             }
-            return false;
+            return (false, victims);
         }
-        true
+        (true, victims)
     }
 
-    /// Drops the least recently used images until the limits hold, keeping only the images of the `current` file. Called when the
-    /// current file changes: until then the file just left was protected, and the cache may hold one image too many.
-    pub fn trim(&mut self, current: Option<&Path>) {
-        while self.over_limit() {
-            let victim = self
-                .lru
-                .oldest_where(|key, _| current != Some(key.path.as_path()));
-            let Some(entry) = victim.and_then(|key| self.lru.remove(&key)) else {
-                break;
-            };
-            self.bytes -= entry.bytes;
+    /// Marks every cached image of these files as recently used.
+    pub fn touch_paths(&mut self, paths: &[PathBuf]) {
+        let keys: Vec<CacheKey> = self
+            .lru
+            .iter()
+            .filter(|(key, _)| paths.contains(&key.path))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in keys {
+            self.lru.touch(&key);
         }
+    }
+
+    /// Drops the least recently used images until the limits hold, keeping only the `shown` one. Called when the file on screen
+    /// changes: until then the one just left was protected, and the cache may hold one image too many.
+    #[must_use]
+    pub fn trim(&mut self, shown: Option<&CacheKey>) -> Vec<Arc<Loaded>> {
+        let mut victims = Vec::new();
+        self.evict(None, shown, &mut victims);
+        victims
     }
 
     fn over_limit(&self) -> bool {
         self.lru.len() > self.capacity || self.bytes > self.budget
     }
 
-    /// Drops the least recently used images that are neither `newest` nor of the `current` file, until the limits hold.
-    fn evict(&mut self, newest: &CacheKey, current: Option<&Path>) {
+    /// Drops the least recently used images that are neither `newest` nor `shown`, until the limits hold.
+    fn evict(
+        &mut self,
+        newest: Option<&CacheKey>,
+        shown: Option<&CacheKey>,
+        victims: &mut Vec<Arc<Loaded>>,
+    ) {
         while self.over_limit() {
             let victim = self
                 .lru
-                .oldest_where(|key, _| key != newest && current != Some(key.path.as_path()));
+                .oldest_where(|key, _| Some(key) != newest && Some(key) != shown);
             let Some(entry) = victim.and_then(|key| self.lru.remove(&key)) else {
                 break;
             };
             self.bytes -= entry.bytes;
+            victims.push(entry.loaded);
         }
     }
 }
@@ -182,6 +231,11 @@ impl ErrorMemo {
 
     pub fn get(&mut self, path: &Path, stamp: &FileStamp) -> Option<String> {
         self.lru.get(&(path.to_path_buf(), stamp.clone())).cloned()
+    }
+
+    /// Forgets a failure: the file opened this time.
+    pub fn remove(&mut self, path: &Path, stamp: &FileStamp) {
+        self.lru.remove(&(path.to_path_buf(), stamp.clone()));
     }
 
     pub fn insert(&mut self, path: &Path, stamp: &FileStamp, message: String) {
@@ -210,9 +264,15 @@ mod tests {
         (path, stamp, loaded)
     }
 
-    fn add(cache: &mut Cache, item: &(PathBuf, FileStamp, Arc<Loaded>), current: Option<&Path>) {
-        let key = CacheKey::of(&item.0, &item.2, &item.1);
-        cache.insert(key, Arc::clone(&item.2), current, true);
+    type Item = (PathBuf, FileStamp, Arc<Loaded>);
+
+    fn key_of(item: &Item) -> CacheKey {
+        CacheKey::of(&item.0, &item.2, &item.1)
+    }
+
+    fn add(cache: &mut Cache, item: &Item, shown: Option<&CacheKey>) {
+        let (_, victims) = cache.insert(key_of(item), Arc::clone(&item.2), shown, true);
+        drop(victims);
     }
 
     #[test]
@@ -251,15 +311,16 @@ mod tests {
     }
 
     #[test]
-    fn the_image_of_the_current_file_is_never_evicted() {
+    fn the_image_on_screen_is_never_evicted() {
         let dir = TempDir::new();
         let items: Vec<_> = (0..3)
             .map(|i| load(&dir, &format!("{i}.fits"), 8))
             .collect();
         let mut cache = Cache::new(2, usize::MAX);
+        let shown = key_of(&items[0]);
         add(&mut cache, &items[0], None);
-        add(&mut cache, &items[1], Some(&items[0].0));
-        add(&mut cache, &items[2], Some(&items[0].0));
+        add(&mut cache, &items[1], Some(&shown));
+        add(&mut cache, &items[2], Some(&shown));
         assert!(cache.contains_default(&items[0].0, &items[0].1));
         assert!(!cache.contains_default(&items[1].0, &items[1].1));
         assert!(cache.contains_default(&items[2].0, &items[2].1));
@@ -280,12 +341,53 @@ mod tests {
         let current = load(&dir, "a.fits", 64);
         let neighbour = load(&dir, "b.fits", 64);
         let mut cache = Cache::new(3, current.2.bytes() + 10);
-        add(&mut cache, &current, Some(&current.0));
-        let key = CacheKey::of(&neighbour.0, &neighbour.2, &neighbour.1);
-        let kept = cache.insert(key, Arc::clone(&neighbour.2), Some(&current.0), false);
+        let shown = key_of(&current);
+        add(&mut cache, &current, Some(&shown));
+        let (kept, _victims) = cache.insert(
+            key_of(&neighbour),
+            Arc::clone(&neighbour.2),
+            Some(&shown),
+            false,
+        );
         assert!(!kept);
         assert!(cache.contains_default(&current.0, &current.1));
         assert!(!cache.contains_default(&neighbour.0, &neighbour.1));
+    }
+
+    #[test]
+    fn evicted_images_are_handed_back_for_dropping_outside_the_lock() {
+        let dir = TempDir::new();
+        let items: Vec<_> = (0..3)
+            .map(|i| load(&dir, &format!("{i}.fits"), 8))
+            .collect();
+        let mut cache = Cache::new(2, usize::MAX);
+        add(&mut cache, &items[0], None);
+        add(&mut cache, &items[1], None);
+        let (_, victims) = cache.insert(key_of(&items[2]), Arc::clone(&items[2].2), None, true);
+        assert_eq!(victims.len(), 1);
+        assert!(Arc::ptr_eq(&victims[0], &items[0].2));
+        assert!(cache.trim(None).is_empty());
+    }
+
+    /// A same-size rewrite with the old mtime put back (what `cp -p`, rsync -t and a coarse card clock produce) is still another file.
+    #[cfg(unix)]
+    #[test]
+    fn a_rewrite_of_the_same_size_and_mtime_changes_the_stamp() {
+        let dir = TempDir::new();
+        let path = dir.write("a.fits", &[1_u8; 4096]);
+        let before = FileStamp::of(&path).unwrap();
+        let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::write(&path, [2_u8; 4096]).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        let after = FileStamp::of(&path).unwrap();
+        assert_eq!(after.len, before.len);
+        assert_eq!(after.mtime, before.mtime);
+        assert_ne!(after, before);
     }
 
     #[test]
@@ -308,7 +410,7 @@ mod tests {
         // Same file, but filed under another HDU number: not what a plain open shows.
         let mut key = CacheKey::of(&item.0, &other, &item.1);
         key.hdu = 7;
-        cache.insert(key, other, None, true);
+        let _ = cache.insert(key, other, None, true);
         assert!(!cache.contains_default(&item.0, &item.1));
     }
 }

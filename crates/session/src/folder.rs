@@ -9,6 +9,9 @@ pub struct FolderInfo {
     pub paths: Vec<PathBuf>,
     /// Index of the current file in `paths` (0 while nothing is open).
     pub index: usize,
+    /// Counts up whenever the list is replaced or reshuffled: an index (and a thumbnail) is only meaningful together with the
+    /// generation of the list it was taken from.
+    pub generation: u64,
 }
 
 /// One piece of a file name: a run of digits or a run of anything else.
@@ -65,7 +68,10 @@ pub(crate) fn folder_of(path: &Path) -> PathBuf {
 pub fn scan(path: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(folder_of(path))? {
-        let entry = entry?;
+        // One entry that cannot be read does not make the rest of the folder disappear.
+        let Ok(entry) = entry else {
+            continue;
+        };
         let name = entry.file_name();
         if name.to_string_lossy().starts_with('.') {
             continue;

@@ -108,3 +108,25 @@ pub fn f32_fits(width: usize, height: usize, value: impl Fn(usize, usize) -> f32
 pub fn broken_fits() -> Vec<u8> {
     b"SIMPLE  =                    T this is not a fits file".to_vec()
 }
+
+/// A file with an empty primary HDU and one IMAGE extension (HDU 1): a cube of `planes` planes of 4 x 2 pixels, the pixels of plane
+/// `p` all `base + 1000 * p`.
+pub fn cube_fits(planes: usize, base: i16) -> Vec<u8> {
+    let mut cube = Vec::new();
+    for plane in 0..planes {
+        for _ in 0..8 {
+            cube.extend((base + 1000 * plane as i16).to_be_bytes());
+        }
+    }
+    let ext = hdu(
+        "XTENSION= 'IMAGE   '",
+        16,
+        &[4, 2, planes],
+        &[
+            "PCOUNT  =                    0",
+            "GCOUNT  =                    1",
+        ],
+        &cube,
+    );
+    [hdu(SIMPLE, 16, &[], &[], &[]), ext].concat()
+}

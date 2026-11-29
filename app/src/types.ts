@@ -90,6 +90,8 @@ export interface FolderFileDto {
 /** The files of the folder of the open file in natural order, and the position of the current one. */
 export interface FolderDto {
   index: number;
+  /** Changes whenever the list changes; `thumbnail` and `requestThumbnails` take it, `thumbnail-ready` carries it. */
+  folderGen: number;
   files: FolderFileDto[];
 }
 
@@ -97,6 +99,8 @@ export interface FolderDto {
 export interface ThumbnailReadyDto {
   index: number;
   failed: boolean;
+  /** The folder generation `index` belongs to; ignore an event of another generation than `FolderDto.folderGen`. */
+  folderGen: number;
 }
 
 /** The settings in `settings.json` of the app config folder. */

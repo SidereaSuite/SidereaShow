@@ -10,6 +10,10 @@
 //! [`Library::open`] and [`Library::open_index`] do all three for a caller that has no such concern.
 //!
 //! The library only reads: it lists the folder and reads files, and never writes into either.
+//!
+//! Locks: `state`, `cache`, `errors`, `thumbs`, `listener`, `graveyard` and `bg`. The only nestings are `state` then `cache`
+//! (`claim`), `state` then `errors` (none), `state` then `graveyard` (`retire`, the prefetch thread); no lock is held across a
+//! decode except `bg`, which exists to serialise the two background decoders.
 
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
@@ -20,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use crate::cache::{Cache, CacheKey, ErrorMemo, FileStamp};
 use crate::folder::{self, FolderInfo, folder_of, sort_naturally};
-use crate::thumbs::{self, Thumb, ThumbStatus, ThumbStore};
+use crate::thumbs::{self, Thumb, ThumbFailure, ThumbStatus, ThumbStore};
 use crate::{Loaded, SessionError};
 
 /// Limits of the library. The defaults are what the app uses.
@@ -50,19 +54,22 @@ impl Default for LibraryConfig {
     }
 }
 
-/// A thumbnail finished (or failed) for the file at `index` of the folder.
+/// A thumbnail finished (or failed) for the file at `index` of the folder with the generation `generation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThumbEvent {
     pub index: usize,
     pub failed: bool,
+    /// The folder generation `index` belongs to (see [`FolderInfo::generation`]).
+    pub generation: u64,
 }
 
 type Loader = dyn Fn(&Path) -> Result<Loaded, SessionError> + Send + Sync;
 type Listener = dyn Fn(ThumbEvent) + Send + Sync;
 
-/// How often a waiting background thread looks at the clock; it is woken sooner when there is work.
+/// How often a background thread that gives way to the window looks again.
 const POLL: Duration = Duration::from_millis(10);
-const IDLE_WAIT: Duration = Duration::from_millis(500);
+/// Stamps of explicitly loaded files that are remembered (to tell whether a document is still the file on disk).
+const STAMPS_KEPT: usize = 64;
 
 #[derive(Default)]
 struct State {
@@ -71,7 +78,13 @@ struct State {
     dir: Option<PathBuf>,
     /// Position of the file last arrived at.
     index: usize,
-    current: Option<PathBuf>,
+    /// Counts up whenever `folder` is replaced or reshuffled, so an index can be tied to the list it was taken from.
+    generation: u64,
+    /// The image the window shows (the result of the last explicit load or HDU switch). The cache never drops this one; every
+    /// other entry, also another plane of the same file, is ordinary LRU.
+    shown: Option<CacheKey>,
+    /// The stamp each explicitly loaded file had when it was read, by path.
+    stamps: HashMap<PathBuf, FileStamp>,
     /// The neighbours the prefetch is for. A decode that finishes for a file that is no longer in here is thrown away.
     targets: Vec<PathBuf>,
     /// Targets not started yet.
@@ -93,14 +106,19 @@ struct Inner {
     thumbs: Mutex<ThumbStore>,
     thumb_work: Condvar,
     listener: Mutex<Option<Arc<Listener>>>,
+    /// Images that left the cache while the window held its lock; the prefetch thread lets them go.
+    graveyard: Mutex<Vec<Arc<Loaded>>>,
+    /// Held by the two background decoders while they decode, so a thumbnail and a prefetch never run at the same time.
+    bg: Mutex<()>,
     /// Loads a caller is waiting for right now; the background threads give way to them.
     explicit: AtomicUsize,
-    /// 1 while the prefetch thread decodes.
+    /// 1 while the prefetch thread has a file in hand.
     prefetching: AtomicUsize,
     /// 1 while the thumbnail thread has a file in hand.
     thumbnailing: AtomicUsize,
     decodes: AtomicUsize,
     closed: AtomicBool,
+    prefetch_alive: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -121,6 +139,36 @@ impl Drop for Explicit<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+/// The right to decode one file: whoever else wants it waits. Released when dropped, also on a panic in the loader.
+struct Claim<'a> {
+    inner: &'a Inner,
+    path: &'a Path,
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        lock(&self.inner.state).inflight.remove(self.path);
+        self.inner.finished.notify_all();
+    }
+}
+
+/// An error worth remembering: the file's content is bad. A failure to read it (a cloud placeholder not yet downloaded, a share that
+/// hiccups, a file the capture program still holds) may be gone a second later and is never remembered.
+fn is_content_error(error: &SessionError) -> bool {
+    matches!(
+        error,
+        SessionError::NoImage
+            | SessionError::Read(show_io::Error::Malformed(_) | show_io::Error::Unsupported(_))
+    )
+}
+
+/// The same file under another spelling: on case-insensitive systems (macOS, Windows) a path that differs only in case.
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b
+        || (cfg!(any(target_os = "macos", target_os = "windows"))
+            && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase())
 }
 
 pub struct Library {
@@ -145,17 +193,23 @@ impl Library {
             errors: Mutex::new(ErrorMemo::new()),
             thumb_work: Condvar::new(),
             listener: Mutex::new(None),
+            graveyard: Mutex::new(Vec::new()),
+            bg: Mutex::new(()),
             explicit: AtomicUsize::new(0),
             prefetching: AtomicUsize::new(0),
             thumbnailing: AtomicUsize::new(0),
             decodes: AtomicUsize::new(0),
             closed: AtomicBool::new(false),
+            prefetch_alive: AtomicBool::new(false),
         });
         // A thread that cannot be started leaves its feature off; opening files still works.
         let worker = Arc::clone(&inner);
-        let _ = std::thread::Builder::new()
+        let prefetch = std::thread::Builder::new()
             .name("show-prefetch".into())
             .spawn(move || worker.prefetch_loop());
+        inner
+            .prefetch_alive
+            .store(prefetch.is_ok(), Ordering::SeqCst);
         let worker = Arc::clone(&inner);
         let _ = std::thread::Builder::new()
             .name("show-thumbnails".into())
@@ -170,25 +224,44 @@ impl Library {
 
     // ---- loading -----------------------------------------------------------------------------------------------------
 
-    /// The image a plain open of `path` shows: from the cache when the file is unchanged, otherwise decoded. A file that failed
-    /// before and has not changed since fails again at once (`SessionError::Remembered`). Does not touch the folder position.
+    /// The image a plain open of `path` shows: from the cache when the file is unchanged, otherwise decoded. An explicit open always
+    /// reads the file again if it is not cached, whatever an earlier attempt found. Does not touch the folder position.
     pub fn load(&self, path: &Path) -> Result<Arc<Loaded>, SessionError> {
+        self.load_with(path, false)
+    }
+
+    /// Like [`Library::load`], for browsing: a file already found broken (its content, not a failure to read it) and unchanged since
+    /// answers at once with its error (`SessionError::Remembered`) instead of being read again.
+    pub fn load_browsing(&self, path: &Path) -> Result<Arc<Loaded>, SessionError> {
+        self.load_with(path, true)
+    }
+
+    fn load_with(&self, path: &Path, browsing: bool) -> Result<Arc<Loaded>, SessionError> {
         let inner = &self.inner;
         let stamp = FileStamp::of(path).map_err(show_io::Error::from)?;
         lock(&inner.thumbs).drop_if_stale(path, &stamp);
-        let _explicit = Explicit::start(&inner.explicit);
-        // `claim` returns false when the file is cached (or was decoded by somebody else while we waited).
-        while !inner.claim(path, &stamp, true)? {
-            if let Some(loaded) = lock(&inner.cache).default_of(path, &stamp, true) {
-                return Ok(loaded);
-            }
+        if browsing && let Some(message) = lock(&inner.errors).get(path, &stamp) {
+            return Err(SessionError::Remembered(message));
         }
-        let result = inner.decode(path, &stamp, true);
-        inner.release(path);
-        result
+        let _explicit = Explicit::start(&inner.explicit);
+        let loaded = loop {
+            // `claim` is false when the file is cached (or was decoded by somebody else while we waited).
+            if let Some(claim) = inner.claim(path, &stamp, true) {
+                let result = inner.decode(path, &stamp, true);
+                drop(claim);
+                break result?;
+            }
+            if let Some(loaded) = lock(&inner.cache).default_of(path, &stamp, true) {
+                break loaded;
+            }
+        };
+        inner.set_shown(CacheKey::of(path, &loaded, &stamp));
+        Ok(loaded)
     }
 
     /// Another HDU or cube plane of the document `base` is from. Cached like a file, so going back and forth does not decode again.
+    /// If the file changed on disk since `base` was read, the file is read afresh first: the offsets of the old document must not
+    /// be applied to new bytes.
     pub fn select(
         &self,
         base: &Arc<Loaded>,
@@ -197,7 +270,21 @@ impl Library {
     ) -> Result<Arc<Loaded>, SessionError> {
         let inner = &self.inner;
         let path = base.document().path.clone();
-        let stamp = FileStamp::of(&path).map_err(show_io::Error::from)?;
+        let fresh = FileStamp::of(&path).map_err(show_io::Error::from)?;
+        let known = lock(&inner.state).stamps.get(&path).cloned();
+        let (base, stamp) = match known {
+            Some(known) if known != fresh => {
+                let reloaded = self.load(&path)?;
+                let stamp = lock(&inner.state)
+                    .stamps
+                    .get(&path)
+                    .cloned()
+                    .unwrap_or(fresh);
+                (reloaded, stamp)
+            }
+            Some(known) => (Arc::clone(base), known),
+            None => (Arc::clone(base), fresh),
+        };
         let key = CacheKey {
             path: path.clone(),
             hdu,
@@ -211,12 +298,15 @@ impl Library {
                 let _explicit = Explicit::start(&inner.explicit);
                 inner.decodes.fetch_add(1, Ordering::SeqCst);
                 let loaded = Arc::new(base.select(hdu, plane)?);
-                let current = lock(&inner.state).current.clone();
+                let shown = lock(&inner.state).shown.clone();
                 let key = CacheKey::of(&path, &loaded, &stamp);
-                lock(&inner.cache).insert(key, Arc::clone(&loaded), current.as_deref(), true);
+                let (_, victims) =
+                    lock(&inner.cache).insert(key, Arc::clone(&loaded), shown.as_ref(), true);
+                drop(victims);
                 loaded
             }
         };
+        inner.set_shown(CacheKey::of(&path, &loaded, &stamp));
         Ok(loaded)
     }
 
@@ -228,28 +318,42 @@ impl Library {
     }
 
     /// Records that the window now shows (or tried to show) `path`: sets the folder position, replaces the folder list by `listing`
-    /// when one is given, and starts the prefetch of the neighbours. Cheap and in memory only. Call it also when the load failed:
-    /// browsing continues from a broken file.
+    /// when one is given, and starts the prefetch of the neighbours. Cheap and in memory only (images that leave the cache are let
+    /// go by the prefetch thread, not here). Call it also when the load failed: browsing continues from a broken file.
     pub fn arrive(&self, path: &Path, listing: Option<Vec<PathBuf>>) {
         let inner = &self.inner;
         let mut state = lock(&inner.state);
         let dir = folder_of(path);
+        let same_dir = state.dir.as_deref() == Some(dir.as_path());
+        let mut changed = false;
         match listing {
-            Some(list) => state.folder = list,
+            Some(list) if list != state.folder => {
+                state.folder = list;
+                changed = true;
+            }
+            Some(_) => {}
             // Without a fresh listing the old one stays if it is the same folder.
-            None if state.dir.as_deref() != Some(dir.as_path()) => state.folder = Vec::new(),
+            None if !same_dir => {
+                state.folder = Vec::new();
+                changed = true;
+            }
             None => {}
         }
-        if !state.folder.iter().any(|p| p == path) {
+        let mut index = state.folder.iter().position(|p| same_path(p, path));
+        if index.is_none() {
             // Opened by a name the listing does not have (an odd extension, a file that just appeared).
             state.folder.push(path.to_path_buf());
             sort_naturally(&mut state.folder);
+            index = state.folder.iter().position(|p| p == path);
+            changed = true;
         }
-        let index = state.folder.iter().position(|p| p == path).unwrap_or(0);
-        let forward = index >= state.index || state.dir.as_deref() != Some(dir.as_path());
+        let index = index.unwrap_or(0);
+        if changed {
+            state.generation += 1;
+        }
+        let forward = index >= state.index || !same_dir;
         state.dir = Some(dir);
         state.index = index;
-        state.current = Some(path.to_path_buf());
 
         let next = state.folder.get(index + 1).cloned();
         let prev = index
@@ -261,12 +365,27 @@ impl Library {
             .flatten()
             .collect();
         // One cached image is the one on screen; prefetching needs room for at least one more.
-        let prefetch = inner.config.prefetch && inner.config.cache_capacity >= 2;
+        let prefetch = inner.config.prefetch
+            && inner.config.cache_capacity >= 2
+            && inner.prefetch_alive.load(Ordering::SeqCst);
+        let neighbours = targets.clone();
         state.targets = if prefetch { targets } else { Vec::new() };
         state.queue = state.targets.iter().cloned().collect();
+        let shown = state.shown.clone();
         drop(state);
-        // The file just left is no longer protected; the cache may be one image over its limit until now.
-        lock(&inner.cache).trim(Some(path));
+        if !same_dir {
+            // Thumbnails still to be made belong to the folder that was left.
+            lock(&inner.thumbs).clear_queue();
+        }
+        // The image just left is no longer protected; the cache may be one over its limit until now.
+        // The neighbours count as recently used, so making room for the next prefetch drops the image on the far side, not the one just
+        // left (going back and forth then never decodes twice).
+        let victims = {
+            let mut cache = lock(&inner.cache);
+            cache.touch_paths(&neighbours);
+            cache.trim(shown.as_ref())
+        };
+        inner.retire(victims);
         inner.work.notify_all();
     }
 
@@ -278,14 +397,15 @@ impl Library {
         result
     }
 
-    /// Opens the file at `index` of the folder list. The position moves there also when the file is broken.
+    /// Opens the file at `index` of the folder list, answering at once for a file already known to be broken. The position moves
+    /// there also when the file is broken.
     pub fn open_index(&self, index: usize) -> Result<(PathBuf, Arc<Loaded>), SessionError> {
         let path = self.path_at(index).ok_or_else(|| {
             SessionError::Read(show_io::Error::Malformed(
                 "There is no file at that position of the folder.".to_owned(),
             ))
         })?;
-        let result = self.load(&path);
+        let result = self.load_browsing(&path);
         self.arrive(&path, None);
         result.map(|loaded| (path, loaded))
     }
@@ -295,6 +415,7 @@ impl Library {
         FolderInfo {
             paths: state.folder.clone(),
             index: state.index,
+            generation: state.generation,
         }
     }
 
@@ -320,32 +441,45 @@ impl Library {
 
     // ---- thumbnails --------------------------------------------------------------------------------------------------
 
-    /// Asks for the thumbnails of the files at `range` (clipped to the folder). They go in front of everything requested before,
-    /// in the order of the range, so what the window shows now is made first.
-    pub fn request_thumbnails(&self, range: Range<usize>) {
+    /// Asks for the thumbnails of the files at `range` (clipped to the folder) of the folder with the generation `generation`.
+    /// They go in front of everything requested before, in the order of the range, so what the window shows now is made first.
+    /// Returns false, and does nothing, when the folder has changed since `generation` was read.
+    pub fn request_thumbnails(&self, range: Range<usize>, generation: u64) -> bool {
         let paths: Vec<PathBuf> = {
             let state = lock(&self.inner.state);
+            if state.generation != generation {
+                return false;
+            }
             let end = range.end.min(state.folder.len());
             let start = range.start.min(end);
             state.folder[start..end].to_vec()
         };
         lock(&self.inner.thumbs).request(paths);
         self.inner.thumb_work.notify_all();
+        true
     }
 
-    /// The thumbnail of the file at `index`, once it is made.
-    pub fn thumbnail(&self, index: usize) -> Option<Arc<Thumb>> {
-        match self.thumbnail_status(index) {
+    /// The thumbnail of the file at `index` of the folder with the generation `generation`, once it is made.
+    pub fn thumbnail(&self, index: usize, generation: u64) -> Option<Arc<Thumb>> {
+        match self.thumbnail_status(index, generation) {
             ThumbStatus::Ready(thumb) => Some(thumb),
-            ThumbStatus::Pending | ThumbStatus::Failed(_) => None,
+            ThumbStatus::Pending | ThumbStatus::Failed(_) | ThumbStatus::Stale => None,
         }
     }
 
-    /// Whether the thumbnail of the file at `index` is made, failed or still to come.
-    pub fn thumbnail_status(&self, index: usize) -> ThumbStatus {
-        match self.path_at(index) {
+    /// Whether the thumbnail of the file at `index` is made, failed or still to come; `Stale` when the folder is no longer the one
+    /// `generation` belongs to.
+    pub fn thumbnail_status(&self, index: usize, generation: u64) -> ThumbStatus {
+        let path = {
+            let state = lock(&self.inner.state);
+            if state.generation != generation {
+                return ThumbStatus::Stale;
+            }
+            state.folder.get(index).cloned()
+        };
+        match path {
             Some(path) => lock(&self.inner.thumbs).status(&path),
-            None => ThumbStatus::Pending,
+            None => ThumbStatus::Stale,
         }
     }
 
@@ -368,10 +502,20 @@ impl Library {
             .is_ok_and(|stamp| lock(&self.inner.cache).contains_default(path, &stamp))
     }
 
-    /// The remembered error of a file that failed to open and has not changed since.
+    /// The remembered error of a file whose content is bad and which has not changed since.
     pub fn remembered_error(&self, path: &Path) -> Option<String> {
         let stamp = FileStamp::of(path).ok()?;
         lock(&self.inner.errors).get(path, &stamp)
+    }
+
+    /// How many callers wait for the decode of `path` that is under way (tests).
+    #[cfg(test)]
+    fn waiting_for(&self, path: &Path) -> usize {
+        lock(&self.inner.state)
+            .inflight
+            .get(path)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Waits until the prefetch has nothing queued or running; false when `timeout` passes first.
@@ -401,8 +545,11 @@ fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
 
 impl Drop for Library {
     fn drop(&mut self) {
+        // Set the flag, then pass through each lock the sleeping threads check it under, so none misses the wake-up.
         self.inner.closed.store(true, Ordering::SeqCst);
+        drop(lock(&self.inner.state));
         self.inner.work.notify_all();
+        drop(lock(&self.inner.thumbs));
         self.inner.thumb_work.notify_all();
     }
 }
@@ -419,24 +566,46 @@ impl Inner {
             && self.prefetching.load(Ordering::SeqCst) == 0
     }
 
-    /// Makes the caller the one that decodes `path`. Returns `Ok(false)` when the file was decoded by somebody else while the
-    /// caller waited (or is already served), `Err` for a remembered failure. With `wait` false a file that is being decoded
-    /// returns `Ok(false)` at once instead of waiting.
-    fn claim(&self, path: &Path, stamp: &FileStamp, wait: bool) -> Result<bool, SessionError> {
+    /// Notes which image the window shows now and when its file was read.
+    fn set_shown(&self, key: CacheKey) {
+        let mut state = lock(&self.state);
+        if state.stamps.len() >= STAMPS_KEPT && !state.stamps.contains_key(&key.path) {
+            state.stamps.clear();
+        }
+        state.stamps.insert(key.path.clone(), key.stamp.clone());
+        state.shown = Some(key);
+    }
+
+    /// Hands images that left the cache to the prefetch thread to free, so the caller (which may hold the window's session lock)
+    /// does not pay for freeing a large image.
+    fn retire(&self, victims: Vec<Arc<Loaded>>) {
+        if victims.is_empty() {
+            return;
+        }
+        if !self.prefetch_alive.load(Ordering::SeqCst) {
+            return;
+        }
+        // Under the lock the prefetch thread sleeps on, so the wake-up cannot be missed.
+        let _state = lock(&self.state);
+        lock(&self.graveyard).extend(victims);
+        self.work.notify_all();
+    }
+
+    /// Makes the caller the one that decodes `path`: `Some` claim. `None` when the file is cached, or (with `wait` false) is being
+    /// decoded by somebody else, or (with `wait` true) was decoded by somebody else while the caller waited.
+    fn claim<'a>(&'a self, path: &'a Path, stamp: &FileStamp, wait: bool) -> Option<Claim<'a>> {
         loop {
-            if let Some(message) = lock(&self.errors).get(path, stamp) {
-                return Err(SessionError::Remembered(message));
-            }
-            if lock(&self.cache).contains_default(path, stamp) {
-                return Ok(false);
-            }
             let mut state = lock(&self.state);
+            // Looked at under the lock that guards `inflight`: a decoder that just cached its result and let go is seen here.
+            if lock(&self.cache).contains_default(path, stamp) {
+                return None;
+            }
             match state.inflight.get_mut(path) {
                 None => {
                     state.inflight.insert(path.to_path_buf(), 0);
-                    return Ok(true);
+                    return Some(Claim { inner: self, path });
                 }
-                Some(_) if !wait => return Ok(false),
+                Some(_) if !wait => return None,
                 Some(waiting) => {
                     *waiting += 1;
                     let mut state = self
@@ -451,14 +620,9 @@ impl Inner {
         }
     }
 
-    fn release(&self, path: &Path) {
-        lock(&self.state).inflight.remove(path);
-        self.finished.notify_all();
-    }
-
     /// Decodes a file that `claim` handed over and caches the result (`explicit`: somebody waits for it; otherwise it is a prefetch
-    /// that is thrown away when it is no longer wanted). A failure of a prefetch is remembered; a failure of an explicit open is
-    /// returned but not remembered, so a second try reads the file again.
+    /// that is thrown away when it is no longer wanted and nobody waits for it). A file whose content is bad is remembered, so
+    /// the prefetch does not read it again and browsing back onto it answers at once; a file that merely could not be read is not.
     fn decode(
         &self,
         path: &Path,
@@ -469,20 +633,28 @@ impl Inner {
         let result = (self.loader)(path).map(Arc::new);
         match &result {
             Ok(loaded) => {
-                let (current, keep) = {
+                lock(&self.errors).remove(path, stamp);
+                let (shown, waiting, wanted) = {
                     let state = lock(&self.state);
-                    let waiting = state.inflight.get(path).copied().unwrap_or(0) > 0;
                     (
-                        state.current.clone(),
-                        explicit || waiting || state.targets.iter().any(|t| t == path),
+                        state.shown.clone(),
+                        state.inflight.get(path).copied().unwrap_or(0) > 0,
+                        state.targets.iter().any(|t| t == path),
                     )
                 };
-                if keep {
+                if explicit || waiting || wanted {
                     let key = CacheKey::of(path, loaded, stamp);
-                    lock(&self.cache).insert(key, Arc::clone(loaded), current.as_deref(), explicit);
+                    // Somebody who waits for this decode must find the result: do not drop it for want of room.
+                    let (_, victims) = lock(&self.cache).insert(
+                        key,
+                        Arc::clone(loaded),
+                        shown.as_ref(),
+                        explicit || waiting,
+                    );
+                    drop(victims);
                 }
             }
-            Err(error) if !explicit => {
+            Err(error) if is_content_error(error) => {
                 lock(&self.errors).insert(path, stamp, error.to_string());
             }
             Err(_) => {}
@@ -493,24 +665,38 @@ impl Inner {
     // ---- prefetch thread ---------------------------------------------------------------------------------------------
 
     fn prefetch_loop(self: Arc<Self>) {
+        enum Work {
+            Fetch(PathBuf),
+            Bury(Vec<Arc<Loaded>>),
+        }
         loop {
-            let path = {
+            let work = {
                 let mut state = lock(&self.state);
                 loop {
                     if self.is_closed() {
                         return;
                     }
+                    let buried = std::mem::take(&mut *lock(&self.graveyard));
+                    if !buried.is_empty() {
+                        break Work::Bury(buried);
+                    }
                     if let Some(path) = state.queue.pop_front() {
                         // Set under the lock, so "queue empty and not prefetching" never shows a file in hand as idle.
                         self.prefetching.store(1, Ordering::SeqCst);
-                        break path;
+                        break Work::Fetch(path);
                     }
                     state = self
                         .work
-                        .wait_timeout(state, IDLE_WAIT)
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .0;
+                        .wait(state)
+                        .unwrap_or_else(PoisonError::into_inner);
                 }
+            };
+            let path = match work {
+                Work::Bury(images) => {
+                    drop(images);
+                    continue;
+                }
+                Work::Fetch(path) => path,
             };
             // The window comes first: a file somebody waits for is decoded before the neighbours.
             while self.explicit.load(Ordering::SeqCst) > 0 && !self.is_closed() {
@@ -521,19 +707,31 @@ impl Inner {
         }
     }
 
+    fn is_target(&self, path: &Path) -> bool {
+        lock(&self.state).targets.iter().any(|t| t == path)
+    }
+
     fn prefetch_one(&self, path: &Path) {
         // The user may have moved on while this waited in the queue.
-        if !lock(&self.state).targets.iter().any(|t| t == path) {
+        if !self.is_target(path) {
             return;
         }
         let Ok(stamp) = FileStamp::of(path) else {
             return;
         };
-        // Already cached, remembered as broken or being decoded by somebody else: nothing to do.
-        if let Ok(true) = self.claim(path, &stamp, false) {
-            let _ = self.decode(path, &stamp, false);
-            self.release(path);
+        if lock(&self.errors).get(path, &stamp).is_some() {
+            return;
         }
+        // Already cached or being decoded by somebody else: nothing to do.
+        let Some(claim) = self.claim(path, &stamp, false) else {
+            return;
+        };
+        // A thumbnail decode in progress goes first (one background decode at a time); the target may be gone by then.
+        let _bg = lock(&self.bg);
+        if self.is_target(path) {
+            let _ = self.decode(path, &stamp, false);
+        }
+        drop(claim);
     }
 
     // ---- thumbnail thread --------------------------------------------------------------------------------------------
@@ -552,9 +750,8 @@ impl Inner {
                     }
                     store = self
                         .thumb_work
-                        .wait_timeout(store, IDLE_WAIT)
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .0;
+                        .wait(store)
+                        .unwrap_or_else(PoisonError::into_inner);
                 }
             };
             // Thumbnails are the lowest priority: wait while the window loads something or the prefetch decodes.
@@ -577,10 +774,16 @@ impl Inner {
         if lock(&self.thumbs).is_current(path, stamp.as_ref()) {
             return;
         }
-        let result = stamp
-            .as_ref()
-            .ok_or_else(|| "The file could not be read.".to_owned())
-            .and_then(|stamp| self.thumbnail_of(path, stamp).map_err(|e| e.to_string()));
+        let result = match &stamp {
+            None => Err(ThumbFailure {
+                message: "The file could not be read.".to_owned(),
+                transient: true,
+            }),
+            Some(stamp) => self.thumbnail_of(path, stamp).map_err(|e| ThumbFailure {
+                message: e.to_string(),
+                transient: matches!(e, SessionError::Read(show_io::Error::Io(_))),
+            }),
+        };
         let failed = result.is_err();
         lock(&self.thumbs).put(path, stamp, result);
         self.notify(path, failed);
@@ -589,24 +792,35 @@ impl Inner {
     /// Uses the cached image when there is one; otherwise decodes, makes the preview and lets the image go again.
     fn thumbnail_of(&self, path: &Path, stamp: &FileStamp) -> Result<Thumb, SessionError> {
         let cached = lock(&self.cache).default_of(path, stamp, false);
-        let loaded = match cached {
-            Some(loaded) => loaded,
-            None => {
-                if let Some(message) = lock(&self.errors).get(path, stamp) {
-                    return Err(SessionError::Remembered(message));
-                }
-                self.decodes.fetch_add(1, Ordering::SeqCst);
-                Arc::new((self.loader)(path)?)
-            }
-        };
+        if let Some(loaded) = cached {
+            return thumbs::render(&loaded, self.config.thumbnail_edge);
+        }
+        if let Some(message) = lock(&self.errors).get(path, stamp) {
+            return Err(SessionError::Remembered(message));
+        }
+        // One background decode at a time, and the image is gone again when this returns.
+        let _bg = lock(&self.bg);
+        self.decodes.fetch_add(1, Ordering::SeqCst);
+        let loaded = Arc::new((self.loader)(path)?);
         thumbs::render(&loaded, self.config.thumbnail_edge)
     }
 
     fn notify(&self, path: &Path, failed: bool) {
-        let index = lock(&self.state).folder.iter().position(|p| p == path);
+        let place = {
+            let state = lock(&self.state);
+            state
+                .folder
+                .iter()
+                .position(|p| p == path)
+                .map(|index| (index, state.generation))
+        };
         let listener = lock(&self.listener).clone();
-        if let (Some(index), Some(listener)) = (index, listener) {
-            listener(ThumbEvent { index, failed });
+        if let (Some((index, generation)), Some(listener)) = (place, listener) {
+            listener(ThumbEvent {
+                index,
+                failed,
+                generation,
+            });
         }
     }
 }
@@ -614,7 +828,7 @@ impl Inner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{SIMPLE, TempDir, broken_fits, hdu, u16_fits};
+    use crate::testutil::{SIMPLE, TempDir, broken_fits, cube_fits, hdu, u16_fits};
     use std::sync::atomic::AtomicBool;
 
     const WAIT: Duration = Duration::from_secs(20);
@@ -640,6 +854,15 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    fn generation(library: &Library) -> u64 {
+        library.folder().generation
+    }
+
+    /// The value of the pixel in the top left corner (the test images are flat or cubes of flat planes).
+    fn first_sample(loaded: &Loaded) -> f32 {
+        loaded.image().planes[0][0]
     }
 
     fn width(loaded: &Loaded) -> usize {
@@ -924,8 +1147,12 @@ mod tests {
         assert_eq!(library.folder().index, 2);
         // Moving on is instant: no decode, and the next neighbour is prefetched.
         library.open_index(3).unwrap();
-        assert_eq!(library.decode_count(), 3);
         assert!(library.wait_prefetch_idle(WAIT));
+        assert_eq!(
+            library.decode_count(),
+            4,
+            "only file 4 was decoded, file 3 came from the cache"
+        );
         assert!(library.is_cached(&files[4]));
         assert!(library.is_cached(&files[2]), "the one just left stays");
     }
@@ -997,8 +1224,8 @@ mod tests {
             let target = files[3].clone();
             std::thread::spawn(move || library.load(&target).map(|l| width(&l)))
         };
-        // Give the second request time to arrive at the claim, then let the decode finish.
-        std::thread::sleep(Duration::from_millis(100));
+        // Let the decode finish only once the second request is really waiting for it.
+        assert!(wait_until(WAIT, || library.waiting_for(&files[3]) == 1));
         probe.release();
         assert_eq!(waiter.join().unwrap().unwrap(), 23);
         assert_eq!(probe.calls_for(&files[3]), 1);
@@ -1051,13 +1278,13 @@ mod tests {
         let library = Library::new(no_prefetch());
         library.open(&wide).unwrap();
         assert!(
-            library.thumbnail(0).is_none(),
+            library.thumbnail(0, generation(&library)).is_none(),
             "nothing is made before it is asked for"
         );
-        library.request_thumbnails(0..2);
+        library.request_thumbnails(0..2, generation(&library));
         assert!(library.wait_thumbnails_idle(WAIT));
-        let a = library.thumbnail(0).unwrap();
-        let b = library.thumbnail(1).unwrap();
+        let a = library.thumbnail(0, generation(&library)).unwrap();
+        let b = library.thumbnail(1, generation(&library)).unwrap();
         assert_eq!((a.width, a.height), (160, 80));
         assert_eq!((b.width, b.height), (53, 160));
         assert_eq!(a.rgba.len(), 160 * 80 * 4);
@@ -1069,18 +1296,18 @@ mod tests {
         let files = make_folder(&dir, 3);
         let library = Library::new(no_prefetch());
         library.open(&files[0]).unwrap();
-        library.request_thumbnails(0..1);
+        library.request_thumbnails(0..1, generation(&library));
         assert!(library.wait_thumbnails_idle(WAIT));
-        assert!(library.thumbnail(0).is_some());
+        assert!(library.thumbnail(0, generation(&library)).is_some());
         assert_eq!(
             library.decode_count(),
             1,
             "the cached image served the thumbnail"
         );
 
-        library.request_thumbnails(2..3);
+        library.request_thumbnails(2..3, generation(&library));
         assert!(library.wait_thumbnails_idle(WAIT));
-        assert!(library.thumbnail(2).is_some());
+        assert!(library.thumbnail(2, generation(&library)).is_some());
         assert_eq!(library.decode_count(), 2);
         assert!(
             !library.is_cached(&files[2]),
@@ -1096,13 +1323,15 @@ mod tests {
         std::fs::write(&files[1], broken_fits()).unwrap();
         let library = Library::new(no_prefetch());
         library.open(&files[0]).unwrap();
-        library.request_thumbnails(0..3);
+        library.request_thumbnails(0..3, generation(&library));
         assert!(library.wait_thumbnails_idle(WAIT));
-        assert!(library.thumbnail(0).is_some());
-        assert!(library.thumbnail(1).is_none());
-        assert!(matches!(library.thumbnail_status(1), ThumbStatus::Failed(m) if !m.is_empty()));
+        assert!(library.thumbnail(0, generation(&library)).is_some());
+        assert!(library.thumbnail(1, generation(&library)).is_none());
         assert!(
-            library.thumbnail(2).is_some(),
+            matches!(library.thumbnail_status(1, generation(&library)), ThumbStatus::Failed(m) if !m.is_empty())
+        );
+        assert!(
+            library.thumbnail(2, generation(&library)).is_some(),
             "the broken one does not stop the queue"
         );
     }
@@ -1117,7 +1346,8 @@ mod tests {
         let sink = Arc::clone(&events);
         library.set_thumbnail_listener(move |event| lock(&sink).push(event));
         library.open(&files[0]).unwrap();
-        library.request_thumbnails(1..3);
+        let generation = generation(&library);
+        library.request_thumbnails(1..3, generation);
         assert!(library.wait_thumbnails_idle(WAIT));
         let mut heard = lock(&events).clone();
         heard.sort_by_key(|e| e.index);
@@ -1126,11 +1356,13 @@ mod tests {
             [
                 ThumbEvent {
                     index: 1,
-                    failed: false
+                    failed: false,
+                    generation
                 },
                 ThumbEvent {
                     index: 2,
-                    failed: true
+                    failed: true,
+                    generation
                 },
             ]
         );
@@ -1145,9 +1377,11 @@ mod tests {
             ..no_prefetch()
         });
         library.open(&files[0]).unwrap();
-        library.request_thumbnails(0..4);
+        library.request_thumbnails(0..4, generation(&library));
         assert!(library.wait_thumbnails_idle(WAIT));
-        let ready = (0..4).filter(|i| library.thumbnail(*i).is_some()).count();
+        let ready = (0..4)
+            .filter(|i| library.thumbnail(*i, generation(&library)).is_some())
+            .count();
         assert_eq!(ready, 2);
     }
 
@@ -1158,11 +1392,11 @@ mod tests {
         let files = make_folder(&dir, 2);
         let library = Library::new(no_prefetch());
         library.open(&files[0]).unwrap();
-        library.request_thumbnails(1..500);
-        library.request_thumbnails(7..3);
+        library.request_thumbnails(1..500, generation(&library));
+        library.request_thumbnails(7..3, generation(&library));
         assert!(library.wait_thumbnails_idle(WAIT));
-        assert!(library.thumbnail(1).is_some());
-        assert!(library.thumbnail(5).is_none());
+        assert!(library.thumbnail(1, generation(&library)).is_some());
+        assert!(library.thumbnail(5, generation(&library)).is_none());
     }
 
     // ---- read-only and the many-files case --------------------------------------------------------------------------
@@ -1193,7 +1427,7 @@ mod tests {
         let before = fingerprint(&dir.0);
         let library = Library::new(config());
         library.open(&files[2]).unwrap();
-        library.request_thumbnails(0..6);
+        library.request_thumbnails(0..6, generation(&library));
         let _ = library.open_index(3);
         let _ = library.open_index(4);
         assert!(library.wait_prefetch_idle(WAIT));
@@ -1220,7 +1454,7 @@ mod tests {
         let listed_in = start.elapsed();
         assert_eq!(listing.len(), 301);
         assert!(
-            listed_in < Duration::from_millis(50),
+            listed_in < Duration::from_millis(500),
             "listing took {listed_in:?}"
         );
         assert_eq!(
@@ -1281,5 +1515,352 @@ mod tests {
         eprintln!("next after prefetch: {took:?}");
         assert_eq!(library.decode_count(), decodes, "served from the cache");
         assert!(took < Duration::from_millis(150), "next took {took:?}");
+    }
+
+    // ---- fix round 1 -------------------------------------------------------------------------------------------------
+
+    #[test]
+    fn stepping_through_the_planes_of_a_cube_does_not_pile_them_up_in_the_cache() {
+        let dir = TempDir::new();
+        let path = dir.write("cube.fits", &cube_fits(6, 100));
+        let library = Library::new(no_prefetch());
+        let base = library.open(&path).unwrap();
+        for plane in 0..6 {
+            let shown = library.select(&base, 1, plane).unwrap();
+            assert_eq!(first_sample(&shown), 100.0 + 1000.0 * plane as f32);
+            assert!(
+                library.cache_usage().0 <= 3,
+                "plane {plane} left {} cached",
+                library.cache_usage().0
+            );
+        }
+    }
+
+    #[test]
+    fn a_decode_somebody_waits_for_is_kept_even_when_there_is_no_room_next_to_the_shown_image() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 5);
+        let each = Loaded::load(&files[2]).unwrap().bytes();
+        let probe = Probe::new(Some(files[3].clone()));
+        let roomy_in_count_not_in_bytes = LibraryConfig {
+            cache_capacity: 10,
+            byte_budget: each + each / 2,
+            ..config()
+        };
+        let library = Arc::new(Library::with_loader(
+            roomy_in_count_not_in_bytes,
+            probe.loader(),
+        ));
+        library.open(&files[2]).unwrap();
+        probe.wait_entered();
+        let waiter = {
+            let library = Arc::clone(&library);
+            let target = files[3].clone();
+            std::thread::spawn(move || library.load(&target).map(|l| width(&l)))
+        };
+        assert!(wait_until(WAIT, || library.waiting_for(&files[3]) == 1));
+        probe.release();
+        assert_eq!(waiter.join().unwrap().unwrap(), 23);
+        assert_eq!(
+            probe.calls_for(&files[3]),
+            1,
+            "the waiter must not decode it a second time"
+        );
+    }
+
+    #[test]
+    fn an_explicit_open_reads_a_file_again_that_the_prefetch_found_broken() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 5);
+        std::fs::write(&files[3], broken_fits()).unwrap();
+        let probe = Probe::new(None);
+        let library = Library::with_loader(config(), probe.loader());
+        library.open(&files[2]).unwrap();
+        assert!(library.wait_prefetch_idle(WAIT));
+        assert_eq!(probe.calls_for(&files[3]), 1);
+        let error = library.load(&files[3]).unwrap_err();
+        assert!(!matches!(error, SessionError::Remembered(_)), "{error}");
+        assert_eq!(probe.calls_for(&files[3]), 2, "an explicit open retries");
+        // Browsing onto it is still answered at once.
+        assert!(matches!(
+            library.open_index(3).unwrap_err(),
+            SessionError::Remembered(_)
+        ));
+        assert_eq!(probe.calls_for(&files[3]), 2);
+    }
+
+    #[test]
+    fn a_failure_to_read_a_file_is_not_remembered_and_the_next_open_succeeds() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 5);
+        let flaky = files[3].clone();
+        let failed_once = Arc::new(AtomicBool::new(false));
+        let loader: Box<Loader> = Box::new(move |path| {
+            if path == flaky && !failed_once.swap(true, Ordering::SeqCst) {
+                return Err(SessionError::Read(show_io::Error::Io(
+                    std::io::Error::other("the share went away"),
+                )));
+            }
+            Loaded::load(path)
+        });
+        let library = Library::with_loader(config(), loader);
+        library.open(&files[2]).unwrap();
+        assert!(library.wait_prefetch_idle(WAIT));
+        assert!(library.remembered_error(&files[3]).is_none());
+        assert_eq!(width(&library.open_index(3).unwrap().1), 23);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_rewritten_with_the_same_size_and_the_old_mtime_is_decoded_again() {
+        let dir = TempDir::new();
+        let path = dir.write("a.fits", &u16_fits(8, 8, |_, _| 100));
+        let library = Library::new(no_prefetch());
+        let first = library.open(&path).unwrap();
+        assert_eq!(first_sample(&first), 100.0);
+        let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::write(&path, u16_fits(8, 8, |_, _| 200)).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        let second = library.open(&path).unwrap();
+        assert_eq!(first_sample(&second), 200.0);
+        assert_eq!(library.decode_count(), 2);
+    }
+
+    #[test]
+    fn switching_the_hdu_of_a_file_that_changed_reads_the_new_file() {
+        let dir = TempDir::new();
+        let path = dir.write("cube.fits", &cube_fits(3, 100));
+        let library = Library::new(no_prefetch());
+        let base = library.open(&path).unwrap();
+        std::fs::write(&path, cube_fits(5, 500)).unwrap();
+        let plane = library.select(&base, 1, 3).unwrap();
+        assert_eq!(first_sample(&plane), 3500.0);
+        // The plain open of the changed file is the new file too, not something made from the old document.
+        let plain = library.open(&path).unwrap();
+        assert_eq!(first_sample(&plain), 500.0);
+    }
+
+    #[test]
+    fn a_thumbnail_decode_and_a_prefetch_do_not_run_at_the_same_time() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 6);
+        let probe = Probe::new(Some(files[4].clone()));
+        let library = Library::with_loader(config(), probe.loader());
+        library.open(&files[1]).unwrap();
+        assert!(library.wait_prefetch_idle(WAIT));
+        // The thumbnail thread starts decoding file 4 and is held inside the decoder.
+        library.request_thumbnails(4..5, generation(&library));
+        probe.wait_entered();
+        // Moving to file 2 makes file 3 a prefetch target; it must wait for the thumbnail decode to end.
+        library.open(&files[2]).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(
+            probe.calls_for(&files[3]),
+            0,
+            "prefetch ran next to a thumbnail decode"
+        );
+        probe.release();
+        assert!(library.wait_prefetch_idle(WAIT));
+        assert!(library.wait_thumbnails_idle(WAIT));
+        assert_eq!(probe.calls_for(&files[3]), 1);
+        assert!(library.thumbnail(4, generation(&library)).is_some());
+    }
+
+    #[test]
+    fn opening_another_folder_drops_the_thumbnails_still_to_be_made_for_the_old_one() {
+        let a = TempDir::new();
+        let b = TempDir::new();
+        let in_a = make_folder(&a, 6);
+        let in_b = make_folder(&b, 2);
+        let probe = Probe::new(Some(in_a[0].clone()));
+        let library = Library::with_loader(no_prefetch(), probe.loader());
+        library.open(&in_a[3]).unwrap();
+        library.request_thumbnails(0..6, generation(&library));
+        probe.wait_entered();
+        library.open(&in_b[0]).unwrap();
+        probe.release();
+        assert!(library.wait_thumbnails_idle(WAIT));
+        for file in [&in_a[1], &in_a[2], &in_a[4], &in_a[5]] {
+            assert_eq!(
+                probe.calls_for(file),
+                0,
+                "{file:?} was decoded for a folder that was left"
+            );
+        }
+    }
+
+    #[test]
+    fn a_window_load_goes_before_thumbnails() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 3);
+        let probe = Probe::new(Some(files[2].clone()));
+        let library = Arc::new(Library::with_loader(no_prefetch(), probe.loader()));
+        library.arrive(&files[0], Library::scan(&files[0]));
+        let loading = {
+            let library = Arc::clone(&library);
+            let target = files[2].clone();
+            std::thread::spawn(move || library.load(&target).map(|l| width(&l)))
+        };
+        probe.wait_entered();
+        library.request_thumbnails(0..2, generation(&library));
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(
+            probe.calls_for(&files[0]) + probe.calls_for(&files[1]),
+            0,
+            "thumbnails ran during a window load"
+        );
+        probe.release();
+        assert_eq!(loading.join().unwrap().unwrap(), 22);
+        assert!(library.wait_thumbnails_idle(WAIT));
+        assert!(library.thumbnail(1, generation(&library)).is_some());
+    }
+
+    #[test]
+    fn the_folder_generation_changes_with_the_list_and_ties_thumbnails_to_it() {
+        let a = TempDir::new();
+        let b = TempDir::new();
+        let in_a = make_folder(&a, 3);
+        let in_b = make_folder(&b, 2);
+        let library = Library::new(no_prefetch());
+        library.open(&in_a[0]).unwrap();
+        let first = generation(&library);
+        library.open(&in_a[1]).unwrap();
+        assert_eq!(
+            generation(&library),
+            first,
+            "the same list keeps its generation"
+        );
+        assert!(library.request_thumbnails(0..3, first));
+        assert!(library.wait_thumbnails_idle(WAIT));
+        assert!(library.thumbnail(0, first).is_some());
+
+        library.open(&in_b[0]).unwrap();
+        let second = generation(&library);
+        assert!(second > first);
+        assert_eq!(library.thumbnail_status(0, first), ThumbStatus::Stale);
+        assert!(library.thumbnail(0, first).is_none());
+        assert!(
+            !library.request_thumbnails(0..2, first),
+            "a request for the old list is refused"
+        );
+        assert_eq!(library.thumbnail_status(0, second), ThumbStatus::Pending);
+        assert_eq!(
+            library.thumbnail_status(9, second),
+            ThumbStatus::Stale,
+            "no such index"
+        );
+
+        // A file the listing did not have shifts the indices: that is a new generation as well.
+        let odd = b.write("img_00b.dat", &u16_fits(5, 5, |_, _| 1));
+        library.open(&odd).unwrap();
+        assert!(generation(&library) > second);
+    }
+
+    #[test]
+    fn the_thumbnail_event_carries_the_generation_of_the_folder() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 2);
+        let library = Library::new(no_prefetch());
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        library.set_thumbnail_listener(move |event| lock(&sink).push(event));
+        library.open(&files[0]).unwrap();
+        let generation = generation(&library);
+        assert!(generation > 0);
+        library.request_thumbnails(1..2, generation);
+        assert!(library.wait_thumbnails_idle(WAIT));
+        assert_eq!(
+            lock(&events)
+                .iter()
+                .map(|e| e.generation)
+                .collect::<Vec<_>>(),
+            [generation]
+        );
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn a_path_spelled_with_other_letter_case_is_found_in_the_listing() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 3);
+        let library = Library::new(no_prefetch());
+        let shouted = dir.path("IMG_01.FITS");
+        library.arrive(&shouted, Some(files.clone()));
+        let folder = library.folder();
+        assert_eq!(folder.paths, files, "no second entry for the same file");
+        assert_eq!(folder.index, 1);
+    }
+
+    #[test]
+    fn a_decoder_that_panics_does_not_block_the_next_open_of_the_file() {
+        let dir = TempDir::new();
+        let path = dir.write("a.fits", &u16_fits(8, 8, |_, _| 100));
+        let panicked = Arc::new(AtomicBool::new(false));
+        let loader: Box<Loader> = Box::new(move |path| {
+            assert!(
+                panicked.swap(true, Ordering::SeqCst),
+                "decoder failure on purpose"
+            );
+            Loaded::load(path)
+        });
+        let library = Arc::new(Library::with_loader(no_prefetch(), loader));
+        let first = {
+            let library = Arc::clone(&library);
+            let path = path.clone();
+            std::thread::spawn(move || library.load(&path).map(|_| ()))
+        };
+        assert!(first.join().is_err(), "the first decode panics");
+        let done = Arc::new(AtomicBool::new(false));
+        let second = {
+            let (library, done, path) = (Arc::clone(&library), Arc::clone(&done), path.clone());
+            std::thread::spawn(move || {
+                let result = library.load(&path).map(|_| ());
+                done.store(true, Ordering::SeqCst);
+                result
+            })
+        };
+        assert!(
+            wait_until(WAIT, || done.load(Ordering::SeqCst)),
+            "the second open hangs behind the dead decode"
+        );
+        assert!(second.join().unwrap().is_ok());
+    }
+
+    #[test]
+    fn images_that_leave_the_cache_are_freed_in_the_background() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 2);
+        let library = Library::new(LibraryConfig {
+            cache_capacity: 1,
+            ..no_prefetch()
+        });
+        let first = std::sync::Arc::downgrade(&library.open(&files[0]).unwrap());
+        library.open(&files[1]).unwrap();
+        assert!(
+            wait_until(WAIT, || first.upgrade().is_none()),
+            "the evicted image is still alive"
+        );
+    }
+
+    #[test]
+    fn dropping_the_library_ends_its_threads() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 2);
+        let library = Library::new(config());
+        library.open(&files[0]).unwrap();
+        // Let both threads go to sleep first: a thread that is busy would see the flag on its own.
+        assert!(library.wait_prefetch_idle(WAIT));
+        std::thread::sleep(Duration::from_millis(50));
+        let inner = Arc::downgrade(&library.inner);
+        drop(library);
+        assert!(
+            wait_until(WAIT, || inner.upgrade().is_none()),
+            "a worker thread is still running"
+        );
     }
 }

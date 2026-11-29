@@ -42,28 +42,43 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Reads `settings.json` from `dir`. Missing, unreadable or malformed gives the defaults; the file is not touched.
+    /// Reads `settings.json` from `dir`. A missing, unreadable or malformed file gives the defaults and is not touched. A field of
+    /// the wrong type falls back to its default alone, so the favourites survive a type change in another field.
     pub fn load(dir: &Path) -> Settings {
-        std::fs::read(dir.join(SETTINGS_FILE))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .map(migrate)
-            .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or_default()
+        let Ok(bytes) = std::fs::read(dir.join(SETTINGS_FILE)) else {
+            return Settings::default();
+        };
+        let Ok(serde_json::Value::Object(file)) = serde_json::from_slice(&bytes).map(migrate)
+        else {
+            return Settings::default();
+        };
+        let mut settings = Settings::default();
+        take(&file, "pinned", &mut settings.pinned);
+        take(&file, "panelOpen", &mut settings.panel_open);
+        take(&file, "panelWidth", &mut settings.panel_width);
+        take(&file, "filmstripOpen", &mut settings.filmstrip_open);
+        take(&file, "infoLine", &mut settings.info_line);
+        take(&file, "autoStretch", &mut settings.auto_stretch);
+        take(&file, "theme", &mut settings.theme);
+        settings
     }
 
-    /// Writes `settings.json` to `dir` (created if missing): to a temporary file first, then renamed over the old one, so a crash
-    /// or a full disk cannot leave half a file behind.
+    /// Writes `settings.json` to `dir` (created if missing): to a temporary file first (named after the process, so two running
+    /// instances do not write into each other's), then renamed over the old one, so a crash or a full disk cannot leave half a file
+    /// behind.
     pub fn save(&self, dir: &Path) -> io::Result<()> {
         std::fs::create_dir_all(dir)?;
         let json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
-        let temporary = dir.join(format!("{SETTINGS_FILE}.tmp"));
+        let temporary = temporary_name(dir);
         let written = std::fs::File::create(&temporary).and_then(|mut file| {
             file.write_all(&json)?;
             file.sync_all()
         });
-        match written.and_then(|()| std::fs::rename(&temporary, dir.join(SETTINGS_FILE))) {
-            Ok(()) => Ok(()),
+        match written.and_then(|()| rename_over(&temporary, &dir.join(SETTINGS_FILE))) {
+            Ok(()) => {
+                sync_folder(dir);
+                Ok(())
+            }
             Err(error) => {
                 let _ = std::fs::remove_file(&temporary);
                 Err(error)
@@ -84,6 +99,47 @@ fn migrate(mut value: serde_json::Value) -> serde_json::Value {
         }
     }
     value
+}
+
+/// Sets `into` from `file[key]` when the field is there and has the right type.
+fn take<T: serde::de::DeserializeOwned>(
+    file: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    into: &mut T,
+) {
+    if let Some(value) = file
+        .get(key)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+    {
+        *into = value;
+    }
+}
+
+fn temporary_name(dir: &Path) -> std::path::PathBuf {
+    dir.join(format!("{SETTINGS_FILE}.{}.tmp", std::process::id()))
+}
+
+/// Renames `from` over `to`. Windows refuses while a virus scanner or an indexer has `to` open for a moment, so it tries a few times.
+fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+    let mut tries_left = if cfg!(windows) { 3 } else { 0 };
+    loop {
+        match std::fs::rename(from, to) {
+            Err(error) if tries_left > 0 && error.kind() == io::ErrorKind::PermissionDenied => {
+                tries_left -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// Makes the rename itself durable (Linux and the BSDs need the folder written too). Best effort; Windows cannot open a folder.
+fn sync_folder(dir: &Path) {
+    if cfg!(unix)
+        && let Ok(folder) = std::fs::File::open(dir)
+    {
+        let _ = folder.sync_all();
+    }
 }
 
 #[cfg(test)]
@@ -135,10 +191,33 @@ mod tests {
     }
 
     #[test]
-    fn a_field_of_the_wrong_type_counts_as_a_broken_file() {
+    fn a_field_of_the_wrong_type_falls_back_alone_and_the_others_survive() {
         let dir = TempDir::new();
-        dir.write(SETTINGS_FILE, br#"{"panelWidth": "wide"}"#);
+        dir.write(
+            SETTINGS_FILE,
+            br#"{"panelWidth": "wide", "pinned": ["OBJECT"], "theme": "dark", "panelOpen": 3}"#,
+        );
+        let loaded = Settings::load(&dir.0);
+        assert_eq!(loaded.panel_width, 0);
+        assert!(loaded.panel_open);
+        assert_eq!(loaded.pinned, ["OBJECT"]);
+        assert_eq!(loaded.theme, "dark");
+    }
+
+    #[test]
+    fn a_file_that_is_not_an_object_gives_the_defaults() {
+        let dir = TempDir::new();
+        dir.write(SETTINGS_FILE, b"[1, 2, 3]");
         assert_eq!(Settings::load(&dir.0), Settings::default());
+    }
+
+    #[test]
+    fn two_instances_write_to_different_temporary_files() {
+        let dir = TempDir::new();
+        let name = temporary_name(&dir.0);
+        let file = name.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(file.contains(&std::process::id().to_string()), "{file}");
+        assert_ne!(file, SETTINGS_FILE);
     }
 
     #[test]
@@ -208,7 +287,7 @@ mod tests {
         };
         settings.save(&dir.0).unwrap();
         // A folder where the temporary file belongs makes the write fail before the rename.
-        std::fs::create_dir(dir.path("settings.json.tmp")).unwrap();
+        std::fs::create_dir(temporary_name(&dir.0)).unwrap();
         assert!(Settings::default().save(&dir.0).is_err());
         assert_eq!(Settings::load(&dir.0).theme, "dark");
     }
