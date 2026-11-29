@@ -156,21 +156,39 @@ Das Budget von einer Sekunde ist damit mit großem Abstand eingehalten; nicht en
 
 **Vorschaubild** (`crates/session/src/thumbs.rs`): kein `Pyramid` des ganzen Bildes, keine LUTs in voller Größe. Das Bild wird gelesen, mit einem
 Boxmittel auf die Vorschaugröße (lange Kante 160, nie vergrößert) gebracht, und nur dieses kleine Bild (eine Pyramide von einer Ebene) wird mit
-dem Stretch des Bildes gezeichnet. Normierung und Statistik kommen aus dem Bild in voller Größe (Gründe in `docs/ipc.md`). Ein Bayer-Rohbild
-wird auf dem Raster der Farbpixel (je 2×2 Mosaikpixel eins) verkleinert und erscheint in Farbe, ohne dass das Bild debayert wird.
-Eine 6248×4176-Vorschau (Master-Flat, Bayer, Release, Dekodieren eingeschlossen): rund 50–65 ms.
+dem Stretch des Bildes gezeichnet. Ein Bayer-Rohbild wird auf dem Raster der Farbpixel (je 2×2 Mosaikpixel eins) verkleinert und erscheint in
+Farbe, ohne dass das Bild debayert wird. Eine 6248×4176-Vorschau (Master-Flat, Bayer, Release, Dekodieren eingeschlossen): rund 50–65 ms.
 
-**Blättern mit Vorabladen**, gemessen auf dem Mac (Apple Silicon, Release-Build) an 26-MP-Master-Flats (6248×4176, Float, Bayer): Test
-`with_real_samples_a_step_with_the_prefetch_takes_under_150_ms_in_colour` in `crates/session/src/library.rs`
-(`SIDEREA_SHOW_SAMPLES=re-local/samples cargo test --release -p show-session real_samples -- --nocapture`). Jeder Schritt wartet vorher, bis der
-Prefetch fertig ist (wie ein Nutzer, der einen Moment auf das Bild schaut); gemessen wird von „Datei anfordern“ bis „Kachel 1600×1000 gezeichnet“.
+*Abweichung vom Auftrag („vor der Statistik verkleinern“), von der Steuerung akzeptiert zu bestätigen:* Normierung (Anzeigebereich) und Statistik
+des Auto-STF kommen **nicht** aus dem verkleinerten Bild, sondern als Stichprobe aus dem Bild in voller Größe (dieselbe Stichprobe wie in der
+Hauptansicht; Kosten wenige Millisekunden). Der Grund ist messbar: Mittelt man zuerst, schrumpft das Rauschen und damit die MAD, aus der der
+STF seinen Schwarzpunkt und die Mitteltöne ableitet; die Vorschau wird dann heller und härter gestreckt als das Bild (Test
+`the_cheap_preview_is_stretched_like_the_main_view`: mittlere Abweichung zur Hauptansicht 0 Stufen mit voller Statistik, 8,5 Stufen mit der
+des verkleinerten Bildes). Bei Float-Daten in ADU würde das Mitteln außerdem den Anzeigebereich (0…Maximum) zusammenziehen und ein Bild als
+„schon gestreckt“ erscheinen lassen (Test `a_float_frame_in_adu_is_judged_on_the_full_image_not_on_the_reduced_one`). Der teure Teil
+(Pyramide und LUTs des ganzen Bildes, drei Ebenen Debayer) entfällt trotzdem.
 
-| Schritt | übergeben (`open_index`) | eingesetzt (`Session::show`) | gezeichnet (1600×1000) |
-|---|---|---|---|
-| 4 Schritte vor und zurück (Debayer an, Farbe) | 0,03–0,07 ms | 0,18–0,24 ms | 8–29 ms |
-| Kalt öffnen (kein Prefetch, erste Datei) | – | – | 150–250 ms |
+**Blättern mit Vorabladen**, gemessen auf dem Mac (Apple Silicon, Release-Build) an 26-MP-Master-Flats (6248×4176, Float, Bayer). Zwei Messungen:
 
-Der Schritt liegt damit bei 8–29 ms (Ziel < 150 ms). Ohne das Debayer im Prefetch kostete jeder Schritt bei einem Bayer-Bild rund 100 ms mehr
-(`Shown::derive` debayerte beim Einsetzen). Der Test bricht ab, wenn ein Schritt 150 ms übersteigt oder das Übergeben mehr als 50 ms braucht
-(dann wurde dekodiert). Hinzu kommen im Fenster der IPC-Weg von `open_index` (ein kleines JSON) und die Übertragung der Kachel (`render_view`,
-1600×1000×4 = 6,4 MB als Binärantwort, siehe `docs/gui-toolkit.md`).
+1. *Rust-Seite*: Test `with_real_samples_a_step_with_the_prefetch_takes_under_150_ms_in_colour` in `crates/session/src/library.rs`
+   (`SIDEREA_SHOW_SAMPLES=re-local/samples cargo test --release -p show-session real_samples -- --nocapture`). Jeder Schritt wartet vorher, bis
+   der Prefetch fertig ist; gemessen wird von „Datei anfordern“ bis „Kachel **2560×1440** gezeichnet“ (ein 1280×800-Fenster auf einem Retina-Bildschirm).
+
+   | Schritt | übergeben (`open_index`) | eingesetzt (`Session::show`) | gezeichnet (2560×1440, 14,7 MB) |
+   |---|---|---|---|
+   | 5 Schritte vor und zurück (Debayer an, Farbe) | 0,02–0,07 ms | 0,14–0,5 ms | 12–23 ms |
+   | Kalt öffnen (kein Prefetch, erste Datei) | – | – | 140–230 ms |
+
+2. *Tastendruck bis gezeichnet in der laufenden Dev-App* (`app/src/devTiming.ts`, nur Dev-Builds: Zeitstempel des `keydown` bis nach dem
+   `putImageData` der Kachel, danach bis nach dem nächsten gemalten Bild; die Werte stehen im Fenstertitel und in der Konsole). Dev-Backend (Rust mit
+   `opt-level = 3`, Rest Debug), Fenster 1280×800 auf Retina, 50 Master-Flats, zehn Tasten mit 3 s Abstand:
+
+   | Taste | Tastendruck → gezeichnet / gemalt |
+   |---|---|
+   | → / ← auf eine vorabgeladene Datei (9 Schritte) | 14–40 ms / 19–40 ms (Mittel rund 24 ms) |
+   | Ende, Pos1 (Sprung auf eine Datei, die nicht im Cache liegt: dekodieren und debayern im Fenster) | 87 und 91 ms / 87 und 100 ms |
+
+   Das Ziel (< 150 ms mit Vorabladen) ist damit eingehalten, auch der Sprung ohne Vorabladen bleibt darunter. Die Messung ist von Hand ausgelöst
+   (AppleScript, ein Tastendruck je 3 s); eine gehaltene Taste wird nicht so schnell abgearbeitet (siehe `docs/ipc.md`, „Gehaltene Taste“).
+
+Ohne das Debayer im Prefetch kostete jeder Schritt bei einem Bayer-Bild rund 100 ms mehr (`Shown::derive` debayerte beim Einsetzen).
