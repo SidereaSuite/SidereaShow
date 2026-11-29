@@ -26,6 +26,7 @@ use show_session::{
 use tauri::{Emitter, Manager, State, ipc::Response};
 
 /// The error of a command: the text the window shows. It reaches the frontend as a plain string.
+#[derive(Debug)]
 pub(crate) struct CommandError(String);
 
 impl From<SessionError> for CommandError {
@@ -351,8 +352,9 @@ async fn pixel_at(x: f64, y: f64, state: Shared<'_>) -> CommandResult<Option<Pix
 
 /// Puts a file into the second slot of a comparison (SIDSHOW-20) and answers with what the window needs to place it. The file is read
 /// through the library (so a cached image costs nothing) and protected from eviction while it is the second image. Superseded like
-/// `open_path`, by a newer `compare_open` or `compare_close`; a file that cannot be read rejects with its error and leaves the
-/// slot as it was.
+/// `open_path`, by a newer `compare_open` or `compare_close`. A file that cannot be read rejects with its error **and empties the
+/// slot**: the window shows the error in the place of B, so the image that was there is released (memory and cache protection)
+/// instead of staying behind unseen.
 #[tauri::command]
 async fn compare_open(
     path: String,
@@ -362,46 +364,73 @@ async fn compare_open(
 ) -> CommandResult<CompareDto> {
     let state = Arc::clone(state.inner());
     state.compares.register(epoch, request_id);
-    blocking(move || {
-        let overtaken = || state.compares.is_superseded(epoch, request_id);
-        if overtaken() {
-            return Err(superseded());
-        }
-        let loaded = state
-            .library
-            .load_cancellable(&PathBuf::from(path), false, &overtaken)?;
-        // Under the session lock, like the install of an image on screen: only the newest request fills the slot and only an
-        // image that is really in the slot is protected in the cache.
-        state
-            .session
-            .set_compare(Arc::clone(&loaded), || {
-                let wanted = !overtaken();
-                if wanted {
-                    state.library.mark_compare(&loaded);
-                }
-                wanted
-            })
-            .ok_or_else(superseded)?;
-        // The view of it (debayer, stretch) is made now, so the first `render_view_b` does not wait for it.
-        let shown = state.session.compare_snapshot().ok_or_else(superseded)?;
-        Ok(compare_dto(&shown))
-    })
-    .await
+    blocking(move || compare_open_in(&state, &PathBuf::from(path), epoch, request_id)).await
 }
 
-/// Ends the comparison: the second slot is emptied and the image is an ordinary cache entry again. An open that is still on its way
-/// is not installed afterwards.
+fn compare_open_in(
+    state: &AppState,
+    path: &std::path::Path,
+    epoch: u64,
+    request_id: u64,
+) -> CommandResult<CompareDto> {
+    let overtaken = || state.compares.is_superseded(epoch, request_id);
+    if overtaken() {
+        return Err(superseded());
+    }
+    let loaded = match state.library.load_cancellable(path, false, &overtaken) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            // The slot and its protection go, unless a newer request has taken over (it decides what the slot holds).
+            state.session.clear_compare_if(|| {
+                let wanted = !overtaken();
+                if wanted {
+                    state.library.clear_compare();
+                }
+                wanted
+            });
+            return Err(error.into());
+        }
+    };
+    // Under the session lock, like the install of an image on screen: only the newest request fills the slot and only an image that
+    // is really in the slot is protected in the cache.
+    state
+        .session
+        .set_compare(Arc::clone(&loaded), || {
+            let wanted = !overtaken();
+            if wanted {
+                state.library.mark_compare(&loaded);
+            }
+            wanted
+        })
+        .ok_or_else(superseded)?;
+    // The view of it (debayer, stretch) is made now, so the first `render_view_b` does not wait for it.
+    let shown = state.session.compare_snapshot().ok_or_else(superseded)?;
+    Ok(compare_dto(&shown))
+}
+
+/// Ends the comparison: the second slot is emptied and the image is an ordinary cache entry again. It counts as one request with
+/// `compare_open`: an open that is still on its way is not installed afterwards, and a close that a newer open has overtaken
+/// changes nothing. Slot and cache protection are released in one step under the session lock.
 #[tauri::command]
 async fn compare_close(epoch: u64, request_id: u64, state: Shared<'_>) -> CommandResult<()> {
     let state = Arc::clone(state.inner());
     state.compares.register(epoch, request_id);
     // Freeing a large image is not for the main thread.
     blocking(move || {
-        state.session.clear_compare();
-        state.library.clear_compare();
+        compare_close_in(&state, epoch, request_id);
         Ok(())
     })
     .await
+}
+
+fn compare_close_in(state: &AppState, epoch: u64, request_id: u64) {
+    state.session.clear_compare_if(|| {
+        let wanted = !state.compares.is_superseded(epoch, request_id);
+        if wanted {
+            state.library.clear_compare();
+        }
+        wanted
+    });
 }
 
 /// The visible part of the second image, like `render_view` for the image on screen: same request, same view state, but its own
@@ -412,17 +441,28 @@ async fn render_view_b(request: ViewRequestDto, state: Shared<'_>) -> CommandRes
     let (epoch, id) = (request.epoch, request.request_id);
     state.renders_b.register(epoch, id);
     let view = request.to_request();
-    blocking(move || {
-        if state.renders_b.is_superseded(epoch, id) {
-            return Err(superseded());
-        }
-        let shown = state
-            .session
-            .compare_snapshot()
-            .ok_or_else(no_second_image)?;
-        Ok(Response::new(shown.render(&view)?))
-    })
-    .await
+    blocking(move || Ok(Response::new(render_view_b_in(&state, &view, epoch, id)?))).await
+}
+
+fn render_view_b_in(
+    state: &AppState,
+    view: &show_core::ViewRequest,
+    epoch: u64,
+    id: u64,
+) -> CommandResult<Vec<u8>> {
+    if state.renders_b.is_superseded(epoch, id) {
+        return Err(superseded());
+    }
+    let shown = state
+        .session
+        .compare_snapshot()
+        .ok_or_else(no_second_image)?;
+    // Making the second image after a change of the view can take seconds on a large mosaic, and requests queue up behind it: the
+    // ones that were overtaken meanwhile do not draw a tile nobody wants.
+    if state.renders_b.is_superseded(epoch, id) {
+        return Err(superseded());
+    }
+    Ok(shown.render(view)?)
 }
 
 /// The values of the pixel of the second image at an image position, or `null` outside it.
@@ -615,4 +655,235 @@ pub fn run() {
         #[cfg(not(target_os = "macos"))]
         let _ = (handle, event);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// A temporary folder that is removed when it goes out of scope.
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(name: &str) -> Dir {
+            let dir = std::env::temp_dir().join(format!("show-app-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Dir(dir)
+        }
+
+        /// A `width` x 4 unsigned 16-bit FITS file (BZERO 32768) whose samples are all `value`; the width tells the files apart.
+        fn fits(&self, name: &str, width: usize, value: u16) -> PathBuf {
+            let mut bytes = Vec::new();
+            for card in [
+                "SIMPLE  =                    T".to_owned(),
+                "BITPIX  =                   16".to_owned(),
+                "NAXIS   =                    2".to_owned(),
+                format!("NAXIS1  = {width:>20}"),
+                "NAXIS2  =                    4".to_owned(),
+                "BZERO   =                32768".to_owned(),
+                "END".to_owned(),
+            ] {
+                bytes.extend(format!("{card:<80}").bytes());
+            }
+            bytes.resize(2880, b' ');
+            for _ in 0..width * 4 {
+                bytes.extend((i32::from(value) - 32768).to_be_bytes().iter().skip(2));
+            }
+            bytes.resize(bytes.len().div_ceil(2880) * 2880, 0);
+            let path = self.0.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const EPOCH: u64 = 1;
+
+    fn state() -> AppState {
+        AppState::new(None)
+    }
+
+    /// `compare_open` as the command runs it: registered first, then worked off.
+    fn open_b(state: &AppState, path: &Path, id: u64) -> CommandResult<CompareDto> {
+        state.compares.register(EPOCH, id);
+        compare_open_in(state, path, EPOCH, id)
+    }
+
+    fn close_b(state: &AppState, id: u64) {
+        state.compares.register(EPOCH, id);
+        compare_close_in(state, EPOCH, id);
+    }
+
+    fn view() -> show_core::ViewRequest {
+        ViewRequestDto {
+            epoch: EPOCH,
+            request_id: 1,
+            x0: 0.0,
+            y0: 0.0,
+            scale: 1.0,
+            out_w: 4,
+            out_h: 4,
+        }
+        .to_request()
+    }
+
+    fn message(result: CommandResult<impl Sized>) -> String {
+        match result {
+            Ok(_) => String::new(),
+            Err(error) => error.0,
+        }
+    }
+
+    #[test]
+    fn a_close_that_a_newer_open_has_overtaken_leaves_the_second_image_alone() {
+        let dir = Dir::new("close-overtaken");
+        let a = dir.fits("a.fits", 8, 1000);
+        let b = dir.fits("b.fits", 9, 2000);
+        let state = state();
+        state.library.open(&a).unwrap();
+        // The open (id 5) is installed before the close (id 4) gets to run: quick C, C, C.
+        state.compares.register(EPOCH, 4);
+        open_b(&state, &b, 5).unwrap();
+        compare_close_in(&state, EPOCH, 4);
+        assert!(
+            state.session.compare_snapshot().is_some(),
+            "the old close emptied the new slot"
+        );
+        assert!(
+            render_view_b_in(&state, &view(), EPOCH, 1).is_ok(),
+            "the window would show a blank pane"
+        );
+    }
+
+    #[test]
+    fn a_close_empties_the_slot_and_ends_the_protection_in_the_cache() {
+        let dir = Dir::new("close");
+        let files: Vec<_> = (0..6)
+            .map(|i| dir.fits(&format!("f{i}.fits"), 8 + i, 1000))
+            .collect();
+        let state = state();
+        state.library.open(&files[0]).unwrap();
+        open_b(&state, &files[5], 1).unwrap();
+        close_b(&state, 2);
+        assert!(state.session.compare_snapshot().is_none());
+        // Browsing on pushes the image out now that nothing protects it.
+        for file in &files[1..4] {
+            state.library.open(file).unwrap();
+            assert!(
+                state
+                    .library
+                    .wait_prefetch_idle(std::time::Duration::from_secs(20))
+            );
+        }
+        assert!(!state.library.is_cached(&files[5]));
+    }
+
+    #[test]
+    fn an_open_that_a_close_overtook_is_not_installed() {
+        let dir = Dir::new("open-overtaken");
+        let a = dir.fits("a.fits", 8, 1000);
+        let b = dir.fits("b.fits", 9, 2000);
+        let state = state();
+        state.library.open(&a).unwrap();
+        state.compares.register(EPOCH, 1);
+        close_b(&state, 2);
+        assert_eq!(message(compare_open_in(&state, &b, EPOCH, 1)), SUPERSEDED);
+        assert!(state.session.compare_snapshot().is_none());
+    }
+
+    #[test]
+    fn a_second_image_that_cannot_be_read_releases_the_one_that_was_there() {
+        let dir = Dir::new("open-fails");
+        let files: Vec<_> = (0..6)
+            .map(|i| dir.fits(&format!("f{i}.fits"), 8 + i, 1000))
+            .collect();
+        let state = state();
+        state.library.open(&files[0]).unwrap();
+        open_b(&state, &files[5], 1).unwrap();
+        let broken = dir.0.join("broken.fits");
+        std::fs::write(
+            &broken,
+            b"SIMPLE  =                    T this is not a fits file",
+        )
+        .unwrap();
+        let error = message(open_b(&state, &broken, 2));
+        assert!(!error.is_empty() && error != SUPERSEDED, "{error}");
+        assert!(
+            state.session.compare_snapshot().is_none(),
+            "the old image stays behind unseen"
+        );
+        assert_eq!(
+            message(render_view_b_in(&state, &view(), EPOCH, 1)),
+            "There is no second image to compare with."
+        );
+        for file in &files[1..4] {
+            state.library.open(file).unwrap();
+            assert!(
+                state
+                    .library
+                    .wait_prefetch_idle(std::time::Duration::from_secs(20))
+            );
+        }
+        assert!(
+            !state.library.is_cached(&files[5]),
+            "the old image is still protected in the cache"
+        );
+    }
+
+    #[test]
+    fn a_failed_open_that_was_overtaken_leaves_the_slot_to_the_newer_request() {
+        let dir = Dir::new("open-fails-overtaken");
+        let a = dir.fits("a.fits", 8, 1000);
+        let b = dir.fits("b.fits", 9, 2000);
+        let state = state();
+        state.library.open(&a).unwrap();
+        open_b(&state, &b, 1).unwrap();
+        // A newer request exists already when the old one fails: it is superseded, and the slot is not touched.
+        state.compares.register(EPOCH, 3);
+        let missing = dir.0.join("missing.fits");
+        assert_eq!(
+            message(compare_open_in(&state, &missing, EPOCH, 2)),
+            SUPERSEDED
+        );
+        assert!(state.session.compare_snapshot().is_some());
+    }
+
+    #[test]
+    fn drawing_the_second_image_after_a_view_change_does_not_decode_it_again() {
+        let dir = Dir::new("view-change");
+        let a = dir.fits("a.fits", 8, 1000);
+        let b = dir.fits("b.fits", 9, 2000);
+        let state = state();
+        state.library.open(&a).unwrap();
+        open_b(&state, &b, 1).unwrap();
+        let decodes = state.library.decode_count();
+        state.session.open(&a).unwrap();
+        state.session.set_auto(false).unwrap();
+        let tile = render_view_b_in(&state, &view(), EPOCH, 1).unwrap();
+        assert_eq!(tile.len(), 4 * 4 * 4);
+        assert_eq!(state.library.decode_count(), decodes);
+    }
+
+    #[test]
+    fn a_draw_of_the_second_image_that_was_overtaken_gives_up() {
+        let dir = Dir::new("draw-overtaken");
+        let a = dir.fits("a.fits", 8, 1000);
+        let b = dir.fits("b.fits", 9, 2000);
+        let state = state();
+        state.library.open(&a).unwrap();
+        open_b(&state, &b, 1).unwrap();
+        state.renders_b.register(EPOCH, 7);
+        assert_eq!(
+            message(render_view_b_in(&state, &view(), EPOCH, 6)),
+            SUPERSEDED
+        );
+        assert!(render_view_b_in(&state, &view(), EPOCH, 7).is_ok());
+    }
 }

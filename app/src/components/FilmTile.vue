@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { extensionOf, middleTruncate } from "../logic/filmstrip";
+import { clickAction, extensionOf, isCompareKey, middleTruncate } from "../logic/filmstrip";
+import { isMac } from "../logic/platform";
 import type { ThumbEntry } from "../state";
 
 // One tile of the filmstrip: the thumbnail fitted into 72 x 72, or a placeholder with the file extension until it is made, or an error
@@ -8,12 +9,29 @@ import type { ThumbEntry } from "../state";
 
 // While two images are compared, the tiles of both carry their letter; the second one has a frame in the text colour.
 const props = defineProps<{ name: string; current: boolean; second: boolean; badge: string | null; tabbable: boolean; thumb: ThumbEntry | undefined }>();
-const emit = defineEmits<{ open: []; compare: [] }>();
+const emit = defineEmits<{ open: []; compare: []; menu: [x: number, y: number, from: HTMLElement] }>();
 
-/** A click opens the file; Alt (Option) + click makes it the second image of a comparison. */
+/** A click opens the file; on the Mac Option+click makes it the second image of a comparison. */
 function onClick(event: MouseEvent): void {
-  if (event.altKey) emit("compare");
+  if (clickAction(event, isMac) === "compare") emit("compare");
   else emit("open");
+}
+
+/** Shift+Enter on a focused tile makes it the second image; plain Enter is the click that opens it. */
+function onKeydown(event: KeyboardEvent): void {
+  if (!isCompareKey(event)) return;
+  event.preventDefault();
+  emit("compare");
+}
+
+/** The menu of the tile (right click, the menu key, Shift+F10): "Compare with this". */
+function onContextmenu(event: MouseEvent): void {
+  event.preventDefault();
+  const el = event.currentTarget as HTMLElement;
+  // From the keyboard the event has no pointer position: the menu opens at the tile.
+  const rect = el.getBoundingClientRect();
+  const keyboard = event.clientX === 0 && event.clientY === 0;
+  emit("menu", keyboard ? rect.left : event.clientX, keyboard ? rect.top : event.clientY, el);
 }
 
 /** About as many characters as fit under a tile in --fs-xs. */
@@ -49,8 +67,10 @@ watch(() => props.thumb, draw, { flush: "post" });
     :tabindex="tabbable ? 0 : -1"
     :aria-current="current ? 'true' : undefined"
     :aria-label="label"
-    :title="`${name} (Alt+click: compare with this)`"
+    :title="name"
     @click="onClick"
+    @keydown="onKeydown"
+    @contextmenu="onContextmenu"
   >
     <span class="frame" :class="{ failed, placeholder: thumb?.state !== 'ready' }">
       <span v-if="badge" class="badge mono" aria-hidden="true">{{ badge }}</span>

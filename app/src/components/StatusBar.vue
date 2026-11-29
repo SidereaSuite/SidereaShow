@@ -4,6 +4,8 @@ import { formatBits, formatColour, formatPixelValue, formatPosition, formatSize,
 import { state } from "../state";
 
 const hover = computed(() => state.hover);
+/** A problem while drawing: the one of A, or the one of B. */
+const problem = computed(() => state.drawError ?? state.compare.drawError);
 /** The image the left part of the bar is about: with a comparison the one under the pointer (the visible one while blinking), else A. */
 const slot = computed(() => (state.compare.on ? (hover.value?.slot ?? (state.compare.layout === "blink" ? state.compare.shows : "a")) : "a"));
 const image = computed(() => (slot.value === "b" && state.compare.b ? state.compare.b.image : (state.doc?.image ?? null)));
@@ -19,7 +21,7 @@ const image = computed(() => (slot.value === "b" && state.compare.b ? state.comp
       <span v-if="hover" class="item pos">{{ formatPosition(hover.x, hover.y) }}</span>
       <span v-if="hover?.value" class="item">{{ formatPixelValue(hover.value, image.floatingPoint) }}</span>
       <span class="grow"></span>
-      <span v-if="state.drawError" class="problem" :title="state.drawError">{{ state.drawError }}</span>
+      <span v-if="problem" class="problem" :title="problem">{{ problem }}</span>
       <span>{{ formatZoom(state.view.scale) }}</span>
     </template>
     <span v-else class="idle">No image</span>

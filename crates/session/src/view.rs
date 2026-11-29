@@ -580,19 +580,36 @@ impl Session {
         }
         inner.compare_ids += 1;
         let id = inner.compare_ids;
-        inner.compare = Some(Compare {
+        let replaced = inner.compare.replace(Compare {
             loaded,
             id,
             shown: None,
         });
+        drop(inner);
+        // The image that was there is freed outside the lock: it may be the last reference to a large debayered frame.
+        drop(replaced);
         Some(id)
     }
 
     /// Empties the second slot.
     pub fn clear_compare(&self) {
-        let taken = self.lock().compare.take();
+        self.clear_compare_if(|| true);
+    }
+
+    /// Empties the second slot if `commit`, which runs under the lock like the one of [`Session::set_compare`], says so; false
+    /// when it refuses (a newer request took over). The slot is emptied and `commit` decided in one step, so a close that was
+    /// overtaken cannot empty the slot a newer open has just filled.
+    pub fn clear_compare_if(&self, commit: impl FnOnce() -> bool) -> bool {
+        let taken = {
+            let mut inner = self.lock();
+            if !commit() {
+                return false;
+            }
+            inner.compare.take()
+        };
         // Freed here, outside the lock.
         drop(taken);
+        true
     }
 
     /// The second image seen through the view state of the session, for use outside the lock; `None` when the slot is empty. The
@@ -806,6 +823,20 @@ mod tests {
             (first.join().unwrap(), second.join().unwrap())
         });
         assert!(Arc::ptr_eq(&one, &two));
+    }
+
+    #[test]
+    fn a_clear_that_is_refused_leaves_the_second_image_and_one_that_is_not_empties_it() {
+        let dir = TempDir::new();
+        let session = Session::new();
+        session.open(&ramp_file(&dir, "a.fits", 1000)).unwrap();
+        session
+            .set_compare(open(&ramp_file(&dir, "b.fits", 2000)), || true)
+            .unwrap();
+        assert!(!session.clear_compare_if(|| false));
+        assert!(session.compare_snapshot().is_some());
+        assert!(session.clear_compare_if(|| true));
+        assert!(session.compare_snapshot().is_none());
     }
 
     #[test]

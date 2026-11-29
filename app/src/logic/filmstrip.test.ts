@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GAP, PAD, PITCH, TILE, extensionOf, tabStop, farthest, isCurrentGeneration, middleTruncate, missing, scrollToShow, stepTarget, tileLeft, trackWidth, visibleRange } from "./filmstrip";
+import { GAP, PAD, clickAction, isCompareKey, PITCH, TILE, extensionOf, tabStop, farthest, isCurrentGeneration, middleTruncate, missing, scrollToShow, stepTarget, tileLeft, trackWidth, visibleRange } from "./filmstrip";
 
 describe("stepTarget", () => {
   it("goes to the neighbour and does not wrap around at the ends", () => {
@@ -135,5 +135,27 @@ describe("tabStop", () => {
     expect(tabStop(2, 8, 20)).toBe(8);
     expect(tabStop(40, 8, 20)).toBe(8);
     expect(tabStop(20, 8, 20)).toBe(8);
+  });
+});
+
+describe("the gestures that choose the second image of a comparison", () => {
+  it("makes Option+click on the Mac the second image, and every other click an open", () => {
+    expect(clickAction({ altKey: true }, true)).toBe("compare");
+    expect(clickAction({ altKey: false }, true)).toBe("open");
+  });
+
+  it("leaves Alt+click to the window manager on Windows and Linux: it opens like a click", () => {
+    expect(clickAction({ altKey: true }, false)).toBe("open");
+    expect(clickAction({ altKey: false }, false)).toBe("open");
+  });
+
+  it("takes Shift+Enter on a focused tile and no other Enter", () => {
+    const enter = { key: "Enter", shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };
+    expect(isCompareKey({ ...enter, shiftKey: true })).toBe(true);
+    expect(isCompareKey(enter)).toBe(false);
+    expect(isCompareKey({ ...enter, shiftKey: true, ctrlKey: true })).toBe(false);
+    expect(isCompareKey({ ...enter, shiftKey: true, altKey: true })).toBe(false);
+    expect(isCompareKey({ ...enter, shiftKey: true, metaKey: true })).toBe(false);
+    expect(isCompareKey({ key: " ", shiftKey: true, altKey: false, ctrlKey: false, metaKey: false })).toBe(false);
   });
 });

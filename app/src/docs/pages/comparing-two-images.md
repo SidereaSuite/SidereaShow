@@ -11,9 +11,9 @@ Look at two images against each other: before and after, two nights, focus, trac
 
 Press **C**, click **Compare** in the toolbar, or on a Mac choose **View > Compare**. Press **C** again, click **Exit** in the comparison bar, or press **Esc** to end it. The comparison needs a folder with at least two files; the status bar tells you when there is only one.
 
-The first image is the one you were looking at, called **A**. The second one, **B**, is the next file of the folder (the previous one if A is the last). To pick another one, hold **Alt** (**Option** on a Mac) and click a tile in the filmstrip. This also starts the comparison if it is off. The tiles of A and B carry their letters.
+The first image is the one you were looking at, called **A**. The second one, **B**, is the next file of the folder (the previous one if A is the last). To pick another one, focus a tile in the filmstrip (click it or use **Tab**) and press **Shift+Enter**, or right-click the tile (or press the **Menu** key or **Shift+F10**) and choose **Compare with this**. On a Mac you can also **Option+click** a tile. Each of these also starts the comparison if it is off. The tiles of A and B carry their letters.
 
-**←** and **→** page through the folder as before and change A only. B stays where it is until you pick another one.
+**←** and **→** page through the folder as before and change A only. B stays where it is until you pick another one, also when you open a file from another folder (the strip then has no tile for B).
 
 ## Side by side
 
@@ -39,4 +39,4 @@ Comparing works in the full-screen presentation too, side by side or blinking. T
 
 ## If the second image cannot be read
 
-The half of B shows the error for that file. A stays usable, and **Alt+click** on another tile picks a new second image.
+The half of B shows the error for that file. A stays usable, and picking another tile gives a new second image. The old one is released.

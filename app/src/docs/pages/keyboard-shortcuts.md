@@ -33,7 +33,9 @@ In the filmstrip:
 
 | Key | What it does |
 |---|---|
-| **Alt+click** (**Option+click** on a Mac) on a tile | Make that file the second image of a comparison |
+| **Shift+Enter** on a tile | Make that file the second image of a comparison (plain **Enter** opens it) |
+| **Menu** or **Shift+F10** on a tile | Open the tile menu with **Compare with this** (a right click does the same) |
+| **Option+click** on a tile (Mac only) | Make that file the second image |
 
 ## Moving through the window
 

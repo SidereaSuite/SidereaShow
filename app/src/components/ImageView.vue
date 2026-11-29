@@ -67,14 +67,17 @@ function createPane(slot: Slot): { canvas: Ref<HTMLCanvasElement | null>; tile: 
       }
       target.getContext("2d")?.putImageData(new ImageData(rgba, request.outW, request.outH), 0, 0);
       tile.value = { view, box: area, dpr };
-      state.drawError = null;
+      // Each pane clears and sets only its own problem.
+      if (slot === "a") state.drawError = null;
+      else state.compare.drawError = null;
       // Blinking waits for the second image to be on its canvas.
       if (slot === "b") markSecondDrawn(generation);
     } catch (error) {
       const message = api.errorText(error);
       if (message !== api.SUPERSEDED && latest.isCurrent(id)) {
         lastKey = "";
-        state.drawError = message;
+        if (slot === "a") state.drawError = message;
+        else state.compare.drawError = message;
       }
     }
   }
@@ -305,10 +308,11 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
         </svg>
         <p class="sentence">{{ state.compare.error.message }}</p>
         <p class="file mono">{{ state.compare.error.file }}</p>
-        <p class="hint">Alt+click another file in the filmstrip to compare with it.</p>
+        <p class="hint">Choose another file in the filmstrip (Shift+Enter) to compare with it.</p>
       </div>
       <div v-for="n in names" :key="n.slot" class="plate name" :class="`n${n.slot}`" :title="n.head + n.tail">
         <span class="letter mono">{{ n.slot.toUpperCase() }}</span>
+        <span class="dot" aria-hidden="true">·</span>
         <span class="head">{{ n.head }}</span><span class="tail">{{ n.tail }}</span>
         <span v-if="layout === 'blink' && state.compare.held" class="held">· held</span>
       </div>
@@ -550,6 +554,11 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
 .name .letter {
   flex: none;
   font-weight: 600;
+}
+.name .dot {
+  flex: none;
+  margin: 0 -2px;
+  color: var(--on-canvas-muted);
 }
 .name .head {
   min-width: 0;

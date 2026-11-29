@@ -27,6 +27,11 @@ function onKeydown(event: KeyboardEvent): void {
   if (overlayOpen()) return;
   if (event.defaultPrevented || event.isComposing || (takesTyping(event.target) && !passesTextField(event))) return;
   const command = commandForKey(event, isMac);
+  // A held Space must not reach the control that has the focus either (it would scroll a list or press a button in some engines).
+  if (command === "holdBlink" && event.repeat && blinkActive()) {
+    event.preventDefault();
+    return;
+  }
   if (!command || (event.repeat && !repeats(command))) return;
   // Esc is a key of the presentation and the comparison only: outside of them, it stays with whatever else may want it.
   if (command === "leavePresent" && !presentation.view.on && !state.compare.on) return;

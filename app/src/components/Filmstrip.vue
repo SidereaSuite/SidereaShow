@@ -95,6 +95,46 @@ function onWheel(event: WheelEvent): void {
 
 const position = computed(() => `${index.value + 1} / ${count.value}`);
 
+// ---- context menu of a tile: "Compare with this" ------------------------------------------------------------------------
+
+const menu = ref<{ x: number; y: number; index: number; from: HTMLElement } | null>(null);
+const menuBox = ref<HTMLElement | null>(null);
+
+function openMenu(i: number, x: number, y: number, from: HTMLElement): void {
+  menu.value = { x: Math.min(x, window.innerWidth - 192), y: Math.max(0, Math.min(y, window.innerHeight - 44)), index: i, from };
+  void nextTick(() => menuBox.value?.querySelector<HTMLElement>("button:not(:disabled)")?.focus());
+}
+
+function closeMenu(restoreFocus = false): void {
+  const from = menu.value?.from;
+  menu.value = null;
+  if (restoreFocus) from?.focus();
+}
+
+function chooseSecond(): void {
+  const target = menu.value?.index;
+  closeMenu(true);
+  if (target !== undefined) void setCompareImage(target);
+}
+
+const closeOutside = (event: Event): void => {
+  if (!menuBox.value?.contains(event.target as Node)) closeMenu();
+};
+const closeNow = (): void => closeMenu();
+function removeMenuListeners(): void {
+  window.removeEventListener("pointerdown", closeOutside, true);
+  window.removeEventListener("blur", closeNow);
+  window.removeEventListener("resize", closeNow);
+}
+watch(menu, (now, before) => {
+  if (now && !before) {
+    window.addEventListener("pointerdown", closeOutside, true);
+    window.addEventListener("blur", closeNow);
+    window.addEventListener("resize", closeNow);
+  } else if (!now && before) removeMenuListeners();
+});
+onBeforeUnmount(removeMenuListeners);
+
 /** The file that is the second image of the comparison, by its path (the folder may have been listed again since it was chosen). */
 const secondPath = computed(() => (state.compare.on ? (state.compare.b?.path ?? null) : null));
 const isSecond = (i: number): boolean => secondPath.value !== null && state.folder?.files[i]?.path === secondPath.value;
@@ -116,9 +156,14 @@ const badgeOf = (i: number): string | null => (!state.compare.on ? null : isSeco
             :thumb="state.thumbs[tile.i]"
             @open="openFolderFile(tile.i)"
             @compare="setCompareImage(tile.i)"
+            @menu="(x, y, from) => openMenu(tile.i, x, y, from)"
           />
         </li>
       </ul>
+    </div>
+    <!-- Esc closes the menu and stays with it: it must not also end the comparison. -->
+    <div v-if="menu" ref="menuBox" class="menu" role="menu" aria-label="File" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @keydown.esc.prevent.stop="closeMenu(true)" @keydown.tab="closeMenu()" @contextmenu.prevent>
+      <button role="menuitem" :disabled="menu.index === index" :title="menu.index === index ? 'This is the first image' : undefined" @click="chooseSecond">Compare with this</button>
     </div>
     <div class="side">
       <span class="count mono" aria-label="Position in the folder">{{ position }}</span>
@@ -166,6 +211,35 @@ const badgeOf = (i: number): string | null => (!state.compare.on ? null : isSeco
 .slot {
   position: absolute;
   top: 6px;
+}
+.menu {
+  position: fixed;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  padding: 4px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-l);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+.menu button {
+  height: var(--h-field);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.menu button:hover:not(:disabled),
+.menu button:focus-visible {
+  background: var(--accent-soft);
+}
+.menu button:disabled {
+  color: var(--off);
+  cursor: default;
 }
 .side {
   display: flex;

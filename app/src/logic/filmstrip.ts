@@ -89,3 +89,16 @@ export function farthest(held: readonly number[], centre: number, keep: number):
 
 /** The tile the Tab key reaches: the current one, or the first one that exists while the current one is scrolled out of the rendered range. */
 export const tabStop = (index: number, start: number, end: number): number => (index >= start && index < end ? index : start);
+
+/** What a gesture on a tile of the filmstrip does: open the file as the first image, or make it the second image of a comparison. */
+export type TileAction = "open" | "compare";
+
+/** A click opens; Option+click on the Mac makes the file the second image (Alt+click is a window gesture of some Linux desktops). */
+export function clickAction(event: { altKey: boolean }, mac: boolean): TileAction {
+  return mac && event.altKey ? "compare" : "open";
+}
+
+/** Whether a key press on a focused tile makes the file the second image: Shift+Enter (plain Enter opens it, as a click does). */
+export function isCompareKey(event: { key: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }): boolean {
+  return event.key === "Enter" && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+}

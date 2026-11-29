@@ -155,17 +155,18 @@ Die Ansicht (`set_auto_stretch`, `set_linked`, `set_channel_view`, `set_debayer`
   Platz (`Session::set_compare`, unter der Session-Sperre wie der Einsatz eines Bildes: nur die neueste Anfrage füllt den Platz) und merkt sie in der `Library` als
   Vergleichsbild (`Library::mark_compare`). Antwort: `CompareDto { path, fileName, image: ImageDto, imageId }` (Größe und Format des Bildes, wie es gezeigt wird; `imageId`
   zählt je Bild im Platz hoch). Es zählt zur Art „Vergleich“ (`compares` in `AppState`): eine neuere `compare_open` oder `compare_close` überholt eine ältere mit
-  `"superseded"`; eine Datei, die sich nicht lesen lässt, lehnt mit ihrem Fehlertext ab und lässt den Platz, wie er war. Der Ordner und die Position der `Library` ändern sich
+  `"superseded"`; eine Datei, die sich nicht lesen lässt, lehnt mit ihrem Fehlertext ab und **leert den Platz** (Bild, abgeleitete Ansicht und Schutz im Cache, unter derselben Sperre und nur, wenn keine neuere Anfrage übernommen hat): das Fenster zeigt den Fehler an der Stelle von B, das Backend hält nichts Unsichtbares fest. Der Ordner und die Position der `Library` ändern sich
   nicht, und auch das Vorabladen richtet sich weiter nach A.
-- `compare_close(epoch, requestId)` beendet den Vergleich: Platz leeren, Schutz im Cache aufheben (der Cache wird sofort auf seine Grenzen zurückgeschnitten). Ein
-  `compare_open`, der noch unterwegs ist, wird danach nicht mehr eingesetzt. Das Freigeben eines großen Bildes läuft in `spawn_blocking`.
+- `compare_close(epoch, requestId)` beendet den Vergleich: Platz leeren und Schutz im Cache aufheben (der Cache wird sofort auf seine Grenzen zurückgeschnitten), beides in einem
+  Schritt unter der Session-Sperre (`Session::clear_compare_if`) und nur, wenn keine neuere Anfrage der Art „Vergleich“ da ist: ein älteres Close, das ein neueres Open überholt hat
+  (schnelles C, C, C), ändert nichts. Ein `compare_open`, der noch unterwegs ist, wird danach nicht mehr eingesetzt. Das Freigeben eines großen Bildes läuft in `spawn_blocking`.
 - `render_view_b(request)` und `pixel_at_b(x, y)` sind `render_view` und `pixel_at` für B, mit denselben Formen. `render_view_b` hat einen eigenen Zähler (`renders_b`). Ist der
   Platz leer, lehnt `render_view_b` mit „There is no second image to compare with.“ ab, `pixel_at_b` antwortet `null`.
 
 **B sieht die Ansicht von A.** Der Platz hält nur das dekodierte Bild (`Loaded`). Was man davon sieht (`Shown`: Debayer, Auto-Stretch aus **den eigenen Statistiken von B**, Tabellen)
 entsteht beim ersten Zugriff (`Session::compare_snapshot`) für den Zustand dieses Augenblicks und wird gemerkt, solange sich der Zustand nicht ändert. Ändert A die Ansicht
 (Auto, Linked, Kanal, Debayer), ist B beim nächsten Zugriff neu abgeleitet (das debayerte Bild und die Tabellen werden dabei wiederverwendet, wo die Änderung sie nicht berührt), so
-dass die beiden nie auseinanderlaufen und keine Änderung zwei Dinge anstoßen muss. Ein Ableiten zugleich: ein Mutex (`compare_derive`) lässt eine gleichzeitige Anfrage
+dass die beiden nie auseinanderlaufen und keine Änderung zwei Dinge anstoßen muss. `render_view_b` prüft nach dem Ableiten noch einmal, ob es überholt wurde, damit angestaute Anfragen keine Kachel mehr zeichnen, die niemand will. Ein Ableiten zugleich: ein Mutex (`compare_derive`) lässt eine gleichzeitige Anfrage
 (Zeichnen und Pixelwert) warten, statt das Mosaik zweimal zu debayern. Die Wahl „Auto“ auf einem bereits gestreckten Bild gilt für B nur, wenn B auch gestreckt ist (wie beim
 Blättern); ein gewähltes Debayer-Muster gilt auch für B, wenn dessen Header keines hat.
 
@@ -173,9 +174,9 @@ Blättern); ein gewähltes Debayer-Muster gilt auch für B, wenn dessen Header k
 Schirm **nie verdrängt** (`Cache::set_compared`, geschützt unter dem Stempel, mit dem es geladen wurde) und ein Vorabladen schiebt es nicht hinaus: `Cache::fits_next_to` zählt
 es neben dem Bild auf dem Schirm mit, passt eine Nachbarin nicht daneben, wird sie nicht aufgenommen (bei drei Einträgen bleibt dann für A, B und einen Nachbarn Platz; der
 zweite Nachbar fällt weg, wie bisher bei zu wenig Platz). Wird B durch eine andere Datei ersetzt oder der Vergleich beendet, ist das Bild wieder ein gewöhnlicher Eintrag. Das
-debayerte Bild von B (`Shown`) zählt, wie das von A, **nicht** zum Cache-Budget, solange es gezeigt wird: bei einem 26-MP-Mosaik kommen während des Vergleichs etwa 420 MB dazu.
+debayerte Bild von B (`Shown`) zählt, wie das von A, **nicht** zum Cache-Budget, solange es gezeigt wird: bei einem 26-MP-Mosaik kommen während des Vergleichs etwa 420 MB dazu. Der ungünstige Fall sind zwei 60-MP-RGB-Float-Bilder: je rund 720 MB Samples plus Pyramide (etwa ein Drittel), zusammen knapp 1,9 GB im Cache (Budget 2 GiB, beide geschützt, ein Nachbar findet daneben keinen Platz); da die Bilder schon Farbe haben, kommt kein Debayer-Bild dazu. Bayer-Mosaike dieser Größe kosten je zusätzlich das Vierfache des Mosaiks außerhalb des Budgets.
 
-Tests: `crates/session/src/view.rs` (`the_second_slot_…`, `both_images_follow_the_same_view_state_…`, `two_callers_asking_…`), `crates/session/src/cache.rs`
+Tests der Commands (`app/src-tauri/src/lib.rs`, die Rümpfe stehen als `compare_open_in`, `compare_close_in`, `render_view_b_in` für `&AppState`): überholtes Close, überholtes Open, Fehler beim Öffnen gibt den Platz und den Schutz frei, ein überholter Fehler lässt den Platz der neueren Anfrage, kein erneutes Dekodieren beim Zeichnen nach einer Ansichtsänderung, überholtes Zeichnen. Tests: `crates/session/src/view.rs` (`the_second_slot_…`, `a_clear_that_is_refused_…`, `both_images_follow_the_same_view_state_…`, `two_callers_asking_…`), `crates/session/src/cache.rs`
 (`the_image_compared_with_…`, `a_prefetch_does_not_fit_when_the_compared_…`), `crates/session/src/library.rs` (`the_compared_image_…`, `marking_another_image_…`),
 `app/src-tauri/src/dto.rs` (`the_second_image_of_a_comparison_…`).
 

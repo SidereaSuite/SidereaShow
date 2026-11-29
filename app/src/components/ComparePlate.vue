@@ -26,7 +26,11 @@ watch(
     if (layout !== "blink") open.value = false;
   },
 );
-onBeforeUnmount(() => document.removeEventListener("pointerdown", onOutside, true));
+onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", onOutside, true);
+  // A plate that goes under the pointer never sees it leave: let go of the bar of the presentation.
+  presentation.hold(false);
+});
 
 function onInterval(event: Event): void {
   setBlinkInterval(Number((event.target as HTMLInputElement).value));

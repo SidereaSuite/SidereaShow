@@ -31,6 +31,7 @@ const api = vi.hoisted(() => ({
 vi.mock("./api", () => api);
 
 import { escapeTarget, paneSize, viewCentre } from "./logic/compare";
+import { BAR_MS } from "./logic/presentation";
 import { fitView } from "./logic/viewport";
 import { hoverAt, holdBlink, leaveCompare, markSecondDrawn, presentation, runCommand, setBlinkInterval, setCompareImage, setFullSize, state } from "./state";
 import type { DocumentDto } from "./types";
@@ -400,5 +401,39 @@ describe("holdBlink outside a blink", () => {
   it("is a no-op", () => {
     holdBlink();
     expect(state.compare.held).toBe(false);
+  });
+});
+
+describe("the bar of the presentation", () => {
+  it("is not held for good when the comparison ends under the pointer (Exit on the compare bar)", async () => {
+    vi.useFakeTimers();
+    runCommand("present");
+    await vi.advanceTimersByTimeAsync(0);
+    runCommand("toggleCompare");
+    await vi.advanceTimersByTimeAsync(0);
+    // The pointer rests on the compare bar, which holds the bar of the position.
+    presentation.hold(true);
+    await vi.advanceTimersByTimeAsync(BAR_MS * 3);
+    expect(presentation.view.bar).toBe(true);
+    // Exit: the compare bar is gone, no pointerleave will come.
+    leaveCompare();
+    await vi.advanceTimersByTimeAsync(BAR_MS + 1);
+    expect(presentation.view.bar).toBe(false);
+  });
+});
+
+describe("the problems of drawing", () => {
+  it("keeps a draw error of B apart from the one of A, and drops it with the comparison", async () => {
+    runCommand("toggleCompare");
+    await flush();
+    api.compareOpen.mockRejectedValueOnce(new Error("This FITS file is damaged."));
+    await setCompareImage(2);
+    expect(state.compare.b).toBeNull();
+    state.drawError = "A problem";
+    state.compare.drawError = "B problem";
+    leaveCompare();
+    expect(state.compare.drawError).toBeNull();
+    expect(state.drawError).toBe("A problem");
+    state.drawError = null;
   });
 });

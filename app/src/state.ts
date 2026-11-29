@@ -74,6 +74,8 @@ export interface CompareState {
   b: CompareDto | null;
   error: { message: string; file: string } | null;
   loading: boolean;
+  /** A problem while drawing B (the status bar shows it next to the one of A). */
+  drawError: string | null;
   shows: Slot;
   held: boolean;
   interval: number;
@@ -142,6 +144,7 @@ export const state = reactive({
     error: null,
     /** B is being opened. */
     loading: false,
+    drawError: null,
     /** Which image is visible while blinking. */
     shows: "a",
     /** The blinking is held (Space). */
@@ -727,16 +730,20 @@ export function leaveCompare(): void {
   c.b = null;
   c.error = null;
   c.loading = false;
+  c.drawError = null;
   c.shows = "a";
   c.held = false;
   const token = secondLoads.next();
   void api.compareClose(token).catch(() => undefined);
+  // The compare bar goes with the comparison, possibly under the pointer, which then never reports that it left: the bar of the
+  // presentation must not stay held for good.
+  presentation.hold(false);
   applyBox();
   syncBlink();
   refreshHover();
 }
 
-/** The file at `index` of the folder becomes the second image (Alt+click on a tile); it starts the comparison when there is none. */
+/** The file at `index` of the folder becomes the second image (Shift+Enter, the tile menu, Option+click on the Mac); it starts the comparison when there is none. */
 export async function setCompareImage(index: number): Promise<void> {
   const entry = state.folder?.files[index];
   if (!state.doc || !entry) return;

@@ -133,9 +133,13 @@ Ohne Vergleichsmodus ändert sich am Bildbereich nichts: kein zweiter Bereich, k
   (siehe unten) und startet den Vergleich dabei, wenn er noch aus ist. Ein Ordner mit nur einer Datei hat kein zweites Bild: dann bleibt
   der Vergleich aus und die Statusleiste nennt es als Hinweis.
 - **Das Bild A** ist das Bild, das ohnehin gezeigt wird (Panel, Header und Info-Zeile gehören ihm). **Das Bild B** kommt aus dem
-  Filmstreifen: **Alt/Option+Klick** auf eine Kachel setzt B (und startet den Vergleich, wenn er aus ist). Ohne Wahl ist B die nächste
-  Datei des Ordners, am Ende des Ordners die vorige. ←/→ blättert weiter nur A; B bleibt, bis eine andere Kachel gewählt wird. Die
-  Kachel von B trägt eine Marke „B“ und einen 2-px-Rahmen in `--text` (der Rahmen von A bleibt `--accent`).
+  Filmstreifen. Wege, B zu wählen: mit dem Fokus auf einer Kachel **Shift+Enter** (reiner Enter öffnet die Datei wie ein Klick); das
+  **Kontextmenü** der Kachel (Rechtsklick, Menütaste, Shift+F10) mit dem Eintrag **Compare with this** (für die Kachel von A
+  abgeschaltet); am Mac zusätzlich **Option+Klick**. Alt+Klick gibt es unter Windows und Linux nicht: dort belegen es Fenstermanager
+  (KDE, Xfce) für das Verschieben, und die Tastatur hätte sonst keinen Weg. Jeder Weg startet den Vergleich, wenn er aus ist. Ohne Wahl
+  ist B die nächste Datei des Ordners, am Ende des Ordners die vorige. ←/→ blättert weiter nur A; B bleibt, bis eine andere Kachel
+  gewählt wird, auch wenn A aus einem anderen Ordner geöffnet wird (B hat dann keine Kachel im neuen Streifen, die Marke „B“ fehlt;
+  Esc beendet den Vergleich). Die Kachel von B trägt eine Marke „B“ und einen 2-px-Rahmen in `--text` (der Rahmen von A bleibt `--accent`).
 - **Nebeneinander (Standard):** der Bildbereich teilt sich in zwei gleich große Flächen (je die Hälfte minus 0,5 px), dazwischen eine
   1-px-Linie `--line`. Jede Fläche hat oben links eine kleine Plakette (`--canvas-chrome`, `--r-l`, 4 × 8 px Innenabstand, `--on-canvas`) mit
   Buchstabe (`--font-mono`) und Dateiname („A · M31_L_0012.fits“, Mitte gekürzt); sie fängt keine Mauszeiger-Ereignisse ab.
@@ -161,7 +165,8 @@ Ohne Vergleichsmodus ändert sich am Bildbereich nichts: kein zweiter Bereich, k
 - **Präsentation:** der Vergleich funktioniert dort genauso (nebeneinander oder Blinken); die Statusleiste ist weg, also auch der
   Pixelwert. `B`, `C` und Leertaste gelten weiter.
 - **Fehler:** lässt sich B nicht lesen, steht in der Fläche von B derselbe Fehlerzustand wie sonst (Icon, ein Satz, Dateiname); A bleibt
-  bedienbar, und Alt+Klick auf eine andere Kachel setzt ein neues B.
+  bedienbar, und eine andere Kachel setzt ein neues B. Das vorige B ist dann weg (auch im Backend und im Cache), die Fläche zeigt keinen
+  Rest davon. Ein Zeichenfehler von B steht in der Statusleiste neben dem von A.
 - **Barrierefreiheit:** die Flächen sind je ein `img` mit Buchstabe, Dateiname und Größe; Blinken beginnt nie von selbst (nur auf
   `B` oder den Schalter); ein Wechsel meldet sich nicht per `aria-live` (das wäre bei 1 s ein Dauerrauschen).
 
