@@ -33,6 +33,7 @@ JSON-Felder sind **camelCase**. Spätere Tickets erweitern die Liste (Header, Hi
 | `get_histogram` | `kind: "input" \| "display"` | `HistogramDto` oder `null` ohne Bild |
 | `get_header` | – | `HeaderDto` oder `null` ohne Bild |
 | `export_suggestion` | `format: "png" \| "jpeg"` | `string` oder `null` ohne Bild: Pfad, mit dem der Speichern-Dialog beginnt |
+| `set_export_enabled` | `enabled: boolean` | – (schaltet die Export-Einträge des File-Menüs am Mac; sonst ohne Wirkung) |
 | `export_view` | **Binär** (siehe unten) | `string`: der geschriebene Pfad |
 | `copy_view` | **Binär** (siehe unten) | – |
 | `take_opened_files` | – | `string[]`: die Pfade, um die das System die App gebeten hat (Finder, Explorer, zweiter Start; `app/src-tauri/src/opening.rs`), ältester zuerst; danach ist die Warteschlange leer. Das Event `files-opened` (ohne Daten) meldet neue Pfade, siehe `docs/opening.md` |
@@ -222,10 +223,14 @@ Bytes RGBA (gerade, nicht vormultipliziert). Das Fenster baut ihn in `app/src/lo
 kaputter Körper, eine falsche Länge oder ein Bild über 16384 × 1024 ist ein Fehler, nie ein Panic. `quality` fehlt: 90.
 
 **Wohin geschrieben wird:** nur dorthin, wo die Person es im Speichern-Dialog gewählt hat (`path`). `export_suggestion` liefert nur den **Vorschlag**
-`<Name der Datei ohne Endung>-view.png|jpg` im ersten vorhandenen Ordner aus Bilder, Schreibtisch, Home, der **nicht** der Ordner der geöffneten Datei ist
+`<Name der Datei ohne Endung>-view.png|jpg` im ersten **vorhandenen** Ordner (`is_dir`) aus Bilder, Schreibtisch, Home, der **nicht** der Ordner der geöffneten Datei ist
 (sonst nur der Name). Die geöffnete Datei ist nie ein Ziel (`export_view` lehnt ab, auch bei anderer Schreibweise desselben Pfades). Fehlt dem Pfad die Endung
-des Formats, wird sie angehängt. Geschrieben wird unter einem temporären Namen im Zielordner und dann umbenannt; scheitert etwas, bleibt weder ein halbes Ziel noch
+des Formats, wird sie angehängt; gibt es die Datei mit der angehängten Endung schon, bricht der Export ab (der Dialog hat nur nach dem getippten Namen gefragt). Geschrieben wird unter einem temporären Namen im Zielordner und dann umbenannt; scheitert etwas, bleibt weder ein halbes Ziel noch
 die temporäre Datei zurück.
+
+**Vergleich:** Während eines Vergleichs (SIDSHOW-20) exportieren und kopieren beide Commands das **erste Bild** (das Bild der Session), auch wenn der Blink gerade das zweite zeigt.
+Das steht auf der Hilfeseite, im Export-Menü und in der Meldung beim Kopieren. **Fehler:** Schreibfehler (Platte voll) und Kodierfehler haben getrennte Sätze; ein Puffer, der nicht
+angelegt werden kann (`RenderError::OutOfMemory`), ist ein Fehlersatz statt eines Abbruchs.
 
 **Info-Zeile:** Das Fenster zeichnet das Plättchen (Text, Schrift, Farben der Tokens, Größe nach dem Bild: `overlayStyle`) auf ein kleines Canvas und schickt die
 Pixel als `overlay`; Rust mischt es mit Alpha in die linke untere Ecke (Rand = halbe Plättchenhöhe, `Frame::burn`). So funktioniert es bei jeder Bildgröße

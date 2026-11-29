@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { overlayOpen, runCommand, state } from "./state";
+import { overlayOpen, runCommand, showNotice, state } from "./state";
 
 afterEach(() => {
   state.helpOpen = false;
@@ -36,5 +36,18 @@ describe("the help and the About dialog over the window", () => {
     expect(state.infoLine).toBe(true);
     runCommand("about");
     expect(state.aboutOpen).toBe(true);
+  });
+});
+
+describe("the notice in the status bar", () => {
+  it("is a warning unless it reports progress or success", () => {
+    showNotice("The settings could not be saved");
+    expect(state.noticeNeutral).toBe(false);
+    showNotice("Saved M31-view.png", 5000, true);
+    expect(state.noticeNeutral).toBe(true);
+    // The next warning takes the colour back.
+    showNotice("Something went wrong");
+    expect(state.noticeNeutral).toBe(false);
+    state.notice = null;
   });
 });

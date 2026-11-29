@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseName, burnsInfoLine, exportMenuItems, fitText, maxTextWidth, overlayStyle, packRequest, type ExportMenuInput } from "./export";
+import { baseName, burnsInfoLine, exportMenuItems, exportNote, fitText, maxTextWidth, overlayStyle, packRequest, type ExportMenuInput } from "./export";
 
 const input = (patch: Partial<ExportMenuInput> = {}): ExportMenuInput => ({ hasImage: true, busy: false, infoText: "300 s · Gain 100", includeInfoLine: false, ...patch });
 const item = (id: string, patch?: Partial<ExportMenuInput>) => exportMenuItems(input(patch)).find((i) => i.id === id)!;
@@ -34,6 +34,13 @@ describe("exportMenuItems", () => {
     expect(without.enabled).toBe(false);
     expect(without.checked).toBe(false);
     expect(without.title).toMatch(/pin/i);
+  });
+});
+
+describe("exportNote", () => {
+  it("says that a comparison exports the first image, and says nothing otherwise", () => {
+    expect(exportNote(true)).toMatch(/first image/);
+    expect(exportNote(false)).toBeNull();
   });
 });
 

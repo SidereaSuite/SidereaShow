@@ -48,6 +48,16 @@ Von links: **Open** (Icon + Text), Dateiname (gekürzt in der Mitte, Tooltip mit
 **Auto** (Auto-Stretch, A), **Linked** (L, nur bei Farbbildern) und **Debayer** (D, nur bei Bayer-Daten), **Present** (Vollbild, F) und
 **Panel** (P). Umschalter sind `--raised`, aktiv `--accent-soft` mit `--accent-ink`-Icon. Höhe der Controls `--h-btn`.
 
+### Export (SIDSHOW-21)
+
+**Export** (Icon Pfeil nach oben + Text, `.btn`, links von **Present**; aktiv/offen `.on`, ohne Bild gesperrt) öffnet ein Menü im Stil des Kopier-Menüs der
+Header-Liste: `--raised`, `--line-strong`, `--r-l`, Einträge `--h-field` hoch, Hover und Fokus `--accent-soft`. Einträge: **Save as PNG…**, **Save as JPEG…**,
+**Copy to clipboard** (rechts das Kürzel in `--muted`, `--fs-xs`), Trennlinie, das Häkchen **Include info line** (Menüpunkt-Checkbox; gesperrt mit Tooltip, wenn nichts
+angeheftet ist; hält das Menü offen). Beim Vergleich steht unter den Einträgen in `--muted` der Hinweis „While comparing, the first image is exported.“ Pfeiltasten wählen,
+Esc und Tab schließen und geben den Fokus an den Knopf zurück. Der Knopf behält seine Beschriftung und Breite, solange exportiert wird (er ist dann gesperrt, `aria-busy`);
+Fortschritt und Ergebnis stehen als Hinweis in der Statusleiste, neutral in `--text`, Fehler in `--warning`. Am Mac stehen dieselben Befehle im File-Menü (ohne Bild
+gesperrt), Kopieren mit Cmd+Shift+C, sonst Strg+Shift+C. Die Info-Zeile im Bild des Exports ist dieselbe Plakette wie im Fenster, in der Größe des Bildes.
+
 ## Bildbereich
 
 - Hintergrund `--canvas`. Beim Öffnen Fit mit 16 px Rand, zentriert.

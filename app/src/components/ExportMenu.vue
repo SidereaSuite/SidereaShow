@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { currentInfoText, exportUi, runExport, setIncludeInfoLine } from "../exportView";
-import { exportMenuItems, type ExportMenuItem } from "../logic/export";
+import { exportMenuItems, exportNote, type ExportMenuItem } from "../logic/export";
 import { isMac } from "../logic/platform";
 import { state } from "../state";
 
@@ -17,6 +17,7 @@ const MENU_WIDTH = 216;
 const items = computed(() =>
   exportMenuItems({ hasImage: !!state.doc, busy: exportUi.busy, infoText: currentInfoText(), includeInfoLine: exportUi.includeInfoLine }),
 );
+const note = computed(() => exportNote(state.compare.on));
 const copyHint = computed(() => (isMac ? "⇧⌘C" : "Ctrl+Shift+C"));
 
 function toggle(): void {
@@ -54,7 +55,7 @@ function onKeydown(event: KeyboardEvent): void {
   else if (event.key === "ArrowUp") all[(index - 1 + all.length) % all.length]?.focus();
   else if (event.key === "Home") all[0]?.focus();
   else if (event.key === "End") all[all.length - 1]?.focus();
-  else if (event.key === "Tab") close();
+  else if (event.key === "Tab") close(true);
   else return;
   event.preventDefault();
   event.stopPropagation();
@@ -86,6 +87,7 @@ onBeforeUnmount(() => {
     :disabled="!state.doc || exportUi.busy"
     aria-haspopup="menu"
     :aria-expanded="open"
+    :aria-busy="exportUi.busy"
     :title="`Save the view as an image or copy it (${copyHint} copies)`"
     @click="toggle"
   >
@@ -93,7 +95,7 @@ onBeforeUnmount(() => {
       <path d="M8 10V2.5M5 5l3-3 3 3" />
       <path d="M2.5 9v3.7c0 .5.4.8.8.8h9.4c.4 0 .8-.3.8-.8V9" />
     </svg>
-    {{ exportUi.busy ? "Exporting…" : "Export" }}
+    Export
   </button>
   <div v-if="open" ref="box" class="menu" role="menu" aria-label="Export" :style="{ left: `${at.x}px`, top: `${at.y}px`, width: `${MENU_WIDTH}px` }" @keydown="onKeydown" @contextmenu.prevent>
     <template v-for="item in items" :key="item.id">
@@ -110,6 +112,7 @@ onBeforeUnmount(() => {
         <kbd v-if="item.id === 'copy'" class="mono">{{ copyHint }}</kbd>
       </button>
     </template>
+    <p v-if="note" class="note">{{ note }}</p>
   </div>
 </template>
 
@@ -154,6 +157,13 @@ kbd {
   margin-left: auto;
   color: var(--muted);
   font-size: var(--fs-xs);
+}
+.note {
+  margin: 4px 10px 2px;
+  max-width: 190px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  white-space: normal;
 }
 .rule {
   height: 1px;

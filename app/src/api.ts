@@ -51,6 +51,8 @@ export const setChannelView = (view: ChannelName): Promise<ViewStateDto> => invo
 export const setDebayer = (enabled: boolean, pattern?: PatternName): Promise<ViewStateDto> => invoke("set_debayer", { enabled, pattern: pattern ?? null });
 /** Where the save dialog of the export starts (never the folder of the open file), `null` without an image. */
 export const exportSuggestion = (format: "png" | "jpeg"): Promise<string | null> => invoke("export_suggestion", { format });
+/** Switches the export items of the Mac's File menu (nothing happens elsewhere). */
+export const setExportEnabled = (enabled: boolean): Promise<void> => invoke("set_export_enabled", { enabled });
 /** Writes the view to the file the user picked (`body` from `packRequest`); answers with the path written. */
 export const exportView = (body: Uint8Array<ArrayBuffer>): Promise<string> => invoke("export_view", body);
 /** Puts the view on the system clipboard (`body` from `packRequest`). */

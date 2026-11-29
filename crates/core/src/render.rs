@@ -65,6 +65,21 @@ pub enum RenderError {
     InvalidImage,
     #[error("There is no stretch table for every channel of the image.")]
     MissingLut,
+    #[error("There is not enough memory to draw the image.")]
+    OutOfMemory,
+}
+
+/// A zeroed buffer of `len` bytes.
+///
+/// An allocation that fails is an error the window shows, not an abort of the app (the export asks for a buffer of the size of the
+/// image, up to 256 MB).
+fn zeroed(len: usize) -> Result<Vec<u8>, RenderError> {
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(len)
+        .map_err(|_| RenderError::OutOfMemory)?;
+    buffer.resize(len, 0);
+    Ok(buffer)
 }
 
 /// One coarser level: width and height rounded up, planes of box means.
@@ -438,7 +453,7 @@ pub fn render_rgba_with(
     };
     let norm = &pyramid.norm;
 
-    let mut out = vec![0_u8; out_w * out_h * 4];
+    let mut out = zeroed(out_w * out_h * 4)?;
     out.par_chunks_mut(out_w * 4)
         .zip(ys.taps.par_iter())
         .for_each(|(row, &ty)| {
@@ -500,6 +515,12 @@ pub fn pixel_at_with(image: &Image, norm: &Normaliser, x: f64, y: f64) -> Option
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_buffer_that_cannot_be_allocated_is_an_error_not_an_abort() {
+        assert_eq!(super::zeroed(usize::MAX / 2), Err(RenderError::OutOfMemory));
+        assert_eq!(super::zeroed(16).unwrap(), vec![0_u8; 16]);
+    }
+
     use super::*;
     use crate::image::{RawScale, SampleKind};
 

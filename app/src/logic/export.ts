@@ -50,6 +50,11 @@ export function exportMenuItems(input: ExportMenuInput): ExportMenuItem[] {
   ];
 }
 
+/** The line under the menu items while two images are compared: what is exported, in words. */
+export function exportNote(comparing: boolean): string | null {
+  return comparing ? "While comparing, the first image is exported." : null;
+}
+
 export interface ExportHeader {
   path?: string;
   format?: ExportFormat;

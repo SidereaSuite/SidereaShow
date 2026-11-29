@@ -8,6 +8,7 @@ import ImageView from "./components/ImageView.vue";
 import SidePanel from "./components/SidePanel.vue";
 import StatusBar from "./components/StatusBar.vue";
 import Toolbar from "./components/Toolbar.vue";
+import { watchExportMenu } from "./exportView";
 import { parseMenuId, repeats } from "./logic/commands";
 import { commandForKey, passesTextField } from "./logic/keys";
 import { isMac } from "./logic/platform";
@@ -57,6 +58,7 @@ let unlisten: UnlistenFn | undefined;
 let unlistenThumbnails: UnlistenFn | undefined;
 let unlistenFullscreen: UnlistenFn | undefined;
 onMounted(async () => {
+  watchExportMenu();
   window.addEventListener("keydown", onKeydown);
   window.addEventListener("keyup", onKeyup);
   try {

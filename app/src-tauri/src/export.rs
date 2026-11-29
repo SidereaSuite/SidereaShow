@@ -167,6 +167,22 @@ pub fn render_frame(shown: &Shown) -> Result<Frame, String> {
     })
 }
 
+/// Why the encoder gave up: the target could not take the bytes, or the picture could not be encoded.
+#[derive(Debug)]
+pub enum EncodeError {
+    Write(String),
+    Encode(String),
+}
+
+impl std::fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EncodeError::Write(e) => write!(f, "The image could not be written: {e}"),
+            EncodeError::Encode(e) => write!(f, "The image could not be encoded: {e}"),
+        }
+    }
+}
+
 impl Frame {
     /// Blends the info line picture into the bottom left corner, a margin of half its height from the edges. A picture larger than the
     /// image is cut at the edges.
@@ -208,10 +224,14 @@ impl Frame {
     }
 
     /// Encodes the frame (taking it, see `into_rgb`) as `format` into `out`.
-    pub fn encode(self, format: Format, quality: u8, out: impl Write) -> Result<(), String> {
+    pub fn encode(self, format: Format, quality: u8, out: impl Write) -> Result<(), EncodeError> {
         let (width, height) = (self.width, self.height);
         let rgb = self.into_rgb();
-        let failed = |e: image::ImageError| format!("The image could not be encoded: {e}");
+        let failed = |e: image::ImageError| match e {
+            // The encoder writes as it goes, so a full disk surfaces here; it is no fault of the picture.
+            image::ImageError::IoError(e) => EncodeError::Write(e.to_string()),
+            other => EncodeError::Encode(other.to_string()),
+        };
         match format {
             Format::Png => {
                 PngEncoder::new_with_quality(out, CompressionType::Fast, FilterType::Adaptive)
@@ -249,12 +269,14 @@ fn stem_of(image_path: &Path) -> String {
     stem
 }
 
-/// The first of `candidates` that is not the folder of the image, or `None`. A save dialog that opens in the folder of the opened
+/// The first of `candidates` that exists and is not the folder of the image, or `None`. A save dialog that opens in the folder of the opened
 /// file would invite the user to write there; the folder stays reachable, only the default is somewhere else.
 pub fn default_folder(candidates: &[PathBuf], image_path: &Path) -> Option<PathBuf> {
     let image_folder = image_path.parent().map(canonical_or_same);
     candidates
         .iter()
+        // A folder the system names but the disk lacks (a home without Pictures) would send the dialog nowhere useful.
+        .filter(|c| c.is_dir())
         .find(|c| image_folder.as_ref() != Some(&canonical_or_same(c)))
         .cloned()
 }
@@ -311,7 +333,12 @@ pub fn write_frame(
     let written = (|| -> Result<(), String> {
         let file = File::create(&temporary).map_err(|e| write_error(target, &e))?;
         let mut out = BufWriter::new(file);
-        frame.encode(format, quality, &mut out)?;
+        frame
+            .encode(format, quality, &mut out)
+            .map_err(|e| match e {
+                EncodeError::Write(e) => format!("{} could not be written: {e}", target.display()),
+                other => other.to_string(),
+            })?;
         out.flush().map_err(|e| write_error(target, &e))?;
         out.into_inner()
             .map_err(|e| write_error(target, e.error()))?
@@ -336,7 +363,16 @@ pub fn export_to_file(shown: &Shown, request: &ExportRequest) -> Result<PathBuf,
         .path
         .clone()
         .ok_or_else(|| "The export has no target file.".to_owned())?;
-    let path = with_extension(path, request.format);
+    let with_ending = with_extension(path.clone(), request.format);
+    // The dialog confirmed the name the user typed. An ending added here makes another file, which the dialog never asked about.
+    if with_ending != path && with_ending.exists() {
+        return Err(format!(
+            "{} already exists. Type a name that ends in .{} to replace it, or pick another name.",
+            with_ending.display(),
+            request.format.extension()
+        ));
+    }
+    let path = with_ending;
     let mut frame = render_frame(shown)?;
     if let Some(overlay) = &request.overlay {
         frame.burn(overlay);
@@ -783,6 +819,78 @@ mod tests {
             rgba: [255, 255, 255, 255].repeat(1200),
         });
         assert_eq!(frame.rgba.len(), 48);
-        assert!(frame.rgba.iter().step_by(4).any(|&v| v == 255));
+        // The margin is kept at most up to the last column, so the cut picture covers that column in every row and nothing else.
+        let white: Vec<(usize, usize)> = (0..3)
+            .flat_map(|y| (0..4).map(move |x| (x, y)))
+            .filter(|&(x, y)| frame.rgba[(y * 4 + x) * 4] == 255)
+            .collect();
+        assert_eq!(white, vec![(3, 0), (3, 1), (3, 2)]);
+    }
+
+    #[test]
+    fn a_folder_that_does_not_exist_is_no_default() {
+        let folder = Folder::new("missing");
+        let desktop = folder.0.join("Desktop");
+        fs::create_dir_all(&desktop).unwrap();
+        // Pictures is not there (a Linux home without one): the dialog must not be sent to it.
+        let candidates = vec![folder.0.join("Pictures"), desktop.clone()];
+        let image = folder.0.join("Lights").join("M31.fits");
+        assert_eq!(
+            suggested_path(&image, Format::Png, &candidates),
+            desktop.join("M31-view.png")
+        );
+        assert_eq!(
+            suggested_path(&image, Format::Png, &candidates[..1]),
+            PathBuf::from("M31-view.png")
+        );
+    }
+
+    #[test]
+    fn an_extension_added_after_the_dialog_does_not_replace_a_file_it_never_asked_about() {
+        let folder = Folder::new("extension");
+        let (session, _) = shown_ramp(&folder, false);
+        let shown = session.snapshot().unwrap();
+        let existing = folder.0.join("foo.png");
+        fs::write(&existing, b"precious").unwrap();
+        // The user typed "foo"; the dialog confirmed nothing about foo.png.
+        let request = ExportRequest {
+            path: Some(folder.0.join("foo")),
+            format: Format::Png,
+            quality: 90,
+            overlay: None,
+        };
+        let error = export_to_file(&shown, &request).unwrap_err();
+        assert!(error.contains("already exists"), "{error}");
+        assert_eq!(fs::read(&existing).unwrap(), b"precious");
+        // A free name gets its extension.
+        let request = ExportRequest {
+            path: Some(folder.0.join("bar")),
+            ..request
+        };
+        assert_eq!(
+            export_to_file(&shown, &request).unwrap(),
+            folder.0.join("bar.png")
+        );
+    }
+
+    #[test]
+    fn a_write_error_is_not_reported_as_an_encode_error() {
+        struct Full;
+        impl Write for Full {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("No space left on device"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let frame = Frame {
+            width: 2,
+            height: 2,
+            rgba: [1, 2, 3, 255].repeat(4),
+        };
+        let message = frame.encode(Format::Png, 90, Full).unwrap_err().to_string();
+        assert!(message.contains("could not be written"), "{message}");
+        assert!(message.contains("No space left"), "{message}");
     }
 }

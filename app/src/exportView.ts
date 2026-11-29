@@ -2,7 +2,7 @@
 // full resolution with the view state on screen (src-tauri/src/export.rs); this module asks where to save, draws the info line plate
 // and reports the result in the status bar.
 
-import { reactive } from "vue";
+import { reactive, watch } from "vue";
 import { save } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { baseName, burnsInfoLine, FORMAT_EXTENSIONS, FORMAT_LABEL, fitText, JPEG_QUALITY, maxTextWidth, overlayStyle, packRequest, type ExportAction, type ExportFormat, type Overlay } from "./logic/export";
@@ -98,7 +98,17 @@ async function saveAs(format: ExportFormat): Promise<void> {
 async function copyToClipboard(): Promise<void> {
   showNotice("Copying the view…", 120_000, true);
   await api.copyView(packRequest({}, infoOverlay() ?? undefined));
-  showNotice("Copied the view to the clipboard", 5000, true);
+  showNotice(state.compare.on ? "Copied the first image to the clipboard" : "Copied the view to the clipboard", 5000, true);
+}
+
+// The File menu of the Mac offers the export only with an image on screen. Elsewhere (a plain browser during UI work, Windows, Linux)
+// the command does nothing or is not there.
+export function watchExportMenu(): void {
+  watch(
+    () => !!state.doc,
+    (hasImage) => void api.setExportEnabled(hasImage).catch(() => undefined),
+    { immediate: true },
+  );
 }
 
 /** One entry of the Export menu, the File menu of the Mac or Ctrl+Shift+C. A failure shows in the status bar and leaves the window as it was. */

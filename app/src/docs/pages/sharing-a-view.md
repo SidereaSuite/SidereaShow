@@ -17,6 +17,10 @@ Click **Export** in the toolbar and choose **Save as PNGâ€¦** or **Save as JPEGâ
 - **PNG** keeps every pixel exactly; **JPEG** is smaller (quality 90) and fine for a message.
 - The dialog starts in your Pictures folder, or on the Desktop, and never in the folder of the open file. The name is the name of the file with `-view` added, for example `M31-view.png`. You can pick any folder, the folder of the image too: the dialog is what decides, and nothing is written without it.
 
+If you type a name without the ending, for example `M31`, the ending is added (`M31.png`). If that file already exists the export stops and says so, so nothing is replaced that the dialog did not ask about; type the full name with the ending to replace it.
+
+While you compare two images, the export is always of the **first image**, even when the blinking shows the second. The Export menu says so while the comparison is on. To export the other one, make it the first image first.
+
 The original file is never changed, and a file that is open is never replaced: if you pick its own name, the export stops with a message.
 
 ## Include the info line
@@ -29,4 +33,4 @@ Tick **Include info line** in the Export menu to write the pinned header values 
 
 ## Large images
 
-The picture is made in the background, and the status bar shows when it is done or what went wrong. An image of more than 64 million pixels is too large to export. A 60 megapixel colour image needs a few hundred megabytes of memory while the picture is made.
+The picture is made in the background, and the status bar shows when it is done or what went wrong. An image of more than 64 million pixels, or wider or taller than 32768 pixels, is too large to export. Saving a 60 megapixel colour image needs about 250 MB of memory on top of the image while the picture is made. Copying needs more: the system keeps its own copy of the picture on the clipboard (Windows and Linux also keep an encoded one), so expect several times that. This was not measured on a 60 megapixel file; close other large images first if memory is tight.

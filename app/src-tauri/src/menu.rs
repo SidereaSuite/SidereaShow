@@ -3,11 +3,20 @@
 //! without a menu bar; nothing here runs there.
 
 use tauri::menu::{Menu, MenuItem, SubmenuBuilder};
-use tauri::{App, Emitter};
+use tauri::{App, Emitter, Manager, Wry};
 
 /// Zoom In shows as Cmd+plus. The main-keyboard plus is a different key on every layout, so the menu names the plus of the number
 /// pad; the window takes the keys of the main keyboard itself (`app/src/logic/keys.ts`).
 const ZOOM_IN_ACCELERATOR: &str = "Cmd+NumpadAdd";
+
+/// The File menu items that need an image (export and copy); they are off until an image is on screen (`set_export_enabled`).
+pub struct ExportItems(Vec<MenuItem<Wry>>);
+
+impl ExportItems {
+    pub fn set_enabled(&self, enabled: bool) -> tauri::Result<()> {
+        self.0.iter().try_for_each(|item| item.set_enabled(enabled))
+    }
+}
 
 /// Builds the menu bar and forwards its clicks to the frontend. Called on macOS only.
 pub fn install(app: &App) -> tauri::Result<()> {
@@ -29,13 +38,19 @@ pub fn install(app: &App) -> tauri::Result<()> {
         .quit()
         .build()?;
 
+    let export_items = vec![
+        item("exportPng", "Export as PNG…", None)?,
+        item("exportJpeg", "Export as JPEG…", None)?,
+        item("copyView", "Copy View", Some("Cmd+Shift+C"))?,
+    ];
+    for export_item in &export_items {
+        export_item.set_enabled(false)?;
+    }
     let file_menu = SubmenuBuilder::new(handle, "File")
         .item(&item("open", "Open…", Some("Cmd+O"))?)
         .separator()
         // The view as a file or on the clipboard (SIDSHOW-21). Cmd+Shift+C is no editing shortcut, so a text field keeps its Cmd+C.
-        .item(&item("exportPng", "Export as PNG…", None)?)
-        .item(&item("exportJpeg", "Export as JPEG…", None)?)
-        .item(&item("copyView", "Copy View", Some("Cmd+Shift+C"))?)
+        .items(&[&export_items[0], &export_items[1], &export_items[2]])
         .separator()
         .close_window()
         .build()?;
@@ -104,6 +119,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         ],
     )?;
     app.set_menu(menu)?;
+    app.manage(ExportItems(export_items));
     // These two exist only in the macOS build of Tauri; the module still has to compile on Windows and Linux.
     #[cfg(target_os = "macos")]
     {

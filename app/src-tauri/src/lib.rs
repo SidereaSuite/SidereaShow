@@ -610,6 +610,17 @@ fn export_suggestion(
     ))
 }
 
+/// Switches the export items of the Mac's File menu on or off with the image on screen. Windows and Linux have no menu bar: nothing to do.
+#[tauri::command]
+fn set_export_enabled(enabled: bool, app: tauri::AppHandle) -> CommandResult<()> {
+    if let Some(items) = app.try_state::<menu::ExportItems>() {
+        items
+            .set_enabled(enabled)
+            .map_err(|e| CommandError(format!("The menu could not be updated: {e}")))?;
+    }
+    Ok(())
+}
+
 /// The body of an export command: the raw bytes `export::parse_body` reads.
 fn export_request(request: &tauri::ipc::Request<'_>) -> CommandResult<export::ExportRequest> {
     match request.body() {
@@ -730,6 +741,7 @@ pub fn run() {
             set_channel_view,
             set_debayer,
             export_suggestion,
+            set_export_enabled,
             export_view,
             copy_view,
             opening::take_opened_files,
