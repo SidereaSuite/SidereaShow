@@ -68,7 +68,8 @@ pub struct ImageInfo {
     /// Number of planes: 1 = mono, 3 = RGB, anything else is a cube whose planes are picked one by one.
     pub depth: usize,
     pub sample: SampleKind,
-    /// Compression algorithm of a tile-compressed image, `None` for plain data.
+    /// Compression of the pixel data, e.g. the tile algorithm `RICE_1` of a FITS image or the codec of an XISF
+    /// block with its shuffling flag (`zlib`, `lz4+sh`); `None` for plain data.
     pub compression: Option<String>,
 }
 

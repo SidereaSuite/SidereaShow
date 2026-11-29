@@ -416,9 +416,8 @@ pub(crate) fn read_image(doc: &Document, hdu: usize, plane: Option<usize>) -> Re
     })
 }
 
-/// Pattern relative to the displayed top-left pixel: header pattern, shifted by XBAYROFF/YBAYROFF, then by the
-/// row flip (the last file row becomes displayed row 0).
-fn bayer_pattern(cards: &[HeaderCard], height: usize, flip: bool) -> Option<BayerPattern> {
+/// Pattern of the first stored row: `BAYERPAT` shifted by `XBAYROFF`/`YBAYROFF`. The XISF reader uses this too.
+pub(crate) fn bayer_from_cards(cards: &[HeaderCard]) -> Option<BayerPattern> {
     let pattern = match get_text(cards, "BAYERPAT")?.to_ascii_uppercase().as_str() {
         "RGGB" => BayerPattern::Rggb,
         "BGGR" => BayerPattern::Bggr,
@@ -427,7 +426,13 @@ fn bayer_pattern(cards: &[HeaderCard], height: usize, flip: bool) -> Option<Baye
         _ => return None,
     };
     let offset = |key: &str| get_int(cards, key).unwrap_or(0).rem_euclid(2) as usize;
-    let at_file_origin = pattern.shift(offset("XBAYROFF"), offset("YBAYROFF"));
+    Some(pattern.shift(offset("XBAYROFF"), offset("YBAYROFF")))
+}
+
+/// Pattern relative to the displayed top-left pixel: header pattern, shifted by XBAYROFF/YBAYROFF, then by the
+/// row flip (the last file row becomes displayed row 0).
+fn bayer_pattern(cards: &[HeaderCard], height: usize, flip: bool) -> Option<BayerPattern> {
+    let at_file_origin = bayer_from_cards(cards)?;
     Some(if flip {
         at_file_origin.shift(0, height.saturating_sub(1))
     } else {

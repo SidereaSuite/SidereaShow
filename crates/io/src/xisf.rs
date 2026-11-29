@@ -7,7 +7,7 @@
 //! Every size taken from the XML is checked before memory is reserved: attachments against the file length, the
 //! uncompressed size against the image geometry, and a decompressor never produces more than the declared size.
 
-use crate::fits::parse_value;
+use crate::fits::{bayer_from_cards, parse_value};
 use crate::{
     BayerPattern, CardSource, Document, Error, Format, Hdu, HduKind, HeaderCard, Image, ImageInfo,
     RawScale, SampleKind, Value,
@@ -17,7 +17,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
 use rayon::prelude::*;
 use std::fs::File;
-use std::io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
 const SIGNATURE: &[u8; 8] = b"XISF0100";
@@ -29,8 +29,14 @@ const MAX_IMAGES: usize = 10_000;
 const MAX_DEPTH: usize = 128;
 /// LZ4 cannot expand a block by more than this factor; anything claiming more is corrupt.
 const LZ4_MAX_RATIO: u64 = 255;
-/// Deflate and zstd rarely exceed this ratio; it only bounds the up-front reservation, the output may grow beyond it.
-const RESERVE_RATIO: u64 = 1100;
+/// Deflate cannot expand a stream by more than about 1032 : 1.
+const ZLIB_MAX_RATIO: u64 = 1032;
+/// A zstd block of up to 128 KiB can be a 4-byte RLE block, so a stream cannot expand by more than 32768 : 1.
+const ZSTD_MAX_RATIO: u64 = 32768;
+/// Slack on the ratio checks for headers and checksums of tiny streams.
+const RATIO_SLACK: u64 = 1024;
+/// Most samples (width x height x channels) of one image; the decoded planes need 4 bytes per sample.
+const MAX_SAMPLES: usize = 1 << 30;
 
 const DISTRIBUTED: &str = "Distributed XISF files (separate header and data) are not supported.";
 
@@ -250,6 +256,8 @@ struct Pending {
     location: Location,
     /// Text of the element itself (inline data).
     text: String,
+    /// A `<ColorFilterArray>` element was seen (even one that is not a 2x2 Bayer pattern).
+    cfa_element: bool,
     /// The embedded `<Data>` child: encoding, compression override and text.
     data: Option<(Encoding, Option<Compression>, String)>,
 }
@@ -269,6 +277,8 @@ struct PendingProp {
 
 struct Parser {
     file_len: u64,
+    /// A root element has been opened; a second one is an error.
+    root_seen: bool,
     /// Index of the image whose inline/embedded text is kept (decoding); `None` while only opening.
     keep: Option<usize>,
     path: Vec<String>,
@@ -291,6 +301,7 @@ fn parse(xml: &str, file_len: u64, keep: Option<usize>) -> Result<Vec<Decl>, Err
     let mut reader = Reader::from_str(xml);
     let mut p = Parser {
         file_len,
+        root_seen: false,
         keep,
         path: Vec::new(),
         images: Vec::new(),
@@ -351,8 +362,11 @@ impl Parser {
                 "This is not an XISF header: the root element is <{name}>, not <xisf>."
             )));
         }
-        if self.path.is_empty() && !self.images.is_empty() {
-            return Err(xml_error("more than one root element"));
+        if self.path.is_empty() {
+            if self.root_seen {
+                return Err(xml_error("more than one root element"));
+            }
+            self.root_seen = true;
         }
         self.path.push(name.to_string());
         let path = &self.path;
@@ -371,6 +385,7 @@ impl Parser {
         } else if is_path(path, &["xisf", "Image", "ColorFilterArray"]) {
             if let Some(p) = &mut self.pending {
                 p.decl.cfa = cfa_of(&attrs);
+                p.cfa_element = true;
             }
         } else if is_path(path, &["xisf", "Image", "Data"]) {
             if let Some(p) = &mut self.pending
@@ -534,14 +549,18 @@ fn begin_image(a: &Attrs, number: usize, file_len: u64) -> Result<Pending, Error
         }
     };
 
-    let block_bytes = [width, height, channels, sample.size()]
+    let too_large = || {
+        Error::Malformed(format!(
+            "Image {number} is too large: its geometry exceeds what Siderea Show reads \
+             ({MAX_SAMPLES} samples) or multiplies beyond what a file can hold."
+        ))
+    };
+    let samples = [width, height, channels]
         .iter()
         .try_fold(1usize, |acc, &d| acc.checked_mul(d))
-        .ok_or_else(|| {
-            Error::Malformed(format!(
-                "Image {number} declares an impossible size: its geometry multiplies beyond what a file can hold."
-            ))
-        })?;
+        .filter(|&n| n <= MAX_SAMPLES)
+        .ok_or_else(too_large)?;
+    let block_bytes = samples.checked_mul(sample.size()).ok_or_else(too_large)?;
 
     let location = a
         .get("location")
@@ -629,6 +648,7 @@ fn begin_image(a: &Attrs, number: usize, file_len: u64) -> Result<Pending, Error
         decl,
         location,
         text: String::new(),
+        cfa_element: false,
         data: None,
     })
 }
@@ -731,6 +751,7 @@ fn finish_image(p: Pending) -> Result<Decl, Error> {
         mut decl,
         location,
         text,
+        cfa_element,
         data,
     } = p;
     decl.source = match location {
@@ -759,6 +780,9 @@ fn finish_image(p: Pending) -> Result<Decl, Error> {
     // A colour image or a cube has no single mosaic.
     if decl.channels != 1 {
         decl.cfa = None;
+    } else if !cfa_element {
+        // Siril writes no <ColorFilterArray>, only the FITS keywords. XISF rows are top-down: no ROWORDER flip.
+        decl.cfa = bayer_from_cards(&decl.hdu.header);
     }
     Ok(decl)
 }
@@ -1016,11 +1040,36 @@ fn decode_error(e: io::Error) -> Error {
     }
 }
 
+/// Rejects a block that claims to decompress further than its codec can expand it.
+fn check_ratio(codec: Codec, compressed: u64, expected: u64) -> Result<(), Error> {
+    let ratio = match codec {
+        Codec::Zlib => ZLIB_MAX_RATIO,
+        Codec::Lz4 | Codec::Lz4Hc => LZ4_MAX_RATIO,
+        Codec::Zstd => ZSTD_MAX_RATIO,
+    };
+    if expected > compressed.saturating_mul(ratio).saturating_add(RATIO_SLACK) {
+        return Err(corrupt("the block cannot decompress to the declared size"));
+    }
+    Ok(())
+}
+
 /// Decompresses all subblocks (or the one block) of `c` from `reader`, then undoes the byte shuffling.
 fn decompress<R: Read>(c: &Compression, mut reader: R, compressed: u64) -> Result<Vec<u8>, Error> {
     let total = usize::try_from(c.uncompressed)
         .map_err(|_| corrupt("the declared size does not fit into memory"))?;
+    let single = [(compressed, c.uncompressed)];
+    let blocks: &[(u64, u64)] = if c.subblocks.is_empty() {
+        &single
+    } else {
+        &c.subblocks
+    };
+    // Every claim is checked before memory is reserved, so a few bytes of file cannot ask for gigabytes.
+    for &(csize, usize_) in blocks {
+        check_ratio(c.codec, csize, usize_)?;
+    }
     let mut out: Vec<u8> = Vec::new();
+    out.try_reserve_exact(total)
+        .map_err(|_| corrupt("there is not enough memory for the declared size"))?;
     if c.subblocks.is_empty() {
         decompress_one(c.codec, &mut reader, compressed, total, &mut out)?;
     } else {
@@ -1061,23 +1110,26 @@ fn decompress_one<R: Read>(
     out: &mut Vec<u8>,
 ) -> Result<(), Error> {
     match codec {
-        Codec::Zlib => stream(
-            flate2::read::ZlibDecoder::new(BufReader::new(reader.take(compressed))),
-            compressed,
-            expected,
-            out,
-        ),
+        Codec::Zlib => {
+            let mut decoder =
+                flate2::read::ZlibDecoder::new(BufReader::new(reader.take(compressed)));
+            let n = read_limited(&mut decoder, expected, expected, out)?;
+            exact(n, expected)
+        }
         Codec::Zstd => {
-            let decoder =
-                ruzstd::decoding::StreamingDecoder::new(BufReader::new(reader.take(compressed)))
-                    .map_err(corrupt)?;
-            stream(decoder, compressed, expected, out)
+            // A block may hold several concatenated frames (multi-threaded writers).
+            let mut source = BufReader::new(reader.take(compressed));
+            let mut produced = 0usize;
+            while !source.fill_buf().map_err(decode_error)?.is_empty() {
+                let mut decoder =
+                    ruzstd::decoding::StreamingDecoder::new(source).map_err(corrupt)?;
+                produced += read_limited(&mut decoder, expected - produced, expected, out)?;
+                source = decoder.into_inner();
+            }
+            exact(produced, expected)
         }
         Codec::Lz4 | Codec::Lz4Hc => {
-            // LZ4 needs the whole block; it cannot expand beyond a fixed ratio, which bounds the allocation.
-            if expected as u64 > compressed.saturating_mul(LZ4_MAX_RATIO).saturating_add(64) {
-                return Err(corrupt("the block cannot decompress to the declared size"));
-            }
+            // LZ4 needs the whole block; the ratio was checked before anything was reserved.
             let mut input = Vec::new();
             reader
                 .take(compressed)
@@ -1087,42 +1139,39 @@ fn decompress_one<R: Read>(
             out.resize(start + expected, 0);
             let written =
                 lz4_flex::block::decompress_into(&input, &mut out[start..]).map_err(corrupt)?;
-            if written != expected {
-                return Err(corrupt(format!(
-                    "it decompresses to {written} bytes, not the declared {expected}"
-                )));
-            }
-            Ok(())
+            exact(written, expected)
         }
     }
 }
 
-/// Reads a decoder to its end into `out`, never more than `expected` bytes (plus one to detect an overrun).
-fn stream<D: Read>(
-    mut decoder: D,
-    compressed: u64,
-    expected: usize,
+fn exact(n: usize, expected: usize) -> Result<(), Error> {
+    if n == expected {
+        Ok(())
+    } else {
+        Err(corrupt(format!(
+            "it decompresses to only {n} of the declared {expected} bytes"
+        )))
+    }
+}
+
+/// Reads a decoder to its end into `out`, at most `limit` bytes; one more byte means the data overruns the
+/// declared size (`declared` is only for the message).
+fn read_limited<D: Read>(
+    decoder: &mut D,
+    limit: usize,
+    declared: usize,
     out: &mut Vec<u8>,
-) -> Result<(), Error> {
-    let reserve = (compressed.saturating_mul(RESERVE_RATIO).max(1 << 16)).min(expected as u64);
-    out.reserve(usize::try_from(reserve).unwrap_or(0));
-    let before = out.len();
-    let n = (&mut decoder)
-        .take(expected as u64 + 1)
+) -> Result<usize, Error> {
+    let n = decoder
+        .take((limit as u64).saturating_add(1))
         .read_to_end(out)
         .map_err(decode_error)?;
-    debug_assert_eq!(out.len() - before, n);
-    if n > expected {
+    if n > limit {
         return Err(corrupt(format!(
-            "it decompresses to more than the declared {expected} bytes"
+            "it decompresses to more than the declared {declared} bytes"
         )));
     }
-    if n < expected {
-        return Err(corrupt(format!(
-            "it decompresses to only {n} of the declared {expected} bytes"
-        )));
-    }
-    Ok(())
+    Ok(n)
 }
 
 /// Undoes XISF byte shuffling: the file holds all first bytes of the items, then all second bytes, and so on;
@@ -1300,6 +1349,26 @@ mod tests {
         assert_eq!(unshuffle(&shuffled, 1), shuffled);
         assert_eq!(unshuffle(&[], 4), Vec::<u8>::new());
         assert_eq!(unshuffle(&[1, 2, 3], 4), [1, 2, 3]);
+    }
+
+    /// More than two chunks of the parallel unshuffle plus a tail, compared with a naive reference.
+    #[test]
+    fn unshuffle_is_right_across_chunk_boundaries() {
+        for item in [2usize, 3, 4, 8] {
+            let items = 20_000;
+            let original: Vec<u8> = (0..items * item + item - 1)
+                .map(|i| (i.wrapping_mul(31) ^ (i >> 7)) as u8)
+                .collect();
+            // Shuffle: all first bytes of the items, then all second bytes, ..., then the tail.
+            let mut shuffled = vec![0u8; original.len()];
+            for i in 0..items {
+                for k in 0..item {
+                    shuffled[k * items + i] = original[i * item + k];
+                }
+            }
+            shuffled[items * item..].copy_from_slice(&original[items * item..]);
+            assert_eq!(unshuffle(&shuffled, item), original, "item size {item}");
+        }
     }
 
     #[test]

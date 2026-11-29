@@ -185,6 +185,10 @@ struct Spec {
     location_attr: Option<String>,
     compression_attr: Option<String>,
     subblocks: Option<String>,
+    /// Put `compression` and `subblocks` on the embedded `<Data>` element instead of `<Image>`.
+    on_data: bool,
+    /// With `on_data`: a different `compression` attribute on `<Image>` that `<Data>` must override.
+    image_attr: Option<String>,
     payload: Option<Vec<u8>>,
 }
 
@@ -207,6 +211,8 @@ impl Spec {
             location_attr: None,
             compression_attr: None,
             subblocks: None,
+            on_data: false,
+            image_attr: None,
             payload: None,
         }
     }
@@ -346,10 +352,16 @@ fn build(specs: &[Spec], metadata: &str) -> Vec<u8> {
                 xml.push_str(&format!(" id=\"{id}\""));
             }
             let compression = spec.compression_attr.clone().or(compression.clone());
-            if let Some(c) = &compression {
+            let on_data = spec.on_data && matches!(spec.store, Store::Embedded(_));
+            let image_compression = if on_data {
+                spec.image_attr.clone()
+            } else {
+                compression.clone()
+            };
+            if let Some(c) = &image_compression {
                 xml.push_str(&format!(" compression=\"{c}\""));
             }
-            if let Some(s) = &spec.subblocks {
+            if let (false, Some(s)) = (on_data, &spec.subblocks) {
                 xml.push_str(&format!(" subblocks=\"{s}\""));
             }
             let location = match (&spec.location_attr, spec.store) {
@@ -367,11 +379,18 @@ fn build(specs: &[Spec], metadata: &str) -> Vec<u8> {
             match spec.store {
                 Store::Attachment => {}
                 Store::Inline(e) => xml.push_str(&e.encode(bytes)),
-                Store::Embedded(e) => xml.push_str(&format!(
-                    "<Data encoding=\"{}\">{}</Data>",
-                    e.name(),
-                    e.encode(bytes)
-                )),
+                Store::Embedded(e) => {
+                    let mut attrs = format!("encoding=\"{}\"", e.name());
+                    if on_data {
+                        if let Some(c) = &compression {
+                            attrs.push_str(&format!(" compression=\"{c}\""));
+                        }
+                        if let Some(sb) = &spec.subblocks {
+                            attrs.push_str(&format!(" subblocks=\"{sb}\""));
+                        }
+                    }
+                    xml.push_str(&format!("<Data {attrs}>{}</Data>", e.encode(bytes)));
+                }
             }
             xml.push_str("</Image>\n");
         }
@@ -885,10 +904,10 @@ fn files_that_are_not_xisf_are_malformed() {
         Error::Malformed(_) | Error::Io(_)
     ));
     assert!(matches!(open_error(b"XISF0100"), Error::Malformed(_)));
-    assert!(matches!(
-        open_error(b"NOTXISF0 some other file content"),
-        Error::Unsupported(_) | Error::Malformed(_)
-    ));
+    match open_error(b"NOTXISF0 some other file content") {
+        Error::Malformed(m) => assert!(m.contains("XISF0100"), "{m}"),
+        other => panic!("expected Malformed, got {other:?}"),
+    }
 }
 
 #[test]
@@ -1091,10 +1110,6 @@ fn bad_encoded_text_is_malformed() {
         ("hex", "zz"),
         ("hex", "abc"),
     ] {
-        let spec = Spec::new(2, 2, 1, Fmt::U8);
-        let mut bytes = build(std::slice::from_ref(&spec), "");
-        let header_len = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-        bytes.truncate(16 + header_len);
         let xml = format!(
             "<xisf><Image geometry=\"2:2:1\" sampleFormat=\"UInt8\" location=\"inline:{enc}\">{text}</Image></xisf>"
         );
@@ -1258,10 +1273,211 @@ fn timing_of_a_26_megapixel_rgb_master() {
         let doc = open(&path).unwrap();
         let opened = started.elapsed();
         let img = read_image(&doc, 0, None).unwrap();
+        // Spot-check pixels across the chunk boundaries of the parallel unshuffle.
+        for (p, plane) in img.planes.iter().enumerate() {
+            for i in [0, 1, 8191, 8192, 16384, 1_000_003, 6248 * 4176 - 1] {
+                assert_eq!(plane[i], spec.fmt.value(p, i) as f32, "{label} {p} {i}");
+            }
+        }
         eprintln!(
             "{label}: open {opened:?}, open + read {:?} ({} planes)",
             started.elapsed(),
             img.planes.len()
         );
     }
+}
+
+// ---- fix round 1 -------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_block_of_exactly_usize_max_bytes_is_an_error_not_a_panic() {
+    // 4294967295 * 4294967297 = 2^64 - 1: the geometry multiplication does not overflow.
+    for codec in [Codec::Zlib, Codec::Zstd, Codec::Lz4] {
+        for store in [
+            Store::Attachment,
+            Store::Inline(Enc::Hex),
+            Store::Embedded(Enc::Hex),
+        ] {
+            let mut spec = Spec::new(2, 2, 1, Fmt::U8).codec(codec, false).store(store);
+            spec.geometry_attr = Some("4294967295:4294967297:1".into());
+            spec.compression_attr = Some(format!("{}:18446744073709551615", codec.name()));
+            let msg = malformed(&build(&[spec], ""));
+            assert!(msg.contains("too large"), "{codec:?} {store:?}: {msg}");
+        }
+    }
+    // A subblock that declares u64::MAX bytes.
+    let mut spec = Spec::new(2, 2, 1, Fmt::U8).codec(Codec::Zlib, false);
+    spec.subblocks = Some("1,18446744073709551615".into());
+    spec.compression_attr = Some("zlib:4".into());
+    assert!(matches!(
+        any_error(&build(&[spec], "")),
+        Error::Malformed(_)
+    ));
+}
+
+#[test]
+fn an_image_beyond_the_size_cap_is_rejected() {
+    let mut spec = Spec::new(2, 2, 1, Fmt::U8);
+    spec.geometry_attr = Some("70000:70000:1".into());
+    let msg = malformed(&build(&[spec], ""));
+    assert!(msg.contains("too large"), "{msg}");
+}
+
+#[test]
+fn a_stream_cannot_claim_more_than_its_codec_can_expand() {
+    // 800 MB declared for a few dozen bytes of stream: no zlib, zstd or lz4 stream expands that far.
+    for codec in [Codec::Zlib, Codec::Zstd, Codec::Lz4] {
+        let mut spec = Spec::new(2, 2, 1, Fmt::U16).codec(codec, false);
+        spec.geometry_attr = Some("20000:20000:1".into());
+        spec.compression_attr = Some(format!("{}:800000000", codec.name()));
+        let msg = malformed(&build(&[spec], ""));
+        assert!(msg.contains("cannot decompress"), "{codec:?}: {msg}");
+    }
+}
+
+#[test]
+fn zstd_blocks_of_several_frames_are_read() {
+    let spec = Spec::new(8, 4, 1, Fmt::U16);
+    let raw = spec.raw();
+    let (a, b) = raw.split_at(20);
+    let mut spec = spec;
+    spec.compression_attr = Some(format!("zstd:{}", raw.len()));
+    spec.payload = Some([Codec::Zstd.compress(a), Codec::Zstd.compress(b)].concat());
+    assert_image(&read_spec(&spec), &spec);
+}
+
+#[test]
+fn a_second_root_element_is_malformed() {
+    let xml = "<xisf></xisf><xisf><Image geometry=\"1:1:1\" sampleFormat=\"UInt8\" \
+               location=\"inline:hex\">00</Image></xisf>";
+    let mut file = b"XISF0100".to_vec();
+    file.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+    file.extend_from_slice(&[0; 4]);
+    file.extend_from_slice(xml.as_bytes());
+    assert!(matches!(any_error(&file), Error::Malformed(_)));
+}
+
+#[test]
+fn compression_on_the_data_element_is_read_as_pixinsight_writes_it() {
+    for codec in Codec::ALL {
+        for shuffle in [false, true] {
+            // `compression` only on <Data> (the Image carries none).
+            let mut spec = Spec::new(7, 5, 3, Fmt::U16)
+                .codec(codec, shuffle)
+                .store(Store::Embedded(Enc::Base64));
+            spec.on_data = true;
+            assert_image(&read_spec(&spec), &spec);
+            // The Image-level attribute is another codec: <Data> must win.
+            let mut both = spec.clone();
+            both.image_attr = Some(format!("zlib:{}", spec.raw().len()));
+            assert_image(&read_spec(&both), &both);
+        }
+    }
+}
+
+#[test]
+fn shuffling_is_undone_over_the_whole_block_of_several_subblocks() {
+    // PixInsight shuffles the whole block first and then cuts it into independently compressed subblocks.
+    for store in [
+        Store::Attachment,
+        Store::Embedded(Enc::Base64),
+        Store::Inline(Enc::Hex),
+    ] {
+        for codec in Codec::ALL {
+            let mut spec = Spec::new(8, 4, 3, Fmt::U16).store(store);
+            let raw = spec.raw();
+            let all = shuffled(&raw, 2);
+            let (a, b) = all.split_at(37);
+            let (ca, cb) = (codec.compress(a), codec.compress(b));
+            spec.subblocks = Some(format!("{},{}:{},{}", ca.len(), a.len(), cb.len(), b.len()));
+            spec.compression_attr = Some(format!("{}+sh:{}:2", codec.name(), raw.len()));
+            spec.payload = Some([ca, cb].concat());
+            spec.on_data = matches!(store, Store::Embedded(_));
+            assert_image(&read_spec(&spec), &spec);
+        }
+    }
+}
+
+#[test]
+fn a_subblock_larger_than_the_data_is_malformed() {
+    for store in [Store::Attachment, Store::Embedded(Enc::Hex)] {
+        let mut spec = Spec::new(8, 4, 1, Fmt::U16).store(store);
+        let raw = spec.raw();
+        let (a, b) = raw.split_at(20);
+        let (ca, cb) = (Codec::Zlib.compress(a), Codec::Zlib.compress(b));
+        // The second subblock claims more compressed bytes than the data holds.
+        spec.subblocks = Some(format!(
+            "{},{}:{},{}",
+            ca.len(),
+            a.len(),
+            cb.len() + 50,
+            b.len()
+        ));
+        spec.compression_attr = Some(format!("zlib:{}", raw.len()));
+        spec.payload = Some([ca, cb].concat());
+        assert!(matches!(
+            any_error(&build(&[spec], "")),
+            Error::Malformed(_)
+        ));
+    }
+}
+
+// ---- BAYERPAT fallback (Siril writes no ColorFilterArray) ---------------------------------------------------------
+
+fn bayerpat(value: &str) -> String {
+    format!("<FITSKeyword name=\"BAYERPAT\" value=\"'{value}'\" comment=\"\"/>")
+}
+
+#[test]
+fn a_bayerpat_keyword_is_the_fallback_for_the_mosaic() {
+    for (text, expected) in [
+        ("RGGB", BayerPattern::Rggb),
+        ("bggr", BayerPattern::Bggr),
+        ("GRBG", BayerPattern::Grbg),
+        ("GBRG", BayerPattern::Gbrg),
+    ] {
+        let spec = Spec::new(4, 4, 1, Fmt::U16).children(&bayerpat(text));
+        assert_eq!(read_spec(&spec).cfa, Some(expected), "{text}");
+    }
+    let spec = Spec::new(4, 4, 1, Fmt::U16).children(&bayerpat("XXXX"));
+    assert_eq!(read_spec(&spec).cfa, None);
+    // A colour image has no mosaic.
+    let spec = Spec::new(4, 4, 3, Fmt::U16).children(&bayerpat("RGGB"));
+    assert_eq!(read_spec(&spec).cfa, None);
+}
+
+#[test]
+fn bayerpat_offsets_shift_the_pattern_and_rows_are_not_flipped() {
+    let keywords = |x: i64, y: i64| {
+        format!(
+            "{}<FITSKeyword name=\"XBAYROFF\" value=\"{x}\" comment=\"\"/>\
+             <FITSKeyword name=\"YBAYROFF\" value=\"{y}\" comment=\"\"/>",
+            bayerpat("RGGB")
+        )
+    };
+    for ((x, y), expected) in [
+        ((0, 0), BayerPattern::Rggb),
+        ((1, 0), BayerPattern::Grbg),
+        ((0, 1), BayerPattern::Gbrg),
+        ((1, 1), BayerPattern::Bggr),
+        ((2, 3), BayerPattern::Gbrg),
+    ] {
+        let spec = Spec::new(4, 5, 1, Fmt::U16).children(&keywords(x, y));
+        assert_eq!(read_spec(&spec).cfa, Some(expected), "{x},{y}");
+    }
+}
+
+#[test]
+fn the_color_filter_array_element_wins_over_bayerpat() {
+    let spec = Spec::new(4, 4, 1, Fmt::U16).children(&format!(
+        "{}<ColorFilterArray pattern=\"GBRG\" width=\"2\" height=\"2\"/>",
+        bayerpat("RGGB")
+    ));
+    assert_eq!(read_spec(&spec).cfa, Some(BayerPattern::Gbrg));
+    // An element that is not a 2x2 Bayer pattern still means "no known mosaic": no fallback.
+    let spec = Spec::new(4, 4, 1, Fmt::U16).children(&format!(
+        "<ColorFilterArray pattern=\"RGBGRGBGRGBGRGBG\" width=\"4\" height=\"4\"/>{}",
+        bayerpat("RGGB")
+    ));
+    assert_eq!(read_spec(&spec).cfa, None);
 }

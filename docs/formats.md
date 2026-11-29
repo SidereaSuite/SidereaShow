@@ -107,7 +107,8 @@ XML-Headers (`u32`, little endian), 4 reservierte Bytes, XML-Header (UTF-8, mit 
 - **Sample-Formate:** `UInt8`, `UInt16`, `UInt32`, `Float32`, `Float64` → `SampleKind` `U8`, `U16`, `U32`, `F32`, `F64`. Ganzzahlen haben `bzero 0`
   und `bscale 1` (der gespeicherte Wert ist die ADU); Gleitkommawerte bleiben physikalisch. `UInt64`, `Complex32/64` und `colorSpace="CIELab"`
   sind `Unsupported` mit eigener Meldung. Das Attribut `bounds` wird ignoriert: das Bildmodell hat keinen eigenen Anzeigebereich, `display_range()`
-  entscheidet wie bei FITS (Gleitkomma ≤ 1 → 0…1, sonst 0…Maximum).
+  entscheidet wie bei FITS (Gleitkomma ≤ 1 → 0…1, sonst 0…Maximum). Auch `orientation` (Spiegelung/Drehung) wird ignoriert: das Bild
+  erscheint, wie es gespeichert ist.
 - **Anordnung:** `pixelStorage` `Planar` (Standard) und `Normal` (interleaved); `byteOrder` `little` (Standard) und `big`. Bei planaren, unkomprimierten
   Anhängen werden nur die gewünschten Ebenen gelesen.
 - **Zeilen:** XISF speichert von oben nach unten, Zeile 0 ist die obere Bildzeile — es wird **nicht** gespiegelt.
@@ -130,7 +131,8 @@ Blockformat) und `zstd` (`ruzstd`, MIT, reiner Rust-Decoder). Ein Suffix `+sh` (
 mit der Elementgröße zurückgemischt (fehlt sie, gilt die Sample-Größe). `ImageInfo.compression` zeigt `zlib`, `lz4+sh` usw.
 
 `subblocks="c1,u1:c2,u2…"` (einzeln komprimierte Teilblöcke) wird unterstützt; das Zurückmischen läuft dann über den ganzen zusammengesetzten
-Block. Das stammt aus der Spezifikation und ist nur mit selbst erzeugten Dateien getestet, nicht mit einer Datei aus PixInsight.
+Block (erst den ganzen Block zusammensetzen, dann zurückmischen — so wie PixInsight erst mischt und dann in Teilblöcke teilt). Das ist nur mit selbst
+erzeugten Dateien getestet, nicht mit einer großen Datei aus PixInsight. Besteht ein `zstd`-Block aus mehreren aneinandergehängten Frames, werden alle gelesen.
 
 ### Header
 
@@ -146,16 +148,22 @@ Block. Das stammt aus der Spezifikation und ist nur mit selbst erzeugten Dateien
 
 `<ColorFilterArray pattern="RGGB" width="2" height="2"/>` eines einkanaligen Bildes → `Image.cfa`. Nur 2×2-Muster `RGGB`, `BGGR`, `GRBG`, `GBRG`;
 alles andere (größere Muster, `0`/`X`-Einträge, Farbbilder) ergibt `None`. Da XISF von oben nach unten speichert und keinen Offset kennt, gilt das
-Muster ohne Umrechnung für angezeigte Zeile 0 / Spalte 0. Siril-Dateien ohne `ColorFilterArray` (nur `BAYERPAT` als `FITSKeyword`) bleiben ohne Muster.
+Muster ohne Umrechnung für angezeigte Zeile 0 / Spalte 0. Fehlt das Element ganz (Siril schreibt nur FITS-Schlüsselwörter), gilt `BAYERPAT` (`RGGB`, `BGGR`, `GRBG`, `GBRG`) samt `XBAYROFF`/`YBAYROFF` wie
+bei FITS, aber **ohne** Zeilenumkehr (kein `ROWORDER`-Handling, XISF ist von oben nach unten). Ist ein `ColorFilterArray`-Element vorhanden, gewinnt es,
+auch wenn es kein 2×2-Bayer-Muster ist (dann `None`).
 
 ### Nicht unterstützt und Robustheit
 
 - **Verteilte XISF** (`location="path(…)"` oder `url(…)`, Header-Datei `.xish`) → `Unsupported`: „Distributed XISF files (separate header and data) are
   not supported.“
 - Alle Positionen und Größen werden gegen die Dateilänge geprüft, **bevor** Speicher reserviert wird (Anhang zu klein oder hinter dem Dateiende,
-  Geometrie unlesbar oder ohne Überlauf nicht darstellbar, Datenblock kleiner als die Geometrie). Die angegebene unkomprimierte Größe muss zur
-  Geometrie passen. Ein Dekompressor liest nie mehr als diese Größe (kein Zip-Bomb): `zlib` und `zstd` brechen bei „Größe + 1“ ab, LZ4 schreibt
-  in einen Puffer genau dieser Größe und lehnt Angaben jenseits des LZ4-Höchstverhältnisses (255 : 1) vorher ab; `ruzstd` begrenzt das Fenster auf
-  128 MiB. Kaputte Daten, falsche Größen, ungültiges base64/hex, ungültiges XML, fehlende Wurzel `<xisf>` oder keine Bilder → `Malformed`.
+  Datenblock kleiner als die Geometrie). Die angegebene unkomprimierte Größe muss zur Geometrie passen. Ein Bild darf höchstens 2³⁰ Samples
+  (Breite × Höhe × Kanäle) haben, sonst `Malformed` („too large“); das fängt auch Geometrien, deren Produkt überläuft.
+- **Zip-Bombs:** Vor dem Entpacken wird geprüft, ob die angegebene Größe überhaupt aus den komprimierten Bytes entstehen kann — Höchstverhältnis
+  `zlib` 1032 : 1, `lz4`/`lz4hc` 255 : 1, `zstd` 32768 : 1 (4-Byte-RLE-Block für 128 KiB) — und erst dann der Ausgabepuffer einmal in der angegebenen
+  Größe reserviert (`try_reserve`, Fehlschlag = `Malformed`). Die Decoder lesen nie mehr als diese Größe (`zlib`/`zstd` brechen bei „Größe + 1“ ab,
+  LZ4 schreibt in einen Puffer genau dieser Größe); `ruzstd` begrenzt das Fenster auf 128 MiB. Die angegebene Größe ist damit durch die
+  komprimierten Bytes und durch die 2³⁰-Sample-Grenze (höchstens 8 GiB bei Float64) begrenzt. Kaputte Daten, falsche Größen, ungültiges base64/hex, ungültiges XML,
+  mehrere Wurzelelemente, fehlende Wurzel `<xisf>` oder keine Bilder → `Malformed`.
 - Wird die Datei zwischen `open` und `read_image` verändert (andere Geometrie), meldet `read_image` einen Fehler.
 - Speicher beim Lesen: ein entpackter Block (z. B. 156 MB für 6248 × 4176 × 3 mit 16 Bit), bei Shuffling kurz eine zweite Kopie, dazu die `f32`-Ebenen.
