@@ -10,6 +10,7 @@ const win = vi.hoisted(() => ({
   },
 }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => win }));
+vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: () => ({ setFocus: async () => undefined }) }));
 vi.mock("./api", () => ({
   SUPERSEDED: "superseded",
   EPOCH: 1,

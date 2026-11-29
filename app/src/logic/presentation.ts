@@ -25,6 +25,8 @@ export interface PresentationDeps {
   canPresent(): boolean;
   /** A problem the user should read once the toolbar is back (the window could not go into full screen). */
   fail(message: string): void;
+  /** Gives the keyboard focus back to the web view; the window loses it when it leaves full screen (macOS), and the keys go dead. */
+  restoreFocus(): Promise<void>;
 }
 
 export function createPresentation(deps: PresentationDeps) {
@@ -46,6 +48,9 @@ export function createPresentation(deps: PresentationDeps) {
     queue = queue.then(job).catch(() => undefined);
     return queue;
   };
+
+  /** Best effort: a web view that cannot be focused is no reason to report anything. */
+  const refocus = (): Promise<void> => deps.restoreFocus().catch(() => undefined);
 
   function restartTimer(): void {
     clearTimeout(timer);
@@ -106,6 +111,7 @@ export function createPresentation(deps: PresentationDeps) {
       } catch {
         deps.fail("Could not leave full screen.");
       }
+      await refocus();
     });
   }
 
@@ -125,6 +131,7 @@ export function createPresentation(deps: PresentationDeps) {
       // The system has done it already: nothing to switch off.
       enteredFullscreen = false;
       end();
+      await refocus();
     }
   }
 

@@ -18,8 +18,9 @@ function fakeWindow(initial = false) {
 function setup(options: { initial?: boolean; canPresent?: boolean } = {}) {
   const win = fakeWindow(options.initial ?? false);
   const fail = vi.fn();
-  const presentation = createPresentation({ window: win, canPresent: () => options.canPresent ?? true, fail });
-  return { win, fail, presentation };
+  const restoreFocus = vi.fn(async () => undefined);
+  const presentation = createPresentation({ window: win, canPresent: () => options.canPresent ?? true, fail, restoreFocus });
+  return { win, fail, restoreFocus, presentation };
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -92,6 +93,32 @@ describe("entering and leaving", () => {
     await Promise.all(jobs);
     expect(presentation.view.on).toBe(true);
     expect(win.fullscreen).toBe(true);
+  });
+});
+
+describe("the keyboard focus", () => {
+  it("goes back to the web view after the window has left full screen, which takes the focus away on macOS", async () => {
+    const { win, restoreFocus, presentation } = setup();
+    await presentation.enter();
+    expect(restoreFocus).not.toHaveBeenCalled();
+    await presentation.leave();
+    expect(win.calls).toEqual(["set:true", "set:false"]);
+    expect(restoreFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes back after the system has left full screen as well", async () => {
+    const { win, restoreFocus, presentation } = setup();
+    await presentation.enter();
+    win.fullscreen = false;
+    await presentation.syncWithWindow();
+    expect(restoreFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it("is left alone when the window stayed in full screen", async () => {
+    const { restoreFocus, presentation } = setup({ initial: true });
+    await presentation.enter();
+    await presentation.leave();
+    expect(restoreFocus).not.toHaveBeenCalled();
   });
 });
 

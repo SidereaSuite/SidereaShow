@@ -2,6 +2,7 @@
 
 import { markRaw, reactive } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
@@ -405,6 +406,7 @@ export const presentation = createPresentation({
   window: { isFullscreen: () => getCurrentWindow().isFullscreen(), setFullscreen: (on) => getCurrentWindow().setFullscreen(on) },
   canPresent: () => state.doc !== null,
   fail: (message) => (state.drawError = message),
+  restoreFocus: () => getCurrentWebview().setFocus(),
 });
 
 /** Follows the window out of full screen when the system does it (the green button, Ctrl+Cmd+F, F11): every resize is checked. */
