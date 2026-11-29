@@ -44,9 +44,9 @@ Wert wird im Code ausgeschrieben. Das Mockup `docs/design/mockup.html` zeigt den
 ## Toolbar
 
 Von links: **Open** (Icon + Text), Dateiname (gekürzt in der Mitte, Tooltip mit vollem Pfad), bei mehreren Bild-HDUs ein Menü
-„HDU n / m · Name“, bei Würfeln ein Ebenen-Regler. Mitte: Segment **Fit | 100 %**, Zoom − / Prozentwert / +. Rechts: Stretch-Menü
-(Auto-STF, Linear, Asinh, Log, Manuell), Umschalter **Linked** (L) und **Debayer** (D, nur bei Bayer-Daten), **Present** (Vollbild, F) und
-**Panel** (Tab). Umschalter sind `--raised`, aktiv `--accent-soft` mit `--accent-ink`-Icon. Höhe der Controls `--h-btn`.
+„HDU n / m · Name“, bei Würfeln ein Ebenen-Regler. Mitte: Segment **Fit | 100 %**, Zoom − / Prozentwert / +. Rechts: Umschalter
+**Auto** (Auto-Stretch, A), **Linked** (L, nur bei Farbbildern) und **Debayer** (D, nur bei Bayer-Daten), **Present** (Vollbild, F) und
+**Panel** (P). Umschalter sind `--raised`, aktiv `--accent-soft` mit `--accent-ink`-Icon. Höhe der Controls `--h-btn`.
 
 ## Bildbereich
 
@@ -66,14 +66,16 @@ Von links: **Open** (Icon + Text), Dateiname (gekürzt in der Mitte, Tooltip mit
 
 - **Histogramm**: Plot 84 px hoch, volle Panelbreite minus 2 × 12 px, `--field`, `--r`. Y-Achse logarithmisch. Luminanz als Fläche
   (`--ch-l` bei 25 % Deckkraft), R/G/B als 1-px-Linien (`--ch-r/g/b`); Mono nur Fläche in `--ch-l`.
-- Darunter die **drei Griffe**: Dreiecke 12 × 9 für Black (gefüllt `--canvas`, Rand `--knob`), Mid (`--muted`) und White (`--knob`).
-  Ziehen setzt den Modus auf **Manuell**. Pfeiltasten bewegen den fokussierten Griff (Shift: ×10). Darüber dünne Markerlinien im Plot.
-- **Zeile darunter:** Segment **Input | Display** (Histogramm der Rohdaten oder nach dem Stretch), rechts drei Zahlenfelder Black / Mid /
-  White (`--font-mono`, vier Nachkommastellen, editierbar).
-- **Mode** (Menü wie in der Toolbar) und bei Asinh der Regler **Strength**.
-- **Channels:** Segment RGB · R · G · B · L (nur bei Farbbildern) und Schalter **Linked**.
-- **Reset** (Ghost-Button) setzt auf den Standard-Modus der Datei zurück.
-- Der Stretch gilt beim Blättern weiter für die nächste Datei, außer er war **Auto-STF** — dann rechnet jede Datei ihr eigenes STF.
+- **Nur Anzeige, kein manueller Stretch** (Philipp, 2026-11-29: Show ist ein Viewer; Strecken und Bearbeiten macht Siderea Stack). Es gibt
+  keine Griffe, keine Zahlenfelder und keine weiteren Modi. Im Plot zeigen zwei dünne `--muted`-Linien, wo der Auto-Stretch Schwarz- und
+  Weißpunkt gesetzt hat (nur bei eingeschaltetem Auto).
+- **Zeile darunter:** Segment **Input | Display** (Histogramm der Rohdaten oder nach dem Stretch).
+- **Auto** (Schalter, wie in der Toolbar): an = Auto-STF, aus = linear (Rohdaten 1:1 auf den Anzeigebereich). Daneben **Linked** (nur bei
+  Farbbildern): ein gemeinsamer Auto-Stretch für alle Kanäle oder je Kanal (neutralisiert einen Farbstich im Hintergrund).
+- **Channels:** Segment RGB · R · G · B · L (nur bei Farbbildern) — welche Kanäle das Bild zeigt.
+- **Debayer** (nur bei Bayer-Daten): Schalter Farbe/Roh; ohne Muster im Header zusätzlich die Musterwahl RGGB/BGGR/GRBG/GBRG.
+- Bereits nichtlineare Bilder (JPEG, PNG, fertig gestreckte Float-Bilder) öffnen mit Auto aus. Jede Datei rechnet ihren eigenen Auto-Stretch;
+  der Schalterzustand bleibt beim Blättern erhalten, außer die nächste Datei ist bereits nichtlinear.
 
 ## Abschnitt „Header“
 
@@ -108,7 +110,7 @@ Von links: **Open** (Icon + Text), Dateiname (gekürzt in der Mitte, Tooltip mit
   gemessen.
 - Zustände nie nur über Farbe: aktiv = Fläche + Icon-Farbe, angeheftet = gefüllter Stern, Fehler = Icon + Text.
 - `prefers-reduced-motion`: keine Übergänge beim Ein-/Ausklappen und beim Blättern.
-- Screenreader: Bildbereich als `img` mit Dateiname und Größe; Histogramm-Griffe als Slider mit Wert; Filmstreifen als Liste.
+- Screenreader: Bildbereich als `img` mit Dateiname und Größe; Histogramm als Bild mit Textalternative (Schwarz-/Weißpunkt); Filmstreifen als Liste.
 
 ## Hilfe in der App
 

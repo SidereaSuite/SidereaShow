@@ -112,7 +112,7 @@
     <div class="seg" role="group" aria-label="Zoom mode"><button class="on">Fit</button><button>100 %</button></div>
     <button class="btn icon ghost" aria-label="Zoom out">−</button><span class="zoomv">38 %</span><button class="btn icon ghost" aria-label="Zoom in">+</button>
     <span class="grow"></span>
-    <select class="sel" aria-label="Stretch"><option>Auto-STF</option><option>Linear</option><option>Asinh</option><option>Log</option><option>Manual</option></select>
+    <button class="btn on" title="Auto-Stretch (A)">Auto</button>
     <button class="btn on" title="Linked channels (L)">Linked</button>
     <button class="btn on" id="debayer" title="Debayer RGGB (D)">Debayer</button>
     <span class="sep"></span>
@@ -135,10 +135,8 @@
       <div class="sec-h" data-sec><span class="chev">▾</span>Stretch</div>
       <div class="sec-b">
         <div class="hist"><canvas id="hist" width="592" height="168"></canvas></div>
-        <div class="handles" aria-hidden="true"><i class="h-black" style="left:9%"></i><i class="h-mid" style="left:14%"></i><i class="h-white" style="left:100%"></i></div>
         <div class="line"><div class="seg"><button class="on">Input</button><button>Display</button></div></div>
-        <div class="line"><span class="lbl">Black</span><input class="num" value="0.0214"><span class="lbl" style="min-width:0">Mid</span><input class="num" value="0.0031"></div>
-        <div class="line"><span class="lbl">White</span><input class="num" value="1.0000"><span class="grow"></span><button class="btn ghost">Reset</button></div>
+        <div class="line"><span class="lbl">Stretch</span><button class="btn on">Auto</button><button class="btn on">Linked</button></div>
         <div class="line"><span class="lbl">Channels</span><div class="seg"><button class="on">RGB</button><button>R</button><button>G</button><button>B</button><button>L</button></div></div>
       </div>
 

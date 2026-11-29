@@ -15,8 +15,8 @@ Die App gehört zur Suite um Siderea Stack und Siderea Planets und sieht auch so
 
 1. **Öffnen:** FITS (`.fit`, `.fits`, `.fts`, auch kachelkomprimiert `.fz`), XISF, TIFF (8/16/32 bit), PNG, JPEG.
 2. **Ansehen:** Zoom (Fit, 100 %, stufenlos), Pan, Pixelwerte unter dem Mauszeiger (Rohwert/ADU und normiert).
-3. **Stretch und Histogramm:** Auto-STF als Standard, dazu Linear, Asinh und Log; Black-, Mid- und White-Point am Histogramm ziehbar;
-   Farbkanäle gekoppelt oder getrennt.
+3. **Stretch und Histogramm:** nur **Auto-Stretch** (Auto-STF) an/aus — aus heißt linear; Farbkanäle gekoppelt oder getrennt. Das
+   Histogramm ist reine Anzeige. Kein manueller Stretch (Philipp, 2026-11-29: Show ist ein Viewer, Strecken macht Siderea Stack).
 4. **Debayer:** Rohbilder von Farbkameras (`BAYERPAT` im Header) erscheinen direkt in Farbe, die Rohansicht ist umschaltbar.
 5. **Header-Infos:** der komplette Header mit Suche; Werte lassen sich anheften (Favoriten, gelten für alle Dateien) und erscheinen dann
    oben im Panel und als Info-Zeile im Bild. Dazu berechnete Werte (Pixelmaßstab, Bildfeld, Gesamtbelichtung, Koordinaten lesbar).
@@ -29,6 +29,7 @@ Die App gehört zur Suite um Siderea Stack und Siderea Planets und sieht auch so
 
 - **Kein Bearbeiten.** Kein Speichern veränderter Daten, kein Stacking, keine Kalibrierung, keine Werkzeuge, die Pixel verändern.
   Der Stretch ist eine Ansicht, keine Bearbeitung — die Datei bleibt unangetastet.
+- **Kein manueller Stretch** (keine Black/Mid/White-Griffe, kein Asinh/Log, keine Kurven) — dafür gibt es Siderea Stack.
 - **Kein Ersatz für Siril/PixInsight**, kein Plate Solving, keine Photometrie.
 - **v1 ohne:** Bildvergleich, Export der Ansicht als PNG/JPEG, SER-Videos, Kamera-RAW (CR2/NEF/ARW), WCS-Gitter (siehe „Später“).
 
@@ -95,12 +96,11 @@ werden gegen die Dateigröße geprüft, bevor Speicher reserviert wird.
 - **Statistik je Kanal:** Min, Max, Median, MAD — für große Bilder auf einer Stichprobe (z. B. jedes n-te Pixel, ≥ 1 Mio. Werte), damit
   das Öffnen schnell bleibt.
 - **Histogramm:** 4096 Klassen je Kanal plus Luminanz, Darstellung im Frontend logarithmisch.
-- **Stretch-Modi:**
+- **Stretch** (in der Oberfläche nur Auto an/aus, Philipp 2026-11-29):
   - **Auto-STF** (Standard): Midtones-Transfer-Funktion mit Shadows-Clipping bei Median − 2,8 · MAD und Ziel-Hintergrund 0,25 — die
     übliche Bildschirm-Streckung für lineare Astro-Daten. Parameter in `docs/`, nicht im Code verstreut.
-  - **Linear:** Black/White-Point, Standard Min/Max.
-  - **Asinh** mit Stärke-Regler, **Log**.
-  - Manuell: Black-, Mid- und White-Point am Histogramm; sobald Philipp zieht, wechselt der Modus sichtbar auf „Manuell“.
+  - **Aus = Linear:** der Anzeigebereich des Datentyps 1:1.
+  - Asinh, Log und Manuell sind im Rechenkern vorhanden (SIDSHOW-7), werden in der Oberfläche aber nicht angeboten.
   - Bereits nichtlineare Bilder (8-bit JPEG/PNG, Float-Werte schon in 0..1 mit hohem Median) bekommen standardmäßig **Linear** statt Auto-STF,
     damit fertige Bilder nicht überstreckt werden. Die Regel steht in `docs/stretch.md`.
 - **Kanäle:** gekoppelt (ein STF für alle) oder getrennt (je Kanal; neutralisiert den Hintergrund). Ansicht RGB, R, G, B oder Luminanz.
@@ -126,7 +126,7 @@ werden gegen die Dateigröße geprüft, bevor Speicher reserviert wird.
   `Light_10`) und lädt die Nachbarn ±1 im Hintergrund vor (`rayon`). Cache mit Obergrenze nach Speicher (Standard: 3 dekodierte Bilder).
 - **Vorschaubilder** für den Filmstreifen: Auto-STF, lange Kante 160 px, im Hintergrund, sichtbare zuerst; im Speicher gecacht
   (ein Disk-Cache kommt nur, wenn große Ordner das brauchen).
-- Einstellungen (Favoriten, Panel-Zustand, letzter Stretch-Modus, Theme) als JSON im App-Config-Ordner.
+- Einstellungen (Favoriten, Panel-Zustand, Auto-Stretch an/aus, Theme) als JSON im App-Config-Ordner.
 
 ### Öffnen mit / Dateizuordnung
 
@@ -161,11 +161,11 @@ Verbindlich beschrieben in `docs/design.md`, Tokens in `docs/design/tokens.css`,
 | F | Vollbild-Präsentation an/aus, Esc beendet |
 | 0 / 1 | Fit / 100 % (am Mac zusätzlich ⌘0 / ⌘1) |
 | + / − | Zoom |
-| A | Auto-STF an/aus (aus = linear) |
+| A | Auto-Stretch an/aus (aus = linear) |
 | L | Kanäle koppeln/trennen |
 | D | Debayer Farbe/Roh |
 | I | Info-Zeile im Bild an/aus |
-| Tab | rechtes Panel ein/aus |
+| P | rechtes Panel ein/aus (Tab bleibt für den Tastaturfokus) |
 | ⌘/Strg+O | Datei öffnen |
 
 ## Infrastruktur (aus Planets übernommen)
@@ -217,6 +217,7 @@ Verbindlich beschrieben in `docs/design.md`, Tokens in `docs/design/tokens.css`,
 | Layout | Bild zuerst, rechtes Panel einklappbar (Histogramm/Stretch, Header), Filmstreifen unten |
 | Zeigen v1 | Ordner durchblättern, Vollbild-Präsentation |
 | Bildvergleich | v2 (nebeneinander + Blinken) |
+| Stretch | nur Auto-Stretch an/aus, Histogramm als Anzeige, kein manueller Stretch (Philipp, 2026-11-29) |
 | Header-Infos | komplette Liste mit Suche + angeheftete Favoriten (global) + Info-Zeile im Bild + berechnete Werte |
 | Debayer | ja, bilinear nach `BAYERPAT`, Roh umschaltbar |
 | Öffnen mit | nur „Öffnen mit“, nicht Standard-App |
