@@ -146,6 +146,7 @@ describe("the pages of the app", () => {
       "header-and-pinned-values",
       "browsing-a-folder",
       "presenting",
+      "comparing-two-images",
       "supported-formats",
       "keyboard-shortcuts",
     ]);
