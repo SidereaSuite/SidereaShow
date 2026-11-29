@@ -1,0 +1,95 @@
+name: CI
+
+# While the repository is private (SIDSHOW-2) every push and pull request is checked on Linux only. The macOS/Windows/Linux
+# matrix lives in the second job and runs on demand (workflow_dispatch). Releases are built by release.yml (SIDSHOW-18).
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch or pull request makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Incremental artifacts bloat the cache and never pay off on a fresh runner.
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  check:
+    name: Check (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # rust-toolchain.toml pins the toolchain with clippy and rustfmt. Newer rustup no longer installs it on `show`.
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # Tests that need sample files (SIDEREA_SHOW_SAMPLES, not in Git) skip themselves with a notice and pass.
+      - name: Rust tests
+        run: cargo test --workspace
+
+      # TODO (SIDSHOW-11): Linux libraries for Tauri, pnpm and Node setup, cargo-about, frontend build and tests,
+      # the Tauri smoke build (`pnpm tauri build --debug --no-bundle`) and `pnpm check:licenses` go here.
+
+      # Licence and advisory checks for the Rust crates via deny.toml.
+      - name: Cargo deny
+        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          command: check
+
+  # Enable on push and pull_request (drop the `if`, add the triggers) once the repository is public and macOS/Windows
+  # runner minutes are free. Until then it only runs when started by hand from the Actions tab.
+  check-all-platforms:
+    name: Check (${{ matrix.name }})
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-latest }
+          - { name: Windows, os: windows-latest }
+          - { name: Linux, os: ubuntu-24.04 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --workspace
+
+      # TODO (SIDSHOW-11): the same app steps as in the Linux job (Tauri libraries only on Linux).

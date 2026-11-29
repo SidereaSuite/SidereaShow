@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Siderea Show on GitHub
+    url: https://github.com/SidereaSuite/SidereaShow
+    about: Source code and releases. The user documentation is also in the app under Help.
