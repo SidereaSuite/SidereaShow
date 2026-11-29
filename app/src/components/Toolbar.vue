@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import ExportMenu from "./ExportMenu.vue";
 import { formatZoom, splitFileName } from "../logic/format";
 import { chord, isMac } from "../logic/platform";
 import { fit, hasBayer, isColour, openDialog, runCommand, selectImage, setAuto, setDebayer, setLinked, showActualSize, state, togglePanel, zoomBy } from "../state";
@@ -107,6 +108,7 @@ function onPlane(event: Event): void {
     >
       Compare
     </button>
+    <ExportMenu />
     <button class="btn" :disabled="!doc" title="Show only the image in full screen (F)" @click="runCommand('present')">Present</button>
     <button class="btn icon" :class="{ on: state.panelOpen }" :title="`Panel (P)`" aria-label="Toggle panel" :aria-pressed="state.panelOpen" @click="togglePanel()">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">

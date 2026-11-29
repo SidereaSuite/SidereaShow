@@ -25,7 +25,7 @@ const image = computed(() => (slot.value === "b" && state.compare.b ? state.comp
       <span>{{ formatZoom(state.view.scale) }}</span>
     </template>
     <span v-else class="idle">No image</span>
-    <span v-if="state.notice" class="notice" :title="state.notice">{{ state.notice }}</span>
+    <span v-if="state.notice" class="notice" :class="{ neutral: state.noticeNeutral }" :title="state.notice">{{ state.notice }}</span>
   </footer>
 </template>
 
@@ -64,6 +64,9 @@ const image = computed(() => (slot.value === "b" && state.compare.b ? state.comp
   color: var(--warning);
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.notice.neutral {
+  color: var(--text);
 }
 .idle {
   color: var(--muted);

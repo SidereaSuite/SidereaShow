@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window uses: events (menu, drag and drop), the window title, full screen for the presentation, the open dialog and opening https links of the help and About pages in the browser",
+  "description": "What the main window uses: events (menu, drag and drop), the window title, full screen for the presentation, the open and save dialogs (the save dialog of the export, SIDSHOW-21) and opening https links of the help and About pages in the browser",
   "windows": ["main"],
   "permissions": [
     "core:event:default",
@@ -10,6 +10,7 @@
     "core:window:allow-set-fullscreen",
     "core:window:allow-is-fullscreen",
     "dialog:allow-open",
+    "dialog:allow-save",
     { "identifier": "opener:allow-open-url", "allow": [{ "url": "https://*" }] }
   ]
 }

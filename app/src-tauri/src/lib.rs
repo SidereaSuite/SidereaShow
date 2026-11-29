@@ -3,6 +3,7 @@
 //! Vue frontend (`app/src`), documented in `docs/ipc.md`.
 
 mod dto;
+mod export;
 mod focus;
 mod header;
 mod latest;
@@ -81,6 +82,9 @@ struct AppState {
     renders_b: Latest,
     /// The newest `compare_open` or `compare_close`; an older open is not installed.
     compares: Latest,
+    /// The system clipboard, kept for the life of the app: on Linux the copied image is served by this object, and it is gone from the
+    /// clipboard when the object is dropped (SIDSHOW-21).
+    clipboard: Mutex<Option<arboard::Clipboard>>,
 }
 
 impl AppState {
@@ -98,6 +102,7 @@ impl AppState {
             loads: Latest::default(),
             renders_b: Latest::default(),
             compares: Latest::default(),
+            clipboard: Mutex::new(None),
         }
     }
 
@@ -580,6 +585,88 @@ async fn set_debayer(
     result
 }
 
+/// Where the save dialog of the export starts: `<name of the open file>-view.png` (or `.jpg`) in the Pictures folder, else the
+/// Desktop, else the home folder, but never in the folder of the open file, so a save without thought does not write next to the
+/// original (SIDSHOW-21). `null` without an image. Only the name when no such folder exists.
+#[tauri::command]
+fn export_suggestion(
+    format: String,
+    app: tauri::AppHandle,
+    state: Shared<'_>,
+) -> CommandResult<Option<String>> {
+    let format = export::Format::parse(&format)?;
+    let Some(shown) = state.snapshot() else {
+        return Ok(None);
+    };
+    let paths = app.path();
+    let candidates: Vec<PathBuf> = [paths.picture_dir(), paths.desktop_dir(), paths.home_dir()]
+        .into_iter()
+        .filter_map(Result::ok)
+        .collect();
+    Ok(Some(
+        export::suggested_path(&shown.document().path, format, &candidates)
+            .to_string_lossy()
+            .into_owned(),
+    ))
+}
+
+/// The body of an export command: the raw bytes `export::parse_body` reads.
+fn export_request(request: &tauri::ipc::Request<'_>) -> CommandResult<export::ExportRequest> {
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => Ok(export::parse_body(bytes)?),
+        tauri::ipc::InvokeBody::Json(_) => {
+            Err(CommandError("The export request is malformed.".to_owned()))
+        }
+    }
+}
+
+/// Writes the whole image as drawn (full resolution, the current Auto, Linked, channel view and Debayer) to the file the user picked
+/// in the save dialog, as PNG or JPEG; answers with the path written. Rendering and encoding run off the main thread.
+#[tauri::command]
+async fn export_view(request: tauri::ipc::Request<'_>, state: Shared<'_>) -> CommandResult<String> {
+    let request = export_request(&request)?;
+    let state = Arc::clone(state.inner());
+    blocking(move || {
+        let shown = state.snapshot().ok_or(SessionError::NotOpen)?;
+        let path = export::export_to_file(&shown, &request)?;
+        Ok(path.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+/// Puts the whole image as drawn on the system clipboard.
+#[tauri::command]
+async fn copy_view(request: tauri::ipc::Request<'_>, state: Shared<'_>) -> CommandResult<()> {
+    let request = export_request(&request)?;
+    let state = Arc::clone(state.inner());
+    blocking(move || {
+        let shown = state.snapshot().ok_or(SessionError::NotOpen)?;
+        let mut frame = export::render_frame(&shown)?;
+        if let Some(overlay) = &request.overlay {
+            frame.burn(overlay);
+        }
+        let image = arboard::ImageData {
+            width: frame.width as usize,
+            height: frame.height as usize,
+            bytes: std::borrow::Cow::Owned(frame.rgba),
+        };
+        let clipboard_error =
+            |e: arboard::Error| CommandError(format!("The image could not be copied: {e}"));
+        let mut slot = state
+            .clipboard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if slot.is_none() {
+            *slot = Some(arboard::Clipboard::new().map_err(clipboard_error)?);
+        }
+        match slot.as_mut() {
+            Some(clipboard) => clipboard.set_image(image).map_err(clipboard_error),
+            None => Err(CommandError("The clipboard is not available.".to_owned())),
+        }
+    })
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -642,6 +729,9 @@ pub fn run() {
             set_linked,
             set_channel_view,
             set_debayer,
+            export_suggestion,
+            export_view,
+            copy_view,
             opening::take_opened_files,
         ])
         .build(tauri::generate_context!())

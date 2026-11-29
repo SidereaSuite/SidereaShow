@@ -3,6 +3,7 @@
 //   Cmd/Ctrl+O  open     0  fit     1  100 %     + / −  zoom     A  Auto     L  Linked     D  Debayer     P  panel     I  info line
 //   C  compare two images     B  blink between them (and start the comparison)     Space  hold or resume the blinking
 //   F1 or ?  help     ← / →  previous and next file of the folder     Home / End  first and last file
+//   Ctrl+Shift+C  copy the view to the clipboard (Windows and Linux; on the Mac Cmd+Shift+C is in the File menu)
 //   F (F11 on Windows and Linux)  full-screen presentation on or off
 //   Esc  leave the comparison, else the presentation (a no-op outside of both; the help and About take it themselves)
 //
@@ -36,6 +37,8 @@ export function commandForKey(event: KeyInput, mac: boolean): CommandId | null {
   }
   if (event.ctrlKey) {
     if (key.toLowerCase() === "o" && !event.shiftKey) return "open";
+    // Ctrl+C alone stays the copy of a text field; with Shift it copies the view (on the Mac that is a menu item, Cmd+Shift+C).
+    if (key.toLowerCase() === "c" && event.shiftKey) return "copyView";
     return zoomCommand(key);
   }
   switch (key.toLowerCase()) {

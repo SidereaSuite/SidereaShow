@@ -1,0 +1,116 @@
+// Export of the view (SIDSHOW-21): save the picture as PNG or JPEG, or copy it to the clipboard. The backend renders the whole image at
+// full resolution with the view state on screen (src-tauri/src/export.rs); this module asks where to save, draws the info line plate
+// and reports the result in the status bar.
+
+import { reactive } from "vue";
+import { save } from "@tauri-apps/plugin-dialog";
+import * as api from "./api";
+import { baseName, burnsInfoLine, FORMAT_EXTENSIONS, FORMAT_LABEL, fitText, JPEG_QUALITY, maxTextWidth, overlayStyle, packRequest, type ExportAction, type ExportFormat, type Overlay } from "./logic/export";
+import { infoText } from "./logic/infoLine";
+import { showNotice, state } from "./state";
+
+const STORE_INFO_LINE = "show.export.infoLine";
+
+function storedInfoLine(): boolean {
+  try {
+    return localStorage.getItem(STORE_INFO_LINE) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export const exportUi = reactive({
+  /** An export is running (rendering takes a few seconds for a large image). */
+  busy: false,
+  /** The check box "Include info line" of the Export menu; a choice of its own, not the setting that shows the line in the window. */
+  includeInfoLine: storedInfoLine(),
+});
+
+export function setIncludeInfoLine(on: boolean): void {
+  exportUi.includeInfoLine = on;
+  try {
+    localStorage.setItem(STORE_INFO_LINE, on ? "1" : "0");
+  } catch {
+    // Not remembered; it still holds for this run.
+  }
+}
+
+/** The text of the info line as the window shows it: the pinned values the file has. */
+export const currentInfoText = (): string => infoText(state.pinned, state.header);
+
+const cssVar = (name: string, fallback: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+
+/**
+ * The plate of the info line as a picture, drawn the way the window draws it over the image (translucent chrome, the text colour of the
+ * image area, the same font), sized for the image. The web view has the fonts and the text shaping, so the backend only blends this picture in.
+ */
+function drawInfoLine(text: string, imageWidth: number, imageHeight: number): Overlay | null {
+  const style = overlayStyle(imageWidth, imageHeight);
+  const measuring = document.createElement("canvas").getContext("2d");
+  if (!measuring) return null;
+  const font = `${style.fontPx}px ${getComputedStyle(document.body).fontFamily}`;
+  measuring.font = font;
+  const shown = fitText((t) => measuring.measureText(t).width, text, maxTextWidth(imageWidth, style));
+  const textWidth = Math.ceil(measuring.measureText(shown).width);
+  const width = textWidth + 2 * (style.padX + style.border);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = style.plateHeight;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return null;
+  const half = style.border / 2;
+  ctx.beginPath();
+  ctx.roundRect(half, half, width - style.border, style.plateHeight - style.border, style.radius);
+  ctx.fillStyle = cssVar("--canvas-chrome", "rgba(32,32,32,.82)");
+  ctx.fill();
+  ctx.lineWidth = style.border;
+  ctx.strokeStyle = cssVar("--canvas-line", "#3a3836");
+  ctx.stroke();
+  ctx.font = font;
+  ctx.fillStyle = cssVar("--on-canvas", "#e8e3dc");
+  ctx.textBaseline = "middle";
+  ctx.fillText(shown, style.padX + style.border, style.plateHeight / 2 + style.fontPx * 0.04);
+  return { width, height: style.plateHeight, rgba: ctx.getImageData(0, 0, width, canvas.height).data };
+}
+
+/** The picture of the info line when the box is ticked and the image has something to write; null otherwise. */
+function infoOverlay(): Overlay | null {
+  const text = currentInfoText();
+  if (!state.doc || !burnsInfoLine(exportUi.includeInfoLine, text)) return null;
+  return drawInfoLine(text, state.doc.image.width, state.doc.image.height);
+}
+
+async function saveAs(format: ExportFormat): Promise<void> {
+  const suggestion = await api.exportSuggestion(format);
+  const picked = await save({
+    title: `Export the view as ${FORMAT_LABEL[format]}`,
+    defaultPath: suggestion ?? undefined,
+    filters: [{ name: `${FORMAT_LABEL[format]} image`, extensions: FORMAT_EXTENSIONS[format] }],
+  });
+  // Cancelled: nothing was chosen, so nothing is written and nothing is said.
+  if (!picked) return;
+  showNotice("Exporting the view…", 120_000, true);
+  const overlay = infoOverlay() ?? undefined;
+  const written = await api.exportView(packRequest({ path: picked, format, quality: format === "jpeg" ? JPEG_QUALITY : undefined }, overlay));
+  showNotice(`Saved ${baseName(written)}`, 5000, true);
+}
+
+async function copyToClipboard(): Promise<void> {
+  showNotice("Copying the view…", 120_000, true);
+  await api.copyView(packRequest({}, infoOverlay() ?? undefined));
+  showNotice("Copied the view to the clipboard", 5000, true);
+}
+
+/** One entry of the Export menu, the File menu of the Mac or Ctrl+Shift+C. A failure shows in the status bar and leaves the window as it was. */
+export async function runExport(action: ExportAction): Promise<void> {
+  if (!state.doc || exportUi.busy) return;
+  exportUi.busy = true;
+  try {
+    if (action === "copy") await copyToClipboard();
+    else await saveAs(action);
+  } catch (error) {
+    showNotice(api.errorText(error), 10_000);
+  } finally {
+    exportUi.busy = false;
+  }
+}

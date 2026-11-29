@@ -28,6 +28,8 @@ allow = [
     "CC0-1.0",
     "0BSD",
     "ISC",
+    # clipboard-win and error-code (Windows clipboard of arboard, SIDSHOW-21). FSF: free software licence, compatible with the GPL.
+    "BSL-1.0",
 ]
 confidence-threshold = 0.93
 

@@ -16,6 +16,7 @@ accepted = [
     "ISC",
     "MIT-0",
     "Unlicense",
+    "BSL-1.0",
 ]
 
 # The platforms the app is shipped for (the same list as in deny.toml).

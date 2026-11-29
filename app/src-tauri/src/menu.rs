@@ -32,6 +32,11 @@ pub fn install(app: &App) -> tauri::Result<()> {
     let file_menu = SubmenuBuilder::new(handle, "File")
         .item(&item("open", "Open…", Some("Cmd+O"))?)
         .separator()
+        // The view as a file or on the clipboard (SIDSHOW-21). Cmd+Shift+C is no editing shortcut, so a text field keeps its Cmd+C.
+        .item(&item("exportPng", "Export as PNG…", None)?)
+        .item(&item("exportJpeg", "Export as JPEG…", None)?)
+        .item(&item("copyView", "Copy View", Some("Cmd+Shift+C"))?)
+        .separator()
         .close_window()
         .build()?;
 

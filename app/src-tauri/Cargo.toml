@@ -24,6 +24,10 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Export of the view (SIDSHOW-21): the PNG and JPEG encoders, and the system clipboard for "Copy". The clipboard is written from Rust because
+# the web view's clipboard API needs a user gesture that has expired by the time the image is rendered, and WebKitGTK lacks image items.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
 
 # A second start hands its files to the running app instead of opening a second window (SIDSHOW-16); the Mac does that through the system.
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]

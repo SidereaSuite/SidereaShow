@@ -49,6 +49,12 @@ export const setLinked = (on: boolean): Promise<ViewStateDto> => invoke("set_lin
 export const setChannelView = (view: ChannelName): Promise<ViewStateDto> => invoke("set_channel_view", { view });
 /** `pattern` is the pick for a file without a header pattern; omit it to leave the pattern as it is. */
 export const setDebayer = (enabled: boolean, pattern?: PatternName): Promise<ViewStateDto> => invoke("set_debayer", { enabled, pattern: pattern ?? null });
+/** Where the save dialog of the export starts (never the folder of the open file), `null` without an image. */
+export const exportSuggestion = (format: "png" | "jpeg"): Promise<string | null> => invoke("export_suggestion", { format });
+/** Writes the view to the file the user picked (`body` from `packRequest`); answers with the path written. */
+export const exportView = (body: Uint8Array<ArrayBuffer>): Promise<string> => invoke("export_view", body);
+/** Puts the view on the system clipboard (`body` from `packRequest`). */
+export const copyView = (body: Uint8Array<ArrayBuffer>): Promise<void> => invoke("copy_view", body);
 export const takeOpenedFiles = (): Promise<string[]> => invoke("take_opened_files");
 
 /** Dev builds measure the time from a key press to the drawn tile (`devTiming.ts`): this is called when a tile has arrived. */

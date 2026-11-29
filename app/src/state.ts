@@ -23,6 +23,7 @@ import {
   type Layout,
   type Slot,
 } from "./logic/compare";
+import { runExport } from "./exportView";
 import { createPresentation } from "./logic/presentation";
 import { clampPanelWidth, panelWidthFromSetting, panelWidthToSetting } from "./logic/panel";
 import { createViewControl, optimisticDebayer } from "./logic/viewChange";
@@ -136,6 +137,8 @@ export const state = reactive({
   tileMenu: null as { x: number; y: number; index: number } | null,
   /** A short message that goes away by itself (a settings file that could not be written); it is no error of the image. */
   notice: null as string | null,
+  /** The notice reports progress or success (neutral colour) rather than a problem (warning colour). */
+  noticeNeutral: false,
   /** The comparison of two images (docs/design.md, "Vergleich"); `on` is off for the ordinary single view. */
   compare: {
     on: false,
@@ -771,8 +774,9 @@ export async function setCompareImage(index: number): Promise<void> {
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** A short message in the status bar that goes away by itself: for what is no problem of the image (a settings file that could not be written). */
-export function showNotice(text: string, ms = 8000): void {
+export function showNotice(text: string, ms = 8000, neutral = false): void {
   state.notice = text;
+  state.noticeNeutral = neutral;
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => (state.notice = null), ms);
 }
@@ -995,6 +999,15 @@ export function runCommand(id: CommandId): void {
       break;
     case "toggleInfoLine":
       toggleInfoLine();
+      break;
+    case "exportPng":
+      void runExport("png");
+      break;
+    case "exportJpeg":
+      void runExport("jpeg");
+      break;
+    case "copyView":
+      void runExport("copy");
       break;
     case "toggleDebayer":
       if (state.doc && hasBayer()) void setDebayer(!state.doc.view.debayer.enabled);

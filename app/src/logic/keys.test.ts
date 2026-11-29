@@ -5,6 +5,26 @@ import { PANEL_MAX, PANEL_MIN, clampPanelWidth, panelWidthFromSetting } from "./
 
 const key = (k: string, mods: Partial<KeyInput> = {}): KeyInput => ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
 
+describe("commandForKey: copy the view", () => {
+  it("copies the view with Ctrl+Shift+C on Windows and Linux, and leaves Ctrl+C to the text fields", () => {
+    expect(commandForKey(key("C", { ctrlKey: true, shiftKey: true }), false)).toBe("copyView");
+    expect(commandForKey(key("c", { ctrlKey: true, shiftKey: true }), false)).toBe("copyView");
+    expect(commandForKey(key("c", { ctrlKey: true }), false)).toBeNull();
+    // The plain letter is the comparison, not the copy.
+    expect(commandForKey(key("c"), false)).toBe("toggleCompare");
+  });
+
+  it("leaves Cmd+Shift+C on the Mac to the menu item, so it does not run twice", () => {
+    expect(commandForKey(key("C", { metaKey: true, shiftKey: true }), true)).toBeNull();
+    expect(commandForKey(key("C", { ctrlKey: true, shiftKey: true }), true)).toBeNull();
+  });
+
+  it("is a menu command of the window, like the two exports", () => {
+    for (const id of ["exportPng", "exportJpeg", "copyView"]) expect(parseMenuId(id)).toBe(id);
+    expect(repeats("copyView")).toBe(false);
+  });
+});
+
 describe("commandForKey", () => {
   it("maps the plain keys of the viewer", () => {
     expect(commandForKey(key("0"), false)).toBe("zoomFit");

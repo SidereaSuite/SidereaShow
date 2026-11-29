@@ -23,6 +23,9 @@ export type CommandId =
   | "toggleBlink"
   | "holdBlink"
   | "present"
+  | "exportPng"
+  | "exportJpeg"
+  | "copyView"
   | "leavePresent"
   | "help"
   | "about"
@@ -47,6 +50,9 @@ const commandIds: readonly string[] = [
   "toggleBlink",
   "holdBlink",
   "present",
+  "exportPng",
+  "exportJpeg",
+  "copyView",
   "leavePresent",
   "help",
   "about",

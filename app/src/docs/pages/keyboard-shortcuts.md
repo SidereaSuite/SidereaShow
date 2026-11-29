@@ -25,6 +25,7 @@ On Windows and Linux **Ctrl+0**, **Ctrl+1**, **Ctrl++** and **Ctrl+−** work li
 | **P** | Show or hide the panel |
 | **←** and **→** | Previous and next file of the folder; no wrap-around (also with the focus in the filmstrip). While comparing they change the first image only |
 | **Home** and **End** | First and last file of the folder |
+| **Ctrl+Shift+C** (**Cmd+Shift+C** on a Mac) | Copy the view to the clipboard (see [Sharing a view](sharing-a-view)) |
 | **F** (also **F11** on Windows and Linux) | Full-screen presentation on or off |
 | **Esc** | Close this help; then leave the comparison; then leave the presentation |
 | **F1** or **?** | Open this help (**F1** also works while a text field has the focus) |
@@ -50,6 +51,6 @@ In the Header list:
 | **Alt+↑** and **Alt+↓** | Move a pinned row up or down |
 | **Menu** or **Shift+F10** | Open the copy menu |
 
-On a Mac the menu bar has the same commands as the buttons: **File > Open**, the zoom commands, **Auto Stretch**, **Linked Channels**, **Debayer**, **Toggle Panel**, **Info Line**, **Compare**, **Blink Compare** and **Present** in the **View** menu.
+On a Mac the menu bar has the same commands as the buttons: **File > Open**, the zoom commands, **Auto Stretch**, **Linked Channels**, **Debayer**, **Toggle Panel**, **Info Line**, **Compare**, **Blink Compare** and **Present** in the **View** menu. **Export as PNG…**, **Export as JPEG…** and **Copy View** are in the **File** menu.
 
 See [Viewing](viewing) for the mouse: wheel to zoom, drag to move, double-click to switch between Fit and 100 %.

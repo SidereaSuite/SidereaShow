@@ -32,6 +32,9 @@ JSON-Felder sind **camelCase**. Spätere Tickets erweitern die Liste (Header, Hi
 | `set_debayer` | `enabled: boolean, pattern?: "RGGB" \| "BGGR" \| "GRBG" \| "GBRG"` | `ViewStateDto` |
 | `get_histogram` | `kind: "input" \| "display"` | `HistogramDto` oder `null` ohne Bild |
 | `get_header` | – | `HeaderDto` oder `null` ohne Bild |
+| `export_suggestion` | `format: "png" \| "jpeg"` | `string` oder `null` ohne Bild: Pfad, mit dem der Speichern-Dialog beginnt |
+| `export_view` | **Binär** (siehe unten) | `string`: der geschriebene Pfad |
+| `copy_view` | **Binär** (siehe unten) | – |
 | `take_opened_files` | – | `string[]`: die Pfade, um die das System die App gebeten hat (Finder, Explorer, zweiter Start; `app/src-tauri/src/opening.rs`), ältester zuerst; danach ist die Warteschlange leer. Das Event `files-opened` (ohne Daten) meldet neue Pfade, siehe `docs/opening.md` |
 
 **Neueste Anfrage zählt:** `open_path`, `select_hdu` und `render_view` tragen `epoch` (je Seitenladen eindeutig, das Fenster nimmt `Date.now()`)
@@ -206,6 +209,32 @@ das Fenster fragt nach jedem eingesetzten Bild (Datei, HDU, Ebene) neu. `HeaderD
 **Anheften:** `SettingsDto.pinned` hält die Schlüssel in Anheft-Reihenfolge, global (nicht je Datei). Berechnete Werte stehen als `derived:<key>` darin
 (`derived:Pixel scale`); doppelte Einträge einer von Hand bearbeiteten Datei entfernt das Fenster beim Laden. Ein Schlüssel, den die offene Datei nicht hat, bleibt angeheftet; das Panel zeigt ihn gedimmt mit „—“, die Info-Zeile lässt ihn aus.
 `infoLine` schaltet die Info-Zeile im Bild (Taste `I`, Mac: View > Info Line). Beides schreibt das Fenster mit `set_settings`.
+
+### Export: `export_suggestion`, `export_view`, `copy_view` (SIDSHOW-21)
+
+Exportiert wird immer das **ganze Bild in voller Auflösung** (100 %, nicht der sichtbare Ausschnitt), gezeichnet mit dem Zustand der Ansicht auf dem Schirm
+(Auto, Linked, Kanalwahl, Debayer) als 8-Bit-sRGB (`Shown::render` mit `x0 = y0 = 0`, `scale = 1`, Größe des Bildes, `app/src-tauri/src/export.rs`).
+Der Renderer nimmt höchstens 64 Mio. Pixel; ein größeres Bild antwortet mit seinem Satz. Rendern und Kodieren laufen in `spawn_blocking`.
+
+**Körper von `export_view` und `copy_view`** (Roh-Bytes, kein JSON, damit das Bild der Info-Zeile nicht durch JSON geht): ein `u32` little endian mit der Länge des
+JSON-Kopfes, der Kopf `{ path?, format?: "png" | "jpeg", quality?: 1..100, overlay?: { width, height } }` und, wenn `overlay` da ist, genau `width · height · 4`
+Bytes RGBA (gerade, nicht vormultipliziert). Das Fenster baut ihn in `app/src/logic/export.ts` (`packRequest`), Rust liest ihn mit `export::parse_body`; ein
+kaputter Körper, eine falsche Länge oder ein Bild über 16384 × 1024 ist ein Fehler, nie ein Panic. `quality` fehlt: 90.
+
+**Wohin geschrieben wird:** nur dorthin, wo die Person es im Speichern-Dialog gewählt hat (`path`). `export_suggestion` liefert nur den **Vorschlag**
+`<Name der Datei ohne Endung>-view.png|jpg` im ersten vorhandenen Ordner aus Bilder, Schreibtisch, Home, der **nicht** der Ordner der geöffneten Datei ist
+(sonst nur der Name). Die geöffnete Datei ist nie ein Ziel (`export_view` lehnt ab, auch bei anderer Schreibweise desselben Pfades). Fehlt dem Pfad die Endung
+des Formats, wird sie angehängt. Geschrieben wird unter einem temporären Namen im Zielordner und dann umbenannt; scheitert etwas, bleibt weder ein halbes Ziel noch
+die temporäre Datei zurück.
+
+**Info-Zeile:** Das Fenster zeichnet das Plättchen (Text, Schrift, Farben der Tokens, Größe nach dem Bild: `overlayStyle`) auf ein kleines Canvas und schickt die
+Pixel als `overlay`; Rust mischt es mit Alpha in die linke untere Ecke (Rand = halbe Plättchenhöhe, `Frame::burn`). So funktioniert es bei jeder Bildgröße
+(auch bei 60 MP, wo ein Canvas in Bildgröße zu groß wäre) und Rust braucht keine Schrift.
+
+**Zwischenablage:** `copy_view` schreibt das Bild mit `arboard` (`set_image`, macOS, Windows und Linux inkl. Wayland) aus Rust, nicht über die Browser-Zwischenablage:
+`navigator.clipboard.write` braucht eine frische Nutzergeste, die nach dem Rendern abgelaufen ist, und WebKitGTK kann keine Bild-Einträge. Das `Clipboard`-Objekt lebt im
+`AppState`, weil unter Linux das Programm die Daten ausliefert, solange es läuft. `BSL-1.0` (`clipboard-win`, `error-code`, nur Windows) steht dafür in `deny.toml` und
+`about.toml`; die FSF führt sie als GPL-kompatibel.
 
 ### `get_histogram`
 
