@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 show-core = { path = "../core" }
 show-io = { path = "../io" }
+thiserror = "2.0.21"
 
 [lints]
 workspace = true
