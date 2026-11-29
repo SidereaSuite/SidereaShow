@@ -91,6 +91,7 @@ function onPlane(event: Event): void {
       Debayer
     </button>
     <span class="sep"></span>
+    <button class="btn" :disabled="!doc" title="Show only the image in full screen (F)" @click="runCommand('present')">Present</button>
     <button class="btn icon" :class="{ on: state.panelOpen }" :title="`Panel (P)`" aria-label="Toggle panel" :aria-pressed="state.panelOpen" @click="togglePanel()">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
         <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />

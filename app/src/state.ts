@@ -1,6 +1,7 @@
 // The state of the window and the actions on it. Components read `state` and call these functions; the pure rules live in logic/.
 
 import { markRaw, reactive } from "vue";
+import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
@@ -8,6 +9,7 @@ import { patternOf, type CommandId } from "./logic/commands";
 import { movePinned, shiftPinned, togglePinned, uniquePins } from "./logic/header";
 import { farthest, isCurrentGeneration, missing, stepTarget, type Step } from "./logic/filmstrip";
 import { createCoalescer, createLatest } from "./logic/latest";
+import { createPresentation } from "./logic/presentation";
 import { clampPanelWidth, panelWidthFromSetting, panelWidthToSetting } from "./logic/panel";
 import { createViewControl, optimisticDebayer } from "./logic/viewChange";
 import { actualSize, clampPan, fitView, imagePixel, zoomAt, type Size, type View } from "./logic/viewport";
@@ -143,6 +145,8 @@ export function panTo(x: number, y: number): void {
 export function setBox(box: Size): void {
   state.box = box;
   if (state.fitted) fit();
+  // A zoomed view in a smaller area (leaving the presentation) must keep a part of the image in reach.
+  else if (state.doc) setView(state.view);
 }
 
 export function setDpr(dpr: number): void {
@@ -394,6 +398,25 @@ export function toggleFilmstrip(): void {
   saveSettings({ filmstripOpen: state.filmstripOpen });
 }
 
+// ---- presentation ------------------------------------------------------------------------------------------------------
+
+/** The full-screen presentation: `presentation.view.on` hides the chrome, `.bar` shows the bar with the position and Exit. */
+export const presentation = createPresentation({
+  window: { isFullscreen: () => getCurrentWindow().isFullscreen(), setFullscreen: (on) => getCurrentWindow().setFullscreen(on) },
+  canPresent: () => state.doc !== null,
+  fail: (message) => (state.drawError = message),
+});
+
+/** Follows the window out of full screen when the system does it (the green button, Ctrl+Cmd+F, F11): every resize is checked. */
+export async function watchFullscreen(): Promise<UnlistenFn | undefined> {
+  try {
+    return await getCurrentWindow().onResized(() => void presentation.syncWithWindow());
+  } catch {
+    // Not running inside Tauri.
+    return undefined;
+  }
+}
+
 // ---- notice ------------------------------------------------------------------------------------------------------------
 
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -592,7 +615,14 @@ export function runCommand(id: CommandId): void {
       zoomBy(1 / 1.25);
       break;
     case "togglePanel":
-      togglePanel();
+      // The panel is hidden for the presentation: a key now would change the setting where nobody sees it.
+      if (!presentation.view.on) togglePanel();
+      break;
+    case "present":
+      void presentation.toggle();
+      break;
+    case "leavePresent":
+      void presentation.leave();
       break;
     case "toggleAuto":
       if (state.doc) void setAuto(!state.doc.view.auto);

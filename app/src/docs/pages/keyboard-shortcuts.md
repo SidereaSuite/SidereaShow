@@ -23,7 +23,7 @@ On Windows and Linux **Ctrl+0**, **Ctrl+1**, **Ctrl++** and **Ctrl+−** work li
 | **←** and **→** | Previous and next file of the folder; no wrap-around (also with the focus in the filmstrip) |
 | **Home** and **End** | First and last file of the folder |
 | **F** | Full-screen presentation on or off |
-| **Esc** | Leave the presentation, close this help |
+| **Esc** | Close this help; in a presentation, leave it |
 | **F1** or **?** | Open this help (**F1** also works while a text field has the focus) |
 
 ## Moving through the window
@@ -39,6 +39,6 @@ In the Header list:
 | **Alt+↑** and **Alt+↓** | Move a pinned row up or down |
 | **Menu** or **Shift+F10** | Open the copy menu |
 
-On a Mac the menu bar has the same commands as the buttons: **File > Open**, the zoom commands, **Auto Stretch**, **Linked Channels**, **Debayer**, **Toggle Panel** and **Info Line** in the **View** menu.
+On a Mac the menu bar has the same commands as the buttons: **File > Open**, the zoom commands, **Auto Stretch**, **Linked Channels**, **Debayer**, **Toggle Panel**, **Info Line** and **Present** in the **View** menu.
 
 See [Viewing](viewing) for the mouse: wheel to zoom, drag to move, double-click to switch between Fit and 100 %.

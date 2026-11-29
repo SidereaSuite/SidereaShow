@@ -45,6 +45,7 @@
   --canvas-line:#3a3836;
   --on-canvas:#e8e3dc;
   --on-canvas-muted:#b0aaa2;
+  --present-bg:#000;                  /* image area in the full-screen presentation: pure black, in both themes */
 
   /* type */
   --font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",sans-serif;
@@ -54,6 +55,7 @@
   --fs-xs:11px;          /* filmstrip captions, axis labels */
   --fs-l:18px;           /* headings of dialogs and help sections */
   --fs-xl:28px;          /* title of a help page */
+  --fs-present:15px;     /* info line in the full-screen presentation */
 
   /* shape and size */
   --r:5px;               /* buttons, segments, fields (Carbon: radius) */

@@ -58,6 +58,28 @@ describe("commandForKey", () => {
     expect(commandForKey(key("?", { metaKey: true, shiftKey: true }), true)).toBeNull();
   });
 
+  it("presents with F and leaves the presentation with Esc, on every platform", () => {
+    for (const mac of [false, true]) {
+      expect(commandForKey(key("f"), mac)).toBe("present");
+      expect(commandForKey(key("F", { shiftKey: true }), mac)).toBe("present");
+      expect(commandForKey(key("Escape"), mac)).toBe("leavePresent");
+    }
+  });
+
+  it("takes no F with Ctrl, Cmd or Alt, which belong to the system (find)", () => {
+    expect(commandForKey(key("f", { ctrlKey: true }), false)).toBeNull();
+    expect(commandForKey(key("f", { metaKey: true }), true)).toBeNull();
+    expect(commandForKey(key("f", { ctrlKey: true, metaKey: true }), true)).toBeNull();
+    expect(commandForKey(key("f", { altKey: true }), false)).toBeNull();
+  });
+
+  it("knows the presentation commands by their menu ids, and lets a held F not flip it at key-repeat rate", () => {
+    expect(parseMenuId("present")).toBe("present");
+    expect(parseMenuId("leavePresent")).toBe("leavePresent");
+    expect(repeats("present")).toBe(false);
+    expect(repeats("leavePresent")).toBe(false);
+  });
+
   it("leaves Tab to the keyboard focus", () => {
     expect(commandForKey(key("Tab"), false)).toBeNull();
     expect(commandForKey(key("Tab"), true)).toBeNull();

@@ -5,7 +5,7 @@ import * as api from "../api";
 import { formatZoom } from "../logic/format";
 import { infoText } from "../logic/infoLine";
 import { liveTransform, renderRequest, tileCssSize, wheelFactor, type Size, type View } from "../logic/viewport";
-import { fit, hoverAt, openDialog, panTo, renders, setBox, setDpr, showActualSize, state, zoomBy } from "../state";
+import { fit, hoverAt, openDialog, panTo, presentation, renders, runCommand, setBox, setDpr, showActualSize, state, zoomBy } from "../state";
 
 // The image area. The window never holds the image: it asks the backend for the visible part in device pixels. While the view
 // changes (wheel, pinch, drag) the last tile is moved and scaled with a CSS transform, so the image follows at once, and a sharp
@@ -142,6 +142,7 @@ function onPointerDown(event: PointerEvent): void {
 }
 
 function onPointerMove(event: PointerEvent): void {
+  presentation.pointerMoved(event.clientX, event.clientY);
   const p = point(event);
   if (grab) panTo(p.x - grab.x, p.y - grab.y);
   hoverAt(p);
@@ -171,6 +172,10 @@ function onDoubleClick(event: MouseEvent): void {
 // The pinned header values as one line at the bottom left (I switches it off).
 const info = computed(() => (state.doc && state.infoLine ? infoText(state.pinned, state.header) : ""));
 
+// The presentation: the bar at the top shows the position in the folder; the cursor goes away with the bar.
+const presenting = computed(() => presentation.view.on);
+const position = computed(() => ({ n: state.folder ? state.folder.index + 1 : 1, m: state.folder?.files.length ?? 1 }));
+
 const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.image.width} by ${state.doc.image.height} pixels` : "Image area"));
 </script>
 
@@ -178,7 +183,7 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
   <div
     ref="box"
     class="view"
-    :class="{ dropping: state.dropping, dragging }"
+    :class="{ dropping: state.dropping, dragging, present: presenting, still: presenting && !presentation.view.bar }"
     role="group"
     aria-label="Image area"
     @pointerdown="onPointerDown"
@@ -216,7 +221,22 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
 
     <div v-if="info" class="plate info" role="status" :title="info" aria-label="Image info">{{ info }}</div>
 
-    <div v-if="state.doc" class="plate zoom">
+    <!-- The bar of the presentation: shown for two seconds after the mouse moved, and as long as the pointer rests on it. -->
+    <div
+      v-if="presenting && presentation.view.bar"
+      class="plate present-bar"
+      role="toolbar"
+      aria-label="Presentation"
+      @pointerenter="presentation.hold(true)"
+      @pointerleave="presentation.hold(false)"
+    >
+      <button class="plate-btn" aria-label="Previous file" :disabled="position.n <= 1" @click="runCommand('previous')">‹</button>
+      <span class="mono position">{{ position.n }} / {{ position.m }}</span>
+      <button class="plate-btn" aria-label="Next file" :disabled="position.n >= position.m" @click="runCommand('next')">›</button>
+      <button class="btn" title="Leave the presentation (Esc)" @click="runCommand('leavePresent')">Exit</button>
+    </div>
+
+    <div v-if="state.doc && !presenting" class="plate zoom">
       <button class="plate-btn" aria-label="Zoom out" @click="zoomBy(1 / 1.25)">−</button>
       <button class="plate-btn value" title="Show 100 %" @click="showActualSize()">{{ formatZoom(state.view.scale) }}</button>
       <button class="plate-btn" aria-label="Zoom in" @click="zoomBy(1.25)">+</button>
@@ -237,6 +257,15 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
 }
 .view.dragging {
   cursor: grabbing;
+}
+/* The presentation: the image on pure black, and no cursor once the mouse has rested. */
+.view.present,
+.view.present .state {
+  background: var(--present-bg);
+}
+.view.present.still,
+.view.present.still * {
+  cursor: none;
 }
 /* The drop target: a 3 px accent frame on the inside of the image area. */
 .view.dropping::after {
@@ -353,6 +382,27 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* In the presentation the info line sits at the bottom centre, larger; it keeps its plate. */
+.view.present .info {
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  font-size: var(--fs-present);
+}
+.present-bar {
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 2px 2px 6px;
+  cursor: default;
+}
+.position {
+  min-width: 70px;
+  text-align: center;
+}
 .zoom {
   right: 16px;
   bottom: 16px;
@@ -371,7 +421,11 @@ const label = computed(() => (state.doc ? `${state.doc.fileName}, ${state.doc.im
   color: inherit;
   cursor: pointer;
 }
-.plate-btn:hover {
+.plate-btn:disabled {
+  color: var(--off);
+  cursor: default;
+}
+.plate-btn:hover:not(:disabled) {
   background: var(--canvas-line);
   color: var(--on-canvas);
 }

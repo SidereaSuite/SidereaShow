@@ -11,7 +11,7 @@ import Toolbar from "./components/Toolbar.vue";
 import { parseMenuId, repeats } from "./logic/commands";
 import { commandForKey, passesTextField } from "./logic/keys";
 import { isMac } from "./logic/platform";
-import { overlayOpen, runCommand, state, thumbnailReady } from "./state";
+import { overlayOpen, presentation, runCommand, state, thumbnailReady, watchFullscreen } from "./state";
 import type { ThumbnailReadyDto } from "./types";
 
 // The panel is part of the grid: a dragged width goes in as a custom property, the default is the token --side.
@@ -34,6 +34,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 let unlisten: UnlistenFn | undefined;
 let unlistenThumbnails: UnlistenFn | undefined;
+let unlistenFullscreen: UnlistenFn | undefined;
 onMounted(async () => {
   window.addEventListener("keydown", onKeydown);
   try {
@@ -47,26 +48,30 @@ onMounted(async () => {
   } catch {
     // Not running inside Tauri.
   }
+  // The system can leave full screen by itself (the green button, Ctrl+Cmd+F): the presentation ends with it.
+  unlistenFullscreen = await watchFullscreen();
 });
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
   unlisten?.();
   unlistenThumbnails?.();
+  unlistenFullscreen?.();
 });
 </script>
 
 <template>
   <!-- inert: while the help or the About dialog is open, nothing behind it takes focus or clicks -->
-  <div class="app" :inert="overlayOpen()">
-    <Toolbar />
-    <div class="main" :class="{ nopanel: !state.panelOpen }" :style="mainStyle">
+  <div class="app" :class="{ present: presentation.view.on }" :inert="overlayOpen()">
+    <!-- The presentation leaves only the image: no toolbar, panel, filmstrip or status bar (docs/design.md) -->
+    <Toolbar v-if="!presentation.view.on" />
+    <div class="main" :class="{ nopanel: !state.panelOpen || presentation.view.on }" :style="mainStyle">
       <div class="stage">
         <ImageView />
-        <Filmstrip />
+        <Filmstrip v-if="!presentation.view.on" />
       </div>
-      <SidePanel v-if="state.panelOpen" />
+      <SidePanel v-if="state.panelOpen && !presentation.view.on" />
     </div>
-    <StatusBar />
+    <StatusBar v-if="!presentation.view.on" />
   </div>
   <!-- About opened from the help sits above it: the help is inert then, so Tab cannot leave the About dialog -->
   <HelpView v-if="state.helpOpen" :inert="state.aboutOpen" />
@@ -78,6 +83,9 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-rows: var(--toolbar) 1fr var(--status);
   height: 100vh;
+}
+.app.present {
+  grid-template-rows: 1fr;
 }
 .main {
   display: grid;

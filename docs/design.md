@@ -104,10 +104,17 @@ Von links: **Open** (Icon + Text), Dateiname (gekürzt in der Mitte, Tooltip mit
 
 ## Vollbild-Präsentation
 
-- `F` oder **Present**: Fenster geht in den Vollbildmodus des Systems, Toolbar, Panel, Filmstreifen und Statusleiste verschwinden, der
-  Bildbereich wird schwarz `#000` statt `--canvas`.
-- Info-Zeile bleibt, wenn sie an war (unten mittig, etwas größer: 15 px). ←/→ blättert, Mausbewegung blendet für 2 s eine schmale Leiste
-  mit „‹ 12 / 48 ›“ und **Exit** ein. Esc oder `F` beendet.
+- `F` oder **Present** (Toolbar, am Mac auch View > Present): Fenster geht in den Vollbildmodus des Systems (am Mac der eigene Space),
+  Toolbar, Panel, Filmstreifen und Statusleiste verschwinden, der Bildbereich wird schwarz (`--present-bg`, `#000`, in beiden Themes)
+  statt `--canvas`, das Bild passt sich der neuen Größe an (Fit folgt, ein gezoomter Ausschnitt bleibt). Ohne Bild tut `F` nichts.
+- Info-Zeile bleibt, wenn sie an war (unten mittig, `--fs-present` = 15 px, Plakette wie sonst); die Zoom-Plakette entfällt. ←/→ blättert,
+  Zoom per Taste, Rad und `0` funktioniert weiter. `P` tut nichts (das Panel ist ohnehin weg), `I` schaltet die Info-Zeile.
+- Mausbewegung blendet für 2 s oben mittig eine schmale Plakette mit „‹ 12 / 48 ›“ und **Exit** ein (alles klickbar; sie bleibt, solange der
+  Zeiger auf ihr ruht); danach verschwindet sie samt Mauszeiger. Beim Start zeigt sie sich einmal 2 s lang.
+- Esc oder `F` beendet: das vorige Layout kommt zurück, das Fenster verlässt den Vollbildmodus – war es schon vorher im Vollbild, bleibt es
+  dort und nur die Bedienflächen kommen zurück.
+- Verlässt das System den Vollbildmodus selbst (grüner Knopf, Ctrl+Cmd+F), endet die Präsentation mit (Fenster-Resize wird geprüft).
+- Hilfe und About öffnen sich über der Präsentation (`F1`, `?`); Esc schließt zuerst sie, erst das nächste Esc die Präsentation.
 
 ## Zustände und Zugänglichkeit
 
