@@ -138,7 +138,7 @@ Abschnitt 10.2 zu `f = (i − r + 0,5) · ZSCALE + ZZERO`; `ZSCALE`/`ZZERO` steh
 **Zufallsfolge:** 10 000 Werte eines Park-Miller-Generators (`a = 16807`, `m = 2^31 − 1`, Startwert 1, jeweils `Zustand / m`, als `f32`
 gespeichert wie in cfitsio). Der Zustand nach 10 000 Schritten ist 1043618065 (Prüfwert). Start einer Kachel mit der 0-basierten
 Kachelnummer `k`: `s = (k + ZDITHER0 − 1) mod 10000`, erster Index `⌊r[s] · 500⌋`; je Pixel (auch bei Nullen und Leerwerten) einen Index weiter,
-nach dem letzten Wert `s + 1` (mit Umbruch) und neuer Startindex `⌊r[s] · 500⌋`. `ZDITHER0` fehlt: 1; erlaubt ist 1…10000, alles andere ist `Malformed`.
+nach dem letzten Wert `s + 1` (mit Umbruch) und neuer Startindex `⌊r[s] · 500⌋`. `ZDITHER0` fehlt: 1; erlaubt ist 1…10000, alles andere ist `Malformed` — geprüft wird das aber nur bei Bildern mit Dither (Gleitkomma mit `SUBTRACTIVE_DITHER_1/2`), ein Platzhalter in anderen Dateien wird ignoriert.
 
 `ZBLANK` (Spalte, sonst Schlüsselwort, sonst `BLANK`) markiert Leerwerte der Ganzzahlen; sie werden zu `NaN`. Danach wirken `BZERO` und `BSCALE`.
 
@@ -157,7 +157,7 @@ wird nicht gezeigt.
 Zusätzlich zu den Regeln des unkomprimierten Lesers (Abschnitt „Robustheit“ oben):
 
 - Ein Bild, das mehr Pixel verspricht, als die Datei fassen kann (mehr als 1100 Pixel je Byte von Tabelle und Heap — gzip schafft höchstens
-  etwa 1032:1, Rice mit Blockgröße ≤ 256 weniger), oder mehr als 2^29 Pixel (wie beim XISF-Leser), wird schon in `open` als `Malformed`
+  etwa 1032:1, Rice mit Blockgröße ≤ 256 weniger), oder mehr als 2^29 Pixel (eine Grenze für alle Leser: `MAX_SAMPLES` in `crates/io/src/lib.rs`), wird schon in `open` als `Malformed`
   abgelehnt, ehe Speicher reserviert wird. Gleiches gilt für Tabellen, deren Spalten breiter
   als die Zeile sind, für zu wenige Zeilen, ein `THEAP` hinter dem Datenende und unsinnige Rice-Parameter.
 - Jeder Heap-Zugriff wird gegen den Heap geprüft (Anzahl und Offset, 32- und 64-Bit, auch negativ oder überlaufend). Ein gzip-Strom darf
@@ -165,6 +165,9 @@ Zusätzlich zu den Regeln des unkomprimierten Lesers (Abschnitt „Robustheit“
   Ein zu kurzer Rice-Strom, falsche Längen und kaputte gzip-Daten sind `Malformed` mit Kachelnummer. Außerdem darf ein Deskriptor nicht länger sein
   als jede gültige Kachel dieser Pixelzahl (Rice: höchstens doppelt so viele Bytes wie roh; gzip: roh plus Deckelung; roh: genau), sonst könnten viele
   Kacheln auf denselben großen Heap-Bereich zeigen und das Laden blockieren.
+- Alle großen Puffer (Ebenen, entpackte Kacheln, gzip- und Rice-Ausgabe) werden fallibel reserviert; scheitert das, meldet der Leser
+  `Unsupported` („This image is too large to open (… samples).“) statt abzubrechen. Eine Rice- oder gzip-Kachel reserviert nie mehr, als ihr
+  gepackter Strom füllen kann.
 - Ein unbekanntes `ZQUANTIZ` ist `Unsupported`; `ZDITHER0` außerhalb 1…10000 ist `Malformed` (kein Überlauf bei der Startberechnung).
 - Getestet wird mit selbst geschriebenen Encodern (Rice, gzip, Quantisierung mit Dither) gegen das unkomprimierte Bild — Ganzzahlen bitgenau,
   quantisierte Gleitkommazahlen innerhalb eines halben Quantisierungsschritts — und, wenn `fpack`/`funpack` installiert sind, gegen deren Ausgabe

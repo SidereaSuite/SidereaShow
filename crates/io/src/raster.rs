@@ -20,8 +20,8 @@ use std::path::Path;
 use tiff::decoder::Decoder;
 use tiff::tags::Tag;
 
-/// Most samples (width x height x channels) of one image; the decoded planes need 4 bytes per sample.
-const MAX_SAMPLES: u64 = 1 << 29;
+/// Most samples of one image, shared by all readers.
+const MAX_SAMPLES: u64 = crate::MAX_SAMPLES as u64;
 /// Allocation cap handed to the decoders (the raw decoded image, before the `f32` planes).
 const MAX_ALLOC: u64 = 4 << 30;
 /// A JPEG is decoded from memory, so its file size is capped.

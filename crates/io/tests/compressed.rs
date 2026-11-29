@@ -1690,3 +1690,37 @@ fn files_compressed_by_cfitsio_decode_to_what_funpack_makes_of_them() {
         }
     }
 }
+
+// ---- fix round 2 -------------------------------------------------------------------------------------------------
+
+#[test]
+fn zdither0_is_only_checked_when_the_image_is_dithered() {
+    let dims = [8, 3, 1];
+    // A placeholder ZDITHER0 = 0 from another writer must not stop lossless or non-dithered files from opening.
+    let ints = gen_ints(dims, 0, 100, 3, 2);
+    let fz = int_fz(
+        16,
+        dims,
+        None,
+        Algo::Gzip1,
+        &[int_card("ZDITHER0", 0)],
+        &ints,
+    );
+    assert_eq!(
+        read_fz(&fz.build()),
+        read_plain(16, dims, &[], &be_ints(&ints, 16))
+    );
+    let samples = gen_floats(dims, 3);
+    let q = Quant {
+        mode: Dither::None,
+        dither0: 1,
+        columns: true,
+        scale: 0.5,
+    };
+    let mut fz = quantised_fz(dims, None, Algo::Gzip1, &q, &samples);
+    fz.extra.push(int_card("ZDITHER0", -7));
+    assert_quantised_within(&read_fz(&fz.build()), &samples, 8, 0.25 + 1e-3, "no dither");
+    let mut fz = float_fz(-32, dims, None, Algo::Gzip1, &samples);
+    fz.extra.push(int_card("ZDITHER0", 99_999));
+    assert_eq!(read_fz(&fz.build()).planes[0], displayed(&samples, 8));
+}

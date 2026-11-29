@@ -8,6 +8,9 @@ mod fits;
 mod raster;
 mod xisf;
 
+/// Most samples (width x height x channels) of one image any reader opens; the decoded planes need 4 bytes each.
+pub(crate) const MAX_SAMPLES: usize = 1 << 29;
+
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};

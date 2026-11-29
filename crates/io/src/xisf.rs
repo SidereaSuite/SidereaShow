@@ -35,8 +35,7 @@ const ZLIB_MAX_RATIO: u64 = 1032;
 const ZSTD_MAX_RATIO: u64 = 32768;
 /// Slack on the ratio checks for headers and checksums of tiny streams.
 const RATIO_SLACK: u64 = 1024;
-/// Most samples (width x height x channels) of one image; the decoded planes need 4 bytes per sample.
-const MAX_SAMPLES: usize = 1 << 29;
+use crate::MAX_SAMPLES;
 
 const DISTRIBUTED: &str = "Distributed XISF files (separate header and data) are not supported.";
 

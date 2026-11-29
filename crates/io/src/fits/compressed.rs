@@ -12,6 +12,7 @@ use super::read::{find, get_f64, get_int, get_text, sample_layout};
 use crate::{CardSource, Error, HeaderCard, ImageInfo, Value};
 use flate2::read::GzDecoder;
 use rayon::prelude::*;
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::sync::OnceLock;
@@ -20,8 +21,6 @@ use std::sync::OnceLock;
 /// with the block sizes accepted here (at most 256: 5 bits per all-zero block of 256) stays below it, so a declared
 /// image beyond this cannot be backed by the file and is rejected before any allocation.
 const MAX_SAMPLES_PER_BYTE: u64 = 1100;
-/// Most samples (width x height x planes) of one image, like the XISF reader; the decoded planes need 4 bytes each.
-const MAX_SAMPLES: u64 = 1 << 29;
 /// Slack for tiny files (a few bytes of heap can still describe a small constant image).
 const SAMPLES_SLACK: u64 = 1 << 16;
 /// Largest Rice block size accepted (cfitsio writes 16 to 64 in practice, 32 by default). It also keeps the
@@ -293,7 +292,18 @@ pub(crate) fn parse(
     index: usize,
     cards: &[HeaderCard],
     data_len: u64,
+    scale: (f64, f64),
+) -> Result<Option<Parsed>, Error> {
+    parse_with(index, cards, data_len, scale, crate::MAX_SAMPLES)
+}
+
+/// `parse` with the largest accepted image (in samples) as a parameter, so tests need no huge headers.
+fn parse_with(
+    index: usize,
+    cards: &[HeaderCard],
+    data_len: u64,
     (bzero, bscale): (f64, f64),
+    max_samples: usize,
 ) -> Result<Option<Parsed>, Error> {
     if !matches!(find(cards, "ZIMAGE"), Some(Value::Bool(true))) {
         return Ok(None);
@@ -327,9 +337,9 @@ pub(crate) fn parse(
     if total > data_len.saturating_mul(MAX_SAMPLES_PER_BYTE) + SAMPLES_SLACK {
         return Err(impossible());
     }
-    if total > MAX_SAMPLES {
+    if total > max_samples as u64 {
         return Err(bad(&format!(
-            "is too large: {total} samples, the limit is {MAX_SAMPLES}"
+            "is too large: {total} samples, the limit is {max_samples}"
         )));
     }
     let to_usize = |v: u64| usize::try_from(v).map_err(|_| impossible());
@@ -474,17 +484,20 @@ pub(crate) fn parse(
             "is a floating-point image compressed with Rice, which needs a ZSCALE",
         ));
     }
-    // ZDITHER0 is the 1-based start of the dither sequence (standard 4.0, section 10.2.2).
-    let dither0 = match int_at(cards, "ZDITHER0") {
-        None => 1,
-        Some(v) if (1..=N_RANDOM as i64).contains(&v) => v,
-        Some(_) => return Err(bad("has a ZDITHER0 outside 1 to 10000")),
-    };
     let quantiz = match quantiz_name.as_deref() {
         None | Some("NO_DITHER") => Quantiz::NoDither,
         Some("SUBTRACTIVE_DITHER_1") => Quantiz::Dither1,
         Some("SUBTRACTIVE_DITHER_2") => Quantiz::Dither2,
         Some(other) => Quantiz::Unknown(other.to_string()),
+    };
+    // ZDITHER0 is the 1-based start of the dither sequence (standard 4.0, section 10.2.2). Other writers may leave a
+    // placeholder in files that are not dithered, so it is only looked at when it is used.
+    let dithered = quantised && matches!(quantiz, Quantiz::Dither1 | Quantiz::Dither2);
+    let dither0 = match int_at(cards, "ZDITHER0") {
+        _ if !dithered => 1,
+        None => 1,
+        Some(v) if (1..=N_RANDOM as i64).contains(&v) => v,
+        Some(_) => return Err(bad("has a ZDITHER0 outside 1 to 10000")),
     };
 
     let info = ImageInfo {
@@ -580,11 +593,14 @@ pub(crate) fn decode(
     let plane_len = w
         .checked_mul(h)
         .ok_or_else(|| malformed(t.hdu, "declares an impossible image size"))?;
-    let mut planes: Vec<Vec<f32>> = wanted.iter().map(|_| vec![0f32; plane_len]).collect();
+    let mut planes: Vec<Vec<f32>> = Vec::with_capacity(wanted.len());
+    for _ in wanted {
+        planes.push(zeroed(plane_len).map_err(|_| image_too_large(t))?);
+    }
 
     // The table rows of all tiles; `parse` checked that they lie inside the table.
     let table_bytes = t.n_tiles * t.row_len;
-    let mut table = vec![0u8; table_bytes];
+    let mut table = zeroed::<u8>(table_bytes).map_err(|_| image_too_large(t))?;
     file.seek(SeekFrom::Start(data_offset))?;
     read_exact(file, &mut table, t.hdu)?;
 
@@ -777,7 +793,7 @@ fn read_job(
             ));
         }
         file.seek(SeekFrom::Start(data_offset + t.heap_start + off))?;
-        let mut bytes = vec![0u8; len as usize];
+        let mut bytes = zeroed::<u8>(len as usize).map_err(|_| image_too_large(t))?;
         read_exact(file, &mut bytes, t.hdu)?;
         Ok(Some(bytes))
     };
@@ -838,40 +854,84 @@ fn bad_tile(t: &TileImage, job: &Job, what: &str) -> Error {
     )
 }
 
+/// Why a tile could not be decoded: its data is damaged, or a buffer for it could not be allocated.
+#[derive(Debug, PartialEq, Eq)]
+enum Fail {
+    Damaged(&'static str),
+    NoMemory,
+}
+
+/// The error for an image whose buffers cannot be allocated.
+fn too_large_to_open(samples: usize) -> Error {
+    Error::Unsupported(format!(
+        "This image is too large to open ({samples} samples)."
+    ))
+}
+
+fn image_too_large(t: &TileImage) -> Error {
+    too_large_to_open(t.dims.iter().fold(1usize, |a, &d| a.saturating_mul(d)))
+}
+
+fn tile_error(t: &TileImage, job: &Job, f: Fail) -> Error {
+    match f {
+        Fail::Damaged(what) => bad_tile(t, job, what),
+        Fail::NoMemory => image_too_large(t),
+    }
+}
+
+/// An empty vector with room for exactly `n` items; reports an allocation failure instead of aborting.
+fn reserved<T>(n: usize) -> Result<Vec<T>, Fail> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n).map_err(|_| Fail::NoMemory)?;
+    Ok(v)
+}
+
+/// A zero-filled vector of `n` items that reports an allocation failure instead of aborting.
+fn zeroed<T: Clone + Default>(n: usize) -> Result<Vec<T>, Fail> {
+    let mut v = reserved(n)?;
+    v.resize(n, T::default());
+    Ok(v)
+}
+
 fn decode_tile(t: &TileImage, job: &Job, scale: (f64, f64)) -> Result<Vec<f32>, Error> {
     let n = job.size.iter().product::<usize>();
     let elem = (t.zbitpix.unsigned_abs() / 8) as usize;
     let raw_len = n
         .checked_mul(elem)
         .ok_or_else(|| bad_tile(t, job, "the tile is too large"))?;
+    decode_payload(t, job, n, raw_len, elem, scale).map_err(|f| tile_error(t, job, f))
+}
+
+fn decode_payload(
+    t: &TileImage,
+    job: &Job,
+    n: usize,
+    raw_len: usize,
+    elem: usize,
+    scale: (f64, f64),
+) -> Result<Vec<f32>, Fail> {
     match &job.payload {
         Payload::Raw(bytes) => {
             if bytes.len() != raw_len {
-                return Err(bad_tile(t, job, "its uncompressed data has the wrong size"));
+                return Err(Fail::Damaged("its uncompressed data has the wrong size"));
             }
-            Ok(samples_to_f32(bytes, t.zbitpix, scale))
+            samples_to_f32(bytes, t.zbitpix, scale)
         }
-        Payload::Gzip(bytes) => {
-            let raw = gunzip(bytes, raw_len).map_err(|e| bad_tile(t, job, e))?;
-            Ok(samples_to_f32(&raw, t.zbitpix, scale))
-        }
+        Payload::Gzip(bytes) => samples_to_f32(&gunzip(bytes, raw_len)?, t.zbitpix, scale),
         Payload::Compressed(bytes) => {
             if t.quantised {
-                let q = quantised_ints(t, job, bytes, n)?;
-                Ok(unquantise(t, job, &q, scale))
+                let q = quantised_ints(t, bytes, n)?;
+                unquantise(t, job, &q, scale)
             } else {
                 match &t.algo {
                     Algo::Rice { block, bytepix } => {
-                        let q = rice_decode(bytes, n, *block, *bytepix)
-                            .ok_or_else(|| bad_tile(t, job, "the Rice data ends early"))?;
-                        Ok(q.iter()
-                            .map(|&v| (scale.0 + scale.1 * f64::from(v)) as f32)
-                            .collect())
+                        let q = rice_decode(bytes, n, *block, *bytepix)?;
+                        let mut out = reserved(q.len())?;
+                        out.extend(q.iter().map(|&v| (scale.0 + scale.1 * f64::from(v)) as f32));
+                        Ok(out)
                     }
                     algo => {
-                        let raw = plain_bytes(algo, bytes, raw_len, elem)
-                            .map_err(|e| bad_tile(t, job, e))?;
-                        Ok(samples_to_f32(&raw, t.zbitpix, scale))
+                        samples_to_f32(&plain_bytes(algo, bytes, raw_len, elem)?, t.zbitpix, scale)
                     }
                 }
             }
@@ -880,79 +940,89 @@ fn decode_tile(t: &TileImage, job: &Job, scale: (f64, f64)) -> Result<Vec<f32>, 
 }
 
 /// The scaled integers of a quantised tile.
-fn quantised_ints(t: &TileImage, job: &Job, bytes: &[u8], n: usize) -> Result<Vec<i32>, Error> {
+fn quantised_ints(t: &TileImage, bytes: &[u8], n: usize) -> Result<Vec<i32>, Fail> {
     match &t.algo {
-        Algo::Rice { block, bytepix } => rice_decode(bytes, n, *block, *bytepix)
-            .ok_or_else(|| bad_tile(t, job, "the Rice data ends early")),
+        Algo::Rice { block, bytepix } => rice_decode(bytes, n, *block, *bytepix),
         algo => {
-            let raw = plain_bytes(algo, bytes, n * 4, 4).map_err(|e| bad_tile(t, job, e))?;
-            Ok(raw
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| i32::from_be_bytes(*b))
-                .collect())
+            let raw = plain_bytes(algo, bytes, n.saturating_mul(4), 4)?;
+            let mut out = reserved(n)?;
+            out.extend(
+                raw.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| i32::from_be_bytes(*b)),
+            );
+            Ok(out)
         }
     }
 }
 
 /// Bytes of a tile compressed with GZIP_1, GZIP_2 or not at all, in the original big-endian layout.
-fn plain_bytes(
+fn plain_bytes<'a>(
     algo: &Algo,
-    bytes: &[u8],
+    bytes: &'a [u8],
     len: usize,
     elem: usize,
-) -> Result<Vec<u8>, &'static str> {
+) -> Result<Cow<'a, [u8]>, Fail> {
     match algo {
-        Algo::Gzip1 => gunzip(bytes, len),
-        Algo::Gzip2 => gunzip(bytes, len).map(|raw| unshuffle(&raw, elem)),
+        Algo::Gzip1 => gunzip(bytes, len).map(Cow::Owned),
+        Algo::Gzip2 => unshuffle(&gunzip(bytes, len)?, elem).map(Cow::Owned),
         _ => {
             if bytes.len() == len {
-                Ok(bytes.to_vec())
+                Ok(Cow::Borrowed(bytes))
             } else {
-                Err("its uncompressed data has the wrong size")
+                Err(Fail::Damaged("its uncompressed data has the wrong size"))
             }
         }
     }
 }
 
-/// Inflates a gzip stream that must hold exactly `len` bytes. Never reserves more than a gzip stream of this size can
-/// produce (a deflate stream expands at most 1032 times).
-fn gunzip(bytes: &[u8], len: usize) -> Result<Vec<u8>, &'static str> {
-    let mut out = Vec::with_capacity(len.min(bytes.len().saturating_mul(1032).saturating_add(64)));
-    GzDecoder::new(bytes)
-        .take(len as u64 + 1)
-        .read_to_end(&mut out)
-        .map_err(|_| "the gzip data is corrupt")?;
-    if out.len() == len {
-        Ok(out)
-    } else {
-        Err("the gzip data has the wrong size")
+/// Inflates a gzip stream that must hold exactly `len` bytes. A deflate stream expands at most 1032 times, so a
+/// longer claim is wrong without inflating anything and no buffer larger than the stream can fill is reserved.
+fn gunzip(bytes: &[u8], len: usize) -> Result<Vec<u8>, Fail> {
+    const WRONG_SIZE: Fail = Fail::Damaged("the gzip data has the wrong size");
+    if len > bytes.len().saturating_mul(1032).saturating_add(64) {
+        return Err(WRONG_SIZE);
+    }
+    let mut out = zeroed::<u8>(len)?;
+    let mut decoder = GzDecoder::new(bytes);
+    decoder.read_exact(&mut out).map_err(|e| match e.kind() {
+        ErrorKind::UnexpectedEof => WRONG_SIZE,
+        _ => Fail::Damaged("the gzip data is corrupt"),
+    })?;
+    // The stream must end exactly here.
+    let mut extra = [0u8; 1];
+    match decoder.read(&mut extra) {
+        Ok(0) => Ok(out),
+        Ok(_) => Err(WRONG_SIZE),
+        Err(_) => Err(Fail::Damaged("the gzip data is corrupt")),
     }
 }
 
 /// Undoes the byte shuffle of GZIP_2: the file stores the most significant bytes of all samples first, then the next
 /// byte of all samples, and so on.
-fn unshuffle(shuffled: &[u8], elem: usize) -> Vec<u8> {
+fn unshuffle(shuffled: &[u8], elem: usize) -> Result<Vec<u8>, Fail> {
     let n = shuffled.len().checked_div(elem).unwrap_or(0);
-    let mut out = vec![0u8; shuffled.len()];
+    let mut out = zeroed::<u8>(shuffled.len())?;
     for b in 0..elem {
         for i in 0..n {
             out[i * elem + b] = shuffled[b * n + i];
         }
     }
-    out
+    Ok(out)
 }
 
 /// Big-endian samples of the original image type as physical values.
-fn samples_to_f32(bytes: &[u8], bitpix: i64, s: (f64, f64)) -> Vec<f32> {
-    fn map<const N: usize>(bytes: &[u8], s: (f64, f64), f: impl Fn([u8; N]) -> f64) -> Vec<f32> {
-        bytes
-            .as_chunks::<N>()
-            .0
-            .iter()
-            .map(|b| (s.0 + s.1 * f(*b)) as f32)
-            .collect()
+fn samples_to_f32(bytes: &[u8], bitpix: i64, s: (f64, f64)) -> Result<Vec<f32>, Fail> {
+    fn map<const N: usize>(
+        bytes: &[u8],
+        s: (f64, f64),
+        f: impl Fn([u8; N]) -> f64,
+    ) -> Result<Vec<f32>, Fail> {
+        let chunks = bytes.as_chunks::<N>().0;
+        let mut out = reserved(chunks.len())?;
+        out.extend(chunks.iter().map(|b| (s.0 + s.1 * f(*b)) as f32));
+        Ok(out)
     }
     match bitpix {
         8 => map::<1>(bytes, s, |b| f64::from(b[0])),
@@ -1030,7 +1100,8 @@ impl<'a> BitReader<'a> {
 
 /// Rice decoding (`fits_rdecomp` of cfitsio): `n` samples of `bytepix` bytes, differences coded per block.
 /// Samples are returned as the signed integers they were encoded from (unsigned for one byte).
-fn rice_decode(data: &[u8], n: usize, block: usize, bytepix: usize) -> Option<Vec<i32>> {
+fn rice_decode(data: &[u8], n: usize, block: usize, bytepix: usize) -> Result<Vec<i32>, Fail> {
+    const ENDS_EARLY: Fail = Fail::Damaged("the Rice data ends early");
     let (fsbits, fsmax, bbits) = match bytepix {
         1 => (3u32, 6u32, 8u32),
         2 => (4, 14, 16),
@@ -1041,7 +1112,12 @@ fn rice_decode(data: &[u8], n: usize, block: usize, bytepix: usize) -> Option<Ve
     } else {
         (1u32 << (8 * bytepix)) - 1
     };
-    let first = data.get(..bytepix)?;
+    let first = data.get(..bytepix).ok_or(ENDS_EARLY)?;
+    // Every block costs at least `fsbits` bits, which bounds what a stream of this length can hold.
+    let capacity = (data.len().saturating_mul(8) / fsbits as usize).saturating_add(1);
+    if n > capacity.saturating_mul(block) {
+        return Err(ENDS_EARLY);
+    }
     let mut last = first.iter().fold(0u32, |acc, &b| (acc << 8) | u32::from(b));
     let to_signed = |v: u32| -> i32 {
         match bytepix {
@@ -1051,32 +1127,32 @@ fn rice_decode(data: &[u8], n: usize, block: usize, bytepix: usize) -> Option<Ve
         }
     };
     let mut bits = BitReader::new(&data[bytepix..]);
-    let mut out: Vec<i32> = Vec::with_capacity(n.min(1 << 24));
+    let mut out: Vec<i32> = reserved(n)?;
     let unmap = |d: u32| if d & 1 == 0 { d >> 1 } else { !(d >> 1) };
     while out.len() < n {
-        let fs = i64::from(bits.read(fsbits)?) - 1;
+        let fs = i64::from(bits.read(fsbits).ok_or(ENDS_EARLY)?) - 1;
         let count = block.min(n - out.len());
         if fs < 0 {
             // Low entropy: every difference in the block is zero.
             out.extend(std::iter::repeat_n(to_signed(last), count));
         } else if fs as u32 >= fsmax {
             for _ in 0..count {
-                let d = bits.read(bbits)?;
+                let d = bits.read(bbits).ok_or(ENDS_EARLY)?;
                 last = unmap(d).wrapping_add(last) & mask;
                 out.push(to_signed(last));
             }
         } else {
             let fs = fs as u32;
             for _ in 0..count {
-                let zeros = bits.zeros()?;
-                let low = bits.read(fs)?;
+                let zeros = bits.zeros().ok_or(ENDS_EARLY)?;
+                let low = bits.read(fs).ok_or(ENDS_EARLY)?;
                 let d = ((u64::from(zeros) << fs) | u64::from(low)) as u32;
                 last = unmap(d).wrapping_add(last) & mask;
                 out.push(to_signed(last));
             }
         }
     }
-    Some(out)
+    Ok(out)
 }
 
 // ---- quantisation ------------------------------------------------------------------------------------------------
@@ -1099,14 +1175,14 @@ fn randoms() -> &'static [f32; N_RANDOM] {
 }
 
 /// Turns the integers of a quantised tile back into floating-point physical values (standard 4.0, section 10.2).
-fn unquantise(t: &TileImage, job: &Job, q: &[i32], s: (f64, f64)) -> Vec<f32> {
+fn unquantise(t: &TileImage, job: &Job, q: &[i32], s: (f64, f64)) -> Result<Vec<f32>, Fail> {
     let table = randoms();
     let dither = matches!(t.quantiz, Quantiz::Dither1 | Quantiz::Dither2);
     let zero_marker = t.quantiz == Quantiz::Dither2;
     // The random sequence starts at a position given by the tile number and ZDITHER0.
     let mut seed = (job.index as i64 + t.dither0 - 1).rem_euclid(N_RANDOM as i64) as usize;
     let mut next = (table[seed] * 500.0) as usize;
-    let mut out = Vec::with_capacity(q.len());
+    let mut out = reserved(q.len())?;
     for &v in q {
         let value = if Some(v) == job.blank {
             f64::NAN
@@ -1129,7 +1205,7 @@ fn unquantise(t: &TileImage, job: &Job, q: &[i32], s: (f64, f64)) -> Vec<f32> {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -1177,13 +1253,13 @@ mod tests {
     fn unshuffle_restores_big_endian_samples() {
         // Two 4-byte samples 0x01020304 and 0x05060708, shuffled by byte position.
         let shuffled = [1u8, 5, 2, 6, 3, 7, 4, 8];
-        assert_eq!(unshuffle(&shuffled, 4), [1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(unshuffle(&shuffled, 4), Ok(vec![1, 2, 3, 4, 5, 6, 7, 8]));
     }
 
     #[test]
     fn rice_stream_that_ends_early_is_rejected() {
-        assert_eq!(rice_decode(&[0, 0, 0], 4, 32, 4), None);
-        assert_eq!(rice_decode(&[0, 0, 0, 7], 4, 32, 4), None);
+        assert!(rice_decode(&[0, 0, 0], 4, 32, 4).is_err());
+        assert!(rice_decode(&[0, 0, 0, 7], 4, 32, 4).is_err());
     }
 
     #[test]
@@ -1213,5 +1289,93 @@ mod tests {
         }
         assert!(is_structural_key("NAXIS2"));
         assert!(!is_structural_key("NAXISX"));
+    }
+
+    #[test]
+    fn a_failed_allocation_is_an_unsupported_error_not_an_abort() {
+        assert_eq!(zeroed::<f32>(usize::MAX / 8), Err(Fail::NoMemory));
+        assert_eq!(reserved::<u8>(usize::MAX), Err(Fail::NoMemory));
+        assert_eq!(zeroed::<u8>(3), Ok(vec![0, 0, 0]));
+        match too_large_to_open(7) {
+            Error::Unsupported(m) => assert_eq!(m, "This image is too large to open (7 samples)."),
+            other => panic!("expected Unsupported, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn gunzip_checks_the_size_before_reserving_and_demands_an_exact_end() {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::Write;
+        let mut e = GzEncoder::new(Vec::new(), Compression::default());
+        e.write_all(&[7u8; 100]).unwrap();
+        let gz = e.finish().unwrap();
+        assert_eq!(gunzip(&gz, 100), Ok(vec![7u8; 100]));
+        // Too short, too long and an absurd claim (no buffer of this size may be reserved for 30 bytes of input).
+        assert!(matches!(gunzip(&gz, 99), Err(Fail::Damaged(_))));
+        assert!(matches!(gunzip(&gz, 101), Err(Fail::Damaged(_))));
+        assert!(matches!(gunzip(&gz, usize::MAX / 2), Err(Fail::Damaged(_))));
+        assert!(matches!(gunzip(&[1, 2, 3], 4), Err(Fail::Damaged(_))));
+    }
+
+    #[test]
+    fn rice_decode_does_not_reserve_more_than_the_stream_can_hold() {
+        assert!(matches!(
+            rice_decode(&[0u8; 12], usize::MAX / 8, 32, 4),
+            Err(Fail::Damaged(_))
+        ));
+    }
+
+    fn header(zbitpix: i64, axes: &[i64], extra: &[(&str, Value)]) -> Vec<HeaderCard> {
+        let mut cards = vec![
+            ("ZIMAGE", Value::Bool(true)),
+            ("ZCMPTYPE", Value::Text("GZIP_1".into())),
+            ("ZBITPIX", Value::Int(zbitpix)),
+            ("ZNAXIS", Value::Int(axes.len() as i64)),
+        ];
+        let owned: Vec<(String, Value)> = axes
+            .iter()
+            .enumerate()
+            .map(|(i, &d)| (format!("ZNAXIS{}", i + 1), Value::Int(d)))
+            .collect();
+        let mut out: Vec<HeaderCard> = cards.drain(..).map(|(k, v)| card(k, v, None)).collect();
+        out.extend(owned.into_iter().map(|(k, v)| card(&k, v, None)));
+        for (k, v) in [
+            ("NAXIS", Value::Int(2)),
+            ("NAXIS1", Value::Int(8)),
+            ("NAXIS2", Value::Int(axes[1])),
+            ("TFIELDS", Value::Int(1)),
+            ("TTYPE1", Value::Text("COMPRESSED_DATA".into())),
+            ("TFORM1", Value::Text("1PB(10)".into())),
+        ] {
+            out.push(card(k, v, None));
+        }
+        out.extend(extra.iter().map(|(k, v)| card(k, v.clone(), None)));
+        out
+    }
+
+    #[test]
+    fn the_sample_cap_is_a_parameter_of_parse_with() {
+        let cards = header(8, &[11, 10], &[]);
+        let data_len = 1 << 20;
+        match parse_with(1, &cards, data_len, (0.0, 1.0), 100) {
+            Err(Error::Malformed(m)) => assert!(m.contains("too large"), "{m}"),
+            other => panic!("expected Malformed, got {:?}", other.map(|p| p.is_some())),
+        }
+        assert!(
+            parse_with(1, &cards, data_len, (0.0, 1.0), 110)
+                .unwrap()
+                .is_some()
+        );
+        let cards = header(8, &[10, 10], &[]);
+        assert!(
+            parse_with(1, &cards, data_len, (0.0, 1.0), 100)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn the_default_cap_is_the_shared_one() {
+        assert_eq!(crate::MAX_SAMPLES, 1 << 29);
     }
 }
