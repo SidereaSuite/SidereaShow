@@ -6,6 +6,8 @@ use crate::common::{bool_card, int_card, raw_card, str_card};
 use flate2::{Compression, write::GzEncoder};
 use std::io::Write;
 
+pub mod cfitsio_fixtures;
+
 // ---- Rice --------------------------------------------------------------------------------------------------------
 
 struct BitWriter {
@@ -260,6 +262,8 @@ pub struct Fz {
     pub wide: bool,
     /// Per-tile ZSCALE, ZZERO and ZBLANK columns.
     pub scale_columns: bool,
+    /// With `scale_columns`: also a ZBLANK column (a fixed ZBLANK keyword is the alternative).
+    pub blank_column: bool,
     pub gzip_column: bool,
     pub raw_column: bool,
     /// (tile, count, offset) descriptors of COMPRESSED_DATA that replace the real ones.
@@ -281,6 +285,7 @@ impl Fz {
             tiles: Vec::new(),
             wide: false,
             scale_columns: false,
+            blank_column: true,
             gzip_column: false,
             raw_column: false,
             corrupt: Vec::new(),
@@ -310,7 +315,9 @@ impl Fz {
         if self.scale_columns {
             columns.push(("ZSCALE", "1D".into(), 8));
             columns.push(("ZZERO", "1D".into(), 8));
-            columns.push(("ZBLANK", "1J".into(), 4));
+            if self.blank_column {
+                columns.push(("ZBLANK", "1J".into(), 4));
+            }
         }
         let row_len: usize = columns.iter().map(|c| c.2).sum();
 
@@ -347,7 +354,9 @@ impl Fz {
             if self.scale_columns {
                 table.extend(t.scale.to_be_bytes());
                 table.extend(t.zero.to_be_bytes());
-                table.extend(t.blank.to_be_bytes());
+                if self.blank_column {
+                    table.extend(t.blank.to_be_bytes());
+                }
             }
         }
 

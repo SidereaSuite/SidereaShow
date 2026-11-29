@@ -8,8 +8,8 @@
 //! images that were quantised (with `NO_DITHER`, `SUBTRACTIVE_DITHER_1` or `SUBTRACTIVE_DITHER_2`) or stored losslessly.
 //! `HCOMPRESS_1`, `PLIO_1` and unknown algorithms are reported as `Error::Unsupported` when the pixels are read.
 
-use super::read::{find, get_f64, get_int, get_text};
-use crate::{CardSource, Error, HeaderCard, ImageInfo, SampleKind, Value};
+use super::read::{find, get_f64, get_int, get_text, sample_layout};
+use crate::{CardSource, Error, HeaderCard, ImageInfo, Value};
 use flate2::read::GzDecoder;
 use rayon::prelude::*;
 use std::fs::File;
@@ -17,12 +17,16 @@ use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::sync::OnceLock;
 
 /// Upper bound for the samples a file can hold per byte of table and heap. Deflate reaches 1032:1 on bytes and Rice
-/// stays far below, so a declared image beyond this cannot be backed by the file and is rejected before any allocation.
+/// with the block sizes accepted here (at most 256: 5 bits per all-zero block of 256) stays below it, so a declared
+/// image beyond this cannot be backed by the file and is rejected before any allocation.
 const MAX_SAMPLES_PER_BYTE: u64 = 1100;
+/// Most samples (width x height x planes) of one image, like the XISF reader; the decoded planes need 4 bytes each.
+const MAX_SAMPLES: u64 = 1 << 29;
 /// Slack for tiny files (a few bytes of heap can still describe a small constant image).
 const SAMPLES_SLACK: u64 = 1 << 16;
-/// Largest Rice block size accepted (cfitsio writes 16 to 64 in practice, 32 by default).
-const MAX_BLOCK_SIZE: i64 = 1 << 12;
+/// Largest Rice block size accepted (cfitsio writes 16 to 64 in practice, 32 by default). It also keeps the
+/// samples-per-byte bound above valid for all-zero blocks.
+const MAX_BLOCK_SIZE: i64 = 256;
 /// Size of the dither table of the standard.
 const N_RANDOM: usize = 10_000;
 /// cfitsio's marker for a pixel that was exactly zero in `SUBTRACTIVE_DITHER_2`.
@@ -168,10 +172,11 @@ fn int_at(cards: &[HeaderCard], key: &str) -> Option<i64> {
 
 /// Keywords that describe the compressed table and are shown as their own group.
 fn is_compression_key(key: &str) -> bool {
-    const FIXED: [&str; 17] = [
+    // CHECKSUM and DATASUM verify the table; the checksums of the image itself are ZHECKSUM and ZDATASUM.
+    const FIXED: [&str; 19] = [
         "ZIMAGE", "ZCMPTYPE", "ZBITPIX", "ZNAXIS", "ZSIMPLE", "ZTENSION", "ZPCOUNT", "ZGCOUNT",
         "ZEXTEND", "ZQUANTIZ", "ZDITHER0", "ZBLANK", "ZSCALE", "ZZERO", "ZMASKCMP", "TFIELDS",
-        "THEAP",
+        "THEAP", "CHECKSUM", "DATASUM",
     ];
     const NUMBERED: [&str; 12] = [
         "ZNAXIS", "ZTILE", "ZNAME", "ZVAL", "TTYPE", "TFORM", "TDIM", "TUNIT", "TZERO", "TSCAL",
@@ -259,7 +264,16 @@ fn rebuild_header(cards: &[HeaderCard], zbitpix: i64, znaxis: &[u64]) -> Vec<Hea
     }
     for c in cards {
         if !is_structural_key(&c.key) && !is_compression_key(&c.key) {
-            out.push(c.clone());
+            // The image's own checksums are stored as ZHECKSUM/ZDATASUM.
+            let key = match c.key.as_str() {
+                "ZHECKSUM" => "CHECKSUM",
+                "ZDATASUM" => "DATASUM",
+                other => other,
+            };
+            out.push(HeaderCard {
+                key: key.to_string(),
+                ..c.clone()
+            });
         }
     }
     for c in cards {
@@ -279,6 +293,7 @@ pub(crate) fn parse(
     index: usize,
     cards: &[HeaderCard],
     data_len: u64,
+    (bzero, bscale): (f64, f64),
 ) -> Result<Option<Parsed>, Error> {
     if !matches!(find(cards, "ZIMAGE"), Some(Value::Bool(true))) {
         return Ok(None);
@@ -311,6 +326,11 @@ pub(crate) fn parse(
         .ok_or_else(impossible)?;
     if total > data_len.saturating_mul(MAX_SAMPLES_PER_BYTE) + SAMPLES_SLACK {
         return Err(impossible());
+    }
+    if total > MAX_SAMPLES {
+        return Err(bad(&format!(
+            "is too large: {total} samples, the limit is {MAX_SAMPLES}"
+        )));
     }
     let to_usize = |v: u64| usize::try_from(v).map_err(|_| impossible());
     let dims = [
@@ -445,11 +465,21 @@ pub(crate) fn parse(
     let quantiz_name = get_text(cards, "ZQUANTIZ").map(str::to_ascii_uppercase);
     let zscale_col = num_col("ZSCALE");
     let zscale_kw = get_f64(cards, "ZSCALE");
+    // Scaled integers need a scale; ZQUANTIZ = NONE means the floats are stored as they are.
     let quantised = zbitpix < 0
-        && (matches!(&quantiz_name, Some(q) if q != "NONE")
-            || zscale_col.is_some()
-            || zscale_kw.is_some()
-            || matches!(algo, Algo::Rice { .. }));
+        && quantiz_name.as_deref() != Some("NONE")
+        && (zscale_col.is_some() || zscale_kw.is_some());
+    if zbitpix < 0 && !quantised && matches!(algo, Algo::Rice { .. }) {
+        return Err(bad(
+            "is a floating-point image compressed with Rice, which needs a ZSCALE",
+        ));
+    }
+    // ZDITHER0 is the 1-based start of the dither sequence (standard 4.0, section 10.2.2).
+    let dither0 = match int_at(cards, "ZDITHER0") {
+        None => 1,
+        Some(v) if (1..=N_RANDOM as i64).contains(&v) => v,
+        Some(_) => return Err(bad("has a ZDITHER0 outside 1 to 10000")),
+    };
     let quantiz = match quantiz_name.as_deref() {
         None | Some("NO_DITHER") => Quantiz::NoDither,
         Some("SUBTRACTIVE_DITHER_1") => Quantiz::Dither1,
@@ -461,7 +491,7 @@ pub(crate) fn parse(
         width: dims[0],
         height: dims[1],
         depth: dims[2],
-        sample: sample_kind(zbitpix, cards),
+        sample: sample_layout(zbitpix, bzero, bscale).kind,
         compression: Some(match name.as_str() {
             "RICE_ONE" => "RICE_1".to_string(),
             _ => name,
@@ -480,7 +510,7 @@ pub(crate) fn parse(
             tile,
             quantised,
             quantiz,
-            dither0: int_at(cards, "ZDITHER0").unwrap_or(1),
+            dither0,
             zscale_kw,
             zzero_kw: get_f64(cards, "ZZERO"),
             blank_kw: int_at(cards, "ZBLANK").or_else(|| int_at(cards, "BLANK")),
@@ -496,22 +526,6 @@ pub(crate) fn parse(
             zblank_col: num_col("ZBLANK"),
         },
     }))
-}
-
-/// Same convention as the plain reader: signed 16/32 bit with the unsigned BZERO is reported as `U16`/`U32`.
-fn sample_kind(zbitpix: i64, cards: &[HeaderCard]) -> SampleKind {
-    let bzero = get_f64(cards, "BZERO").unwrap_or(0.0);
-    let bscale = get_f64(cards, "BSCALE").unwrap_or(1.0);
-    match zbitpix {
-        8 => SampleKind::U8,
-        16 if bzero == 32768.0 && bscale == 1.0 => SampleKind::U16,
-        16 => SampleKind::I16,
-        32 if bzero == 2147483648.0 && bscale == 1.0 => SampleKind::U32,
-        32 => SampleKind::I32,
-        64 => SampleKind::I64,
-        -32 => SampleKind::F32,
-        _ => SampleKind::F64,
-    }
 }
 
 // ---- decoding ----------------------------------------------------------------------------------------------------
@@ -550,6 +564,12 @@ pub(crate) fn decode(
         return Err(Error::Unsupported(format!(
             "This FITS file uses {name} compression, which Siderea Show cannot read yet."
         )));
+    }
+    if matches!(t.algo, Algo::Rice { .. }) && t.zbitpix == 64 {
+        return Err(Error::Unsupported(
+            "This FITS file uses Rice compression for 64-bit integers, which the FITS standard does not define."
+                .into(),
+        ));
     }
     if let (true, Quantiz::Unknown(name)) = (t.quantised, &t.quantiz) {
         return Err(Error::Unsupported(format!(
@@ -650,25 +670,48 @@ fn num_value(row: &[u8], col: NumColumn) -> Option<f64> {
     })
 }
 
-/// (byte length, heap offset) of the array a descriptor points at; `None` for an empty array.
-fn descriptor(row: &[u8], col: VarColumn) -> Option<(u64, u64)> {
-    let b = row.get(col.offset..)?;
+/// (byte length, heap offset) of the array a descriptor points at; `Ok(None)` for an empty array and `Err` for a
+/// negative 64-bit value. 32-bit (`P`) descriptors are unsigned, like cfitsio reads them.
+fn descriptor(row: &[u8], col: VarColumn) -> Result<Option<(u64, u64)>, ()> {
+    let b = row.get(col.offset..).ok_or(())?;
+    let word = |range: std::ops::Range<usize>| -> Result<[u8; 8], ()> {
+        b.get(range)
+            .and_then(|s| <[u8; 8]>::try_from(s).ok())
+            .ok_or(())
+    };
     let (count, off) = if col.wide {
+        let (c, o) = (
+            i64::from_be_bytes(word(0..8)?),
+            i64::from_be_bytes(word(8..16)?),
+        );
         (
-            i64::from_be_bytes(b.get(..8)?.try_into().ok()?),
-            i64::from_be_bytes(b.get(8..16)?.try_into().ok()?),
+            u64::try_from(c).map_err(|_| ())?,
+            u64::try_from(o).map_err(|_| ())?,
         )
     } else {
+        let w = word(0..8)?;
         (
-            i64::from(i32::from_be_bytes(b.get(..4)?.try_into().ok()?)),
-            i64::from(i32::from_be_bytes(b.get(4..8)?.try_into().ok()?)),
+            u64::from(u32::from_be_bytes([w[0], w[1], w[2], w[3]])),
+            u64::from(u32::from_be_bytes([w[4], w[5], w[6], w[7]])),
         )
     };
-    let count = u64::try_from(count).ok().filter(|&c| c > 0)?;
-    Some((
-        count.saturating_mul(col.elem as u64),
-        u64::try_from(off).ok()?,
-    ))
+    if count == 0 {
+        return Ok(None);
+    }
+    Ok(Some((count.saturating_mul(col.elem as u64), off)))
+}
+
+/// Largest byte length a valid gzip stream of `raw` bytes can have (stored blocks plus header and trailer).
+fn gzip_limit(raw: usize) -> usize {
+    raw.saturating_add(raw / 512).saturating_add(1024)
+}
+
+/// Largest byte length a Rice stream of `n` samples can have: the first sample, every sample directly coded
+/// (twice over, normal coding of a block may cost more than that) and the block headers.
+fn rice_limit(n: usize, block: usize, bytepix: usize) -> usize {
+    n.saturating_mul(2 * bytepix)
+        .saturating_add(n.div_ceil(block))
+        .saturating_add(bytepix + 16)
 }
 
 /// Reads the compressed bytes of tile `index` from the heap.
@@ -693,8 +736,26 @@ fn read_job(
         t.tile[2].min(t.dims[2] - origin[2]),
     ];
 
-    let mut fetch = |col: VarColumn| -> Result<Option<Vec<u8>>, Error> {
-        let Some((len, off)) = descriptor(row, col) else {
+    // Byte lengths no valid tile of this size exceeds; descriptors beyond them (e.g. many tiles pointing at the same
+    // large heap region) are rejected before anything is read.
+    let n = size.iter().product::<usize>();
+    let raw_len = n.saturating_mul((t.zbitpix.unsigned_abs() / 8) as usize);
+    let compressed_limit = match &t.algo {
+        Algo::Rice { block, bytepix } => rice_limit(n, *block, *bytepix),
+        Algo::Gzip1 | Algo::Gzip2 if t.quantised => gzip_limit(n.saturating_mul(4)),
+        Algo::Gzip1 | Algo::Gzip2 => gzip_limit(raw_len),
+        _ if t.quantised => n.saturating_mul(4),
+        _ => raw_len,
+    };
+
+    let mut fetch = |col: VarColumn, limit: usize| -> Result<Option<Vec<u8>>, Error> {
+        let desc = descriptor(row, col).map_err(|()| {
+            malformed(
+                t.hdu,
+                &format!("has a negative array descriptor in tile {}", index + 1),
+            )
+        })?;
+        let Some((len, off)) = desc else {
             return Ok(None);
         };
         if off.checked_add(len).is_none_or(|end| end > t.heap_len) {
@@ -706,16 +767,35 @@ fn read_job(
                 ),
             ));
         }
+        if len > limit as u64 {
+            return Err(malformed(
+                t.hdu,
+                &format!(
+                    "has tile {} with {len} compressed bytes, larger than any valid tile of {n} pixels",
+                    index + 1
+                ),
+            ));
+        }
         file.seek(SeekFrom::Start(data_offset + t.heap_start + off))?;
         let mut bytes = vec![0u8; len as usize];
         read_exact(file, &mut bytes, t.hdu)?;
         Ok(Some(bytes))
     };
-    let payload = if let Some(b) = fetch(t.compressed)? {
+    let payload = if let Some(b) = fetch(t.compressed, compressed_limit)? {
         Payload::Compressed(b)
-    } else if let Some(b) = t.gzip_fallback.map(&mut fetch).transpose()?.flatten() {
+    } else if let Some(b) = t
+        .gzip_fallback
+        .map(|c| fetch(c, gzip_limit(raw_len)))
+        .transpose()?
+        .flatten()
+    {
         Payload::Gzip(b)
-    } else if let Some(b) = t.raw_fallback.map(&mut fetch).transpose()?.flatten() {
+    } else if let Some(b) = t
+        .raw_fallback
+        .map(|c| fetch(c, raw_len))
+        .transpose()?
+        .flatten()
+    {
         Payload::Raw(b)
     } else {
         return Err(malformed(

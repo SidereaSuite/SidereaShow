@@ -1075,7 +1075,7 @@ fn flipping_bytes_never_panics() {
     for (n, original) in files.iter().enumerate() {
         let path = dir.path().join(format!("fuzz{n}.fz"));
         for pos in (0..original.len()).step_by(7) {
-            for pattern in [0xffu8, 0x80, 0x00] {
+            for pattern in [0xffu8, 0x80, 0x01] {
                 let mut bytes = original.clone();
                 bytes[pos] ^= pattern;
                 std::fs::write(&path, &bytes).unwrap();
@@ -1380,10 +1380,313 @@ fn a_26_megapixel_rice_file_made_by_fpack_decodes_quickly() {
     let doc = open(&fz).unwrap();
     let start = std::time::Instant::now();
     let img = read_image(&doc, 1, None).unwrap();
+    let elapsed = start.elapsed();
     println!(
         "26 MP Rice read: {:?} ({} bytes compressed)",
-        start.elapsed(),
+        elapsed,
         std::fs::metadata(&fz).unwrap().len()
     );
     assert_eq!(img.planes[0].len(), w * h);
+    assert!(
+        elapsed < std::time::Duration::from_millis(500),
+        "26 MP Rice read took {elapsed:?}"
+    );
+}
+
+// ---- fix round 1 -------------------------------------------------------------------------------------------------
+
+fn open_error(fz: &Fz) -> Error {
+    let dir = TempDir::new();
+    let path = dir.write("e.fits.fz", &fz.build());
+    match open(&path) {
+        Err(e) => e,
+        Ok(_) => panic!("expected open to fail"),
+    }
+}
+
+#[test]
+fn a_hostile_zdither0_is_rejected_when_opening_instead_of_overflowing() {
+    let dims = [8, 3, 1];
+    let samples = gen_floats(dims, 3);
+    for value in [i64::MIN, i64::MAX, 0, -1, 10_001] {
+        let q = Quant {
+            mode: Dither::One,
+            dither0: 1,
+            columns: true,
+            scale: 0.5,
+        };
+        let mut fz = quantised_fz(dims, None, Algo::Gzip1, &q, &samples);
+        fz.extra.retain(|c| !c.starts_with(b"ZDITHER0"));
+        fz.extra.push(int_card("ZDITHER0", value));
+        match open_error(&fz) {
+            Error::Malformed(m) => assert!(m.contains("ZDITHER0"), "{value}: {m}"),
+            other => panic!("{value}: expected Malformed, got {other:?}"),
+        }
+    }
+    // The legal range ends stay valid.
+    for value in [1, 10_000] {
+        let q = Quant {
+            mode: Dither::One,
+            dither0: value,
+            columns: true,
+            scale: 0.5,
+        };
+        let fz = quantised_fz(dims, None, Algo::Gzip1, &q, &samples);
+        assert_quantised_within(&read_fz(&fz.build()), &samples, 8, 0.25 + 1e-3, "edge");
+    }
+}
+
+#[test]
+fn a_declared_image_above_the_absolute_sample_cap_is_rejected_when_opening() {
+    // 2^30 samples behind a 1.1 MB heap pass the compression-ratio check, but not the absolute cap (2^29 samples).
+    let mut fz = Fz::new(8, &[32768, 32768], "GZIP_1");
+    fz.tile = Some(vec![32768, 32768]);
+    fz.tiles = vec![TileData {
+        comp: vec![0u8; 1_100_000],
+        ..TileData::default()
+    }];
+    match open_error(&fz) {
+        Error::Malformed(m) => assert!(m.contains("too large"), "{m}"),
+        other => panic!("expected Malformed, got {other:?}"),
+    }
+}
+
+#[test]
+fn descriptors_longer_than_any_valid_tile_are_rejected_before_reading() {
+    let dims = [8, 1, 1];
+    let samples = gen_ints(dims, 0, 200, 3, 9);
+    for algo in [
+        Algo::Rice {
+            block: 32,
+            bytepix: 2,
+        },
+        Algo::Gzip1,
+        Algo::Gzip2,
+        Algo::NoCompress,
+    ] {
+        let mut fz = int_fz(16, dims, Some([1, 1, 1]), algo, &[], &samples);
+        // A big blob in the heap, and the first one-pixel tile claims all of it (as every other tile could).
+        fz.tiles[7].comp = vec![0u8; 50_000];
+        fz.corrupt = vec![(0, 50_000, 0)];
+        let m = malformed_message(&fz.build());
+        assert!(
+            m.contains("tile 1") && m.contains("larger than"),
+            "{algo:?}: {m}"
+        );
+    }
+}
+
+#[test]
+fn p_descriptors_are_unsigned_and_q_descriptors_reject_negative_values() {
+    // A 32-bit count above 2^31 is a huge unsigned number (outside the heap), not an empty array.
+    let mut fz = rice_fz();
+    fz.corrupt = vec![(0, i64::from(i32::MIN), 0)];
+    let m = malformed_message(&fz.build());
+    assert!(m.contains("outside the heap"), "{m}");
+    for (count, offset) in [(-5, 0), (5, -1)] {
+        let mut fz = rice_fz();
+        fz.wide = true;
+        fz.corrupt = vec![(1, count, offset)];
+        let m = malformed_message(&fz.build());
+        assert!(m.contains("negative") && m.contains("tile 2"), "{m}");
+    }
+}
+
+#[test]
+fn quantisation_is_decided_by_zscale_not_by_zquantiz_alone() {
+    let dims = [21, 9, 1];
+    let samples = gen_floats(dims, 2);
+    // Lossless 64-bit floats with a stray ZQUANTIZ = NO_DITHER but no ZSCALE: raw samples.
+    let mut fz = float_fz(-64, dims, Some([7, 4, 1]), Algo::Gzip1, &samples);
+    fz.extra.retain(|c| !c.starts_with(b"ZQUANTIZ"));
+    fz.extra.push(str_card("ZQUANTIZ", "NO_DITHER"));
+    let img = read_fz(&fz.build());
+    assert_eq!(img.planes[0], displayed(&samples, 21));
+    // Rice can only hold integers: a float image without scale information cannot be decoded.
+    let ints = gen_ints(dims, 0, 100, 2, 4);
+    let fz = int_fz(
+        -32,
+        dims,
+        None,
+        Algo::Rice {
+            block: 32,
+            bytepix: 4,
+        },
+        &[],
+        &ints,
+    );
+    match open_error(&fz) {
+        Error::Malformed(m) => assert!(m.contains("ZSCALE"), "{m}"),
+        other => panic!("expected Malformed, got {other:?}"),
+    }
+}
+
+#[test]
+fn rice_compressed_64_bit_integers_are_unsupported() {
+    let dims = [8, 2, 1];
+    let samples = gen_ints(dims, 0, 100, 2, 4);
+    let fz = int_fz(
+        64,
+        dims,
+        None,
+        Algo::Rice {
+            block: 32,
+            bytepix: 4,
+        },
+        &[],
+        &samples,
+    );
+    let (_dir, doc) = open_fz(&fz.build());
+    assert!(matches!(
+        read_image(&doc, 1, None),
+        Err(Error::Unsupported(m)) if m.contains("64-bit")
+    ));
+}
+
+#[test]
+fn rice_block_sizes_up_to_256_are_accepted_and_larger_ones_are_not() {
+    let dims = [40, 3, 1];
+    let samples = gen_ints(dims, 0, 500, 3, 4);
+    assert_integer_roundtrip(
+        16,
+        dims,
+        None,
+        Algo::Rice {
+            block: 256,
+            bytepix: 2,
+        },
+        &[],
+        &samples,
+    );
+    let fz = int_fz(
+        16,
+        dims,
+        None,
+        Algo::Rice {
+            block: 257,
+            bytepix: 2,
+        },
+        &[],
+        &samples,
+    );
+    match open_error(&fz) {
+        Error::Malformed(m) => assert!(m.contains("Rice parameters"), "{m}"),
+        other => panic!("expected Malformed, got {other:?}"),
+    }
+}
+
+#[test]
+fn image_checksums_replace_the_table_checksums_in_the_image_group() {
+    let dims = [8, 2, 1];
+    let samples = gen_ints(dims, 0, 100, 3, 1);
+    let fz = int_fz(
+        16,
+        dims,
+        None,
+        Algo::Gzip1,
+        &[
+            str_card("CHECKSUM", "TABLESUM"),
+            str_card("DATASUM", "TABLEDATA"),
+            str_card("ZHECKSUM", "IMAGESUM"),
+            str_card("ZDATASUM", "IMAGEDATA"),
+        ],
+        &samples,
+    );
+    let (_dir, doc) = open_fz(&fz.build());
+    let h = &doc.hdus[1].header;
+    let text = |key: &str, source: CardSource| {
+        h.iter()
+            .find(|c| c.key == key && c.source == source)
+            .map(|c| c.value.clone())
+    };
+    assert_eq!(
+        text("CHECKSUM", CardSource::Fits),
+        Some(Value::Text("IMAGESUM".into()))
+    );
+    assert_eq!(
+        text("DATASUM", CardSource::Fits),
+        Some(Value::Text("IMAGEDATA".into()))
+    );
+    assert_eq!(
+        text("CHECKSUM", CardSource::FitsCompression),
+        Some(Value::Text("TABLESUM".into()))
+    );
+    assert_eq!(
+        text("DATASUM", CardSource::FitsCompression),
+        Some(Value::Text("TABLEDATA".into()))
+    );
+    assert!(h.iter().all(|c| c.key != "ZHECKSUM" && c.key != "ZDATASUM"));
+}
+
+#[test]
+fn the_reported_sample_kind_matches_the_pixels_even_with_a_zero_bscale() {
+    // BSCALE 0 is invalid and treated as 1 by the plain reader; the info shown before reading must agree.
+    let dims = [8, 2, 1];
+    let samples = gen_ints(dims, -32768, 32767, 3, 1);
+    let extra = [int_card("BZERO", 32768), int_card("BSCALE", 0)];
+    let fz = int_fz(16, dims, None, Algo::Gzip1, &extra, &samples);
+    let (_dir, doc) = open_fz(&fz.build());
+    let img = read_image(&doc, 1, None).unwrap();
+    assert_eq!(doc.hdus[1].info.as_ref().unwrap().sample, img.raw.kind);
+    assert_eq!(img.raw.kind, SampleKind::U16);
+}
+
+// ---- fixtures made by cfitsio ------------------------------------------------------------------------------------
+
+/// Payloads, scales and dither seeds written by fpack (`fz_encode/cfitsio_fixtures.rs`) must decode to exactly what
+/// funpack made of them. These run everywhere, also where fpack is not installed.
+#[test]
+fn files_compressed_by_cfitsio_decode_to_what_funpack_makes_of_them() {
+    use fz_encode::cfitsio_fixtures::{FIXTURES, HEIGHT, WIDTH};
+    for f in FIXTURES {
+        let mut fz = Fz::new(f.zbitpix, &[WIDTH, HEIGHT], f.cmptype);
+        fz.tile = Some(f.tile.to_vec());
+        for (name, value) in f.names {
+            let n = fz.extra.len() / 2 + 1;
+            fz.extra.push(str_card(&format!("ZNAME{n}"), name));
+            fz.extra.push(int_card(&format!("ZVAL{n}"), *value));
+        }
+        if let Some(q) = f.quantiz {
+            fz.extra.push(str_card("ZQUANTIZ", q));
+        }
+        if let Some(d) = f.dither0 {
+            fz.extra.push(int_card("ZDITHER0", d));
+        }
+        if let Some(b) = f.zblank {
+            fz.extra.push(int_card("ZBLANK", b));
+        }
+        if let Some(b) = f.bzero {
+            fz.extra.push(int_card("BZERO", b));
+            fz.extra.push(int_card("BSCALE", 1));
+        }
+        fz.scale_columns = f.scale_columns;
+        fz.blank_column = false;
+        fz.tiles = f
+            .tiles
+            .iter()
+            .map(|t| TileData {
+                comp: t.comp.to_vec(),
+                scale: t.scale,
+                zero: t.zero,
+                blank: t.blank,
+                ..TileData::default()
+            })
+            .collect();
+        let img = read_fz(&fz.build());
+        let rows: Vec<&[i64]> = f.expected.chunks(WIDTH).collect();
+        let want: Vec<i64> = rows.iter().rev().flat_map(|r| r.iter().copied()).collect();
+        assert_eq!(img.planes[0].len(), want.len(), "{}", f.name);
+        for (i, (g, w)) in img.planes[0].iter().zip(&want).enumerate() {
+            if f.zbitpix < 0 {
+                let w = f32::from_bits(*w as u32);
+                assert!(
+                    g.to_bits() == w.to_bits() || (g.is_nan() && w.is_nan()),
+                    "{}: pixel {i}: {g} vs funpack {w}",
+                    f.name
+                );
+            } else {
+                assert_eq!(*g, *w as f32, "{}: pixel {i}", f.name);
+            }
+        }
+    }
 }

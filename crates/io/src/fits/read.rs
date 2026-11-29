@@ -102,7 +102,7 @@ fn get_bool(cards: &[HeaderCard], key: &str) -> bool {
 
 /// Stored sample format plus the BZERO/BSCALE reference. The two unsigned conventions (BITPIX 16 with BZERO 32768,
 /// BITPIX 32 with BZERO 2^31) are reported as `U16`/`U32` with BZERO 0: the stored value is then the unsigned sample.
-fn sample_layout(bitpix: i64, bzero: f64, bscale: f64) -> RawScale {
+pub(super) fn sample_layout(bitpix: i64, bzero: f64, bscale: f64) -> RawScale {
     let (kind, bzero) = match bitpix {
         8 => (SampleKind::U8, bzero),
         16 if bzero == 32768.0 && bscale == 1.0 => (SampleKind::U16, 0.0),
@@ -264,7 +264,7 @@ fn layout_of(
     };
 
     if xtension.as_deref() == Some("BINTABLE")
-        && let Some(c) = compressed::parse(index, &cards, data_len)?
+        && let Some(c) = compressed::parse(index, &cards, data_len, (bzero, bscale))?
     {
         return Ok(Layout {
             hdu: Hdu {

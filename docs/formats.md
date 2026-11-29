@@ -103,7 +103,7 @@ normales Bild: `kind = Image`, Größe und Typ aus `ZNAXISn`/`ZBITPIX`, `ImageIn
 
 | `ZCMPTYPE` | Stand | Anmerkung |
 |---|---|---|
-| `RICE_1` (auch `RICE_ONE`) | gelesen | Eigener Decoder nach der Kachel-Konvention; `BLOCKSIZE` (Standard 32) und `BYTEPIX` (1, 2, 4; Standard 4) aus `ZNAMEn`/`ZVALn` |
+| `RICE_1` (auch `RICE_ONE`) | gelesen | Eigener Decoder nach der Kachel-Konvention; `BLOCKSIZE` (Standard 32, höchstens 256) und `BYTEPIX` (1, 2, 4; Standard 4) aus `ZNAMEn`/`ZVALn`; für 64-Bit-Ganzzahlen nicht definiert → `Unsupported` |
 | `GZIP_1` | gelesen | gzip je Kachel, Werte big-endian (`flate2`, reines Rust) |
 | `GZIP_2` | gelesen | wie `GZIP_1`, die Bytes sind vor dem Packen nach Bytestelle sortiert (erst alle höchsten Bytes, dann die nächsten …) |
 | `NOCOMPRESS` | gelesen | Rohwerte in `COMPRESSED_DATA` |
@@ -118,10 +118,10 @@ der HDU gelten für das Bild, `U16`/`U32` werden wie bei unkomprimierten Dateien
 - Kachelgröße aus `ZTILEn`; fehlt sie, ist eine Kachel eine Bildzeile (`ZTILE1 = ZNAXIS1`, sonst 1). Zu große Werte werden auf das Bild
   begrenzt. Kacheln laufen in Tabellenzeilen x-schnell, dann y, dann Ebene; die Tabelle braucht mindestens so viele Zeilen wie Kacheln.
 - Die Pixel einer Kachel stehen im Heap hinter der Tabelle (`THEAP`, sonst direkt hinter den Zeilen). `COMPRESSED_DATA` ist ein Array
-  variabler Länge (`P`- oder `Q`-Deskriptor: Anzahl und Offset). Ist es leer, gelten `GZIP_COMPRESSED_DATA` (gzip der Originalwerte) und
+  variabler Länge (`P`-Deskriptor: zwei vorzeichenlose 32-Bit-Werte, `Q`: zwei 64-Bit-Werte, negativ ist `Malformed`; Anzahl und Offset). Ist es leer, gelten `GZIP_COMPRESSED_DATA` (gzip der Originalwerte) und
   danach `UNCOMPRESSED_DATA` (Originalwerte) derselben Zeile.
 - Je Kachel liest Show nur die benötigten Bytes aus der Datei; Kacheln werden parallel entpackt und in die Ebenen kopiert. Ein 26-MP-Bild
-  mit Rice entpackt auf einem Apple-Silicon-Mac in etwa 40 ms (Release-Build, `crates/io/tests/compressed.rs`).
+  mit Rice entpackt auf einem Apple-Silicon-Mac in etwa 40 ms (Release-Build; der Zeittest `crates/io/tests/compressed.rs` verlangt höchstens 500 ms).
 
 ### Gleitkomma: Quantisierung
 
@@ -133,12 +133,12 @@ Abschnitt 10.2 zu `f = (i − r + 0,5) · ZSCALE + ZZERO`; `ZSCALE`/`ZZERO` steh
 | `NO_DITHER` | `f = i · ZSCALE + ZZERO` |
 | `SUBTRACTIVE_DITHER_1` | mit Zufallswert `r`, siehe unten |
 | `SUBTRACTIVE_DITHER_2` | wie 1; `i = −2147483646` steht für genau `0,0` |
-| `NONE` oder fehlt, ohne `ZSCALE` | keine Quantisierung: Rohwerte (gzip) |
+| `NONE`, oder kein `ZSCALE` (weder Spalte noch Schlüsselwort) | keine Quantisierung: Rohwerte (gzip, `NOCOMPRESS`); Rice ohne `ZSCALE` bei Gleitkomma ist `Malformed` |
 
 **Zufallsfolge:** 10 000 Werte eines Park-Miller-Generators (`a = 16807`, `m = 2^31 − 1`, Startwert 1, jeweils `Zustand / m`, als `f32`
 gespeichert wie in cfitsio). Der Zustand nach 10 000 Schritten ist 1043618065 (Prüfwert). Start einer Kachel mit der 0-basierten
 Kachelnummer `k`: `s = (k + ZDITHER0 − 1) mod 10000`, erster Index `⌊r[s] · 500⌋`; je Pixel (auch bei Nullen und Leerwerten) einen Index weiter,
-nach dem letzten Wert `s + 1` (mit Umbruch) und neuer Startindex `⌊r[s] · 500⌋`. `ZDITHER0` fehlt: 1.
+nach dem letzten Wert `s + 1` (mit Umbruch) und neuer Startindex `⌊r[s] · 500⌋`. `ZDITHER0` fehlt: 1; erlaubt ist 1…10000, alles andere ist `Malformed`.
 
 `ZBLANK` (Spalte, sonst Schlüsselwort, sonst `BLANK`) markiert Leerwerte der Ganzzahlen; sie werden zu `NaN`. Danach wirken `BZERO` und `BSCALE`.
 
@@ -148,7 +148,8 @@ Angezeigt wird der **Bild-Header**: `XTENSION` (aus `ZTENSION`, sonst `IMAGE`; b
 `NAXISn` (= `ZNAXISn`), `PCOUNT`/`GCOUNT` (aus `ZPCOUNT`/`ZGCOUNT`, sonst 0/1) und `EXTEND` (aus `ZEXTEND`), danach alle übrigen Karten der
 Tabelle in Dateireihenfolge (`EXTNAME`, `BZERO`, `EXPTIME`, `HISTORY`, …). Als **eigene Gruppe am Ende** (`CardSource::FitsCompression`)
 bleiben die Z-Schlüssel (`ZIMAGE`, `ZCMPTYPE`, `ZBITPIX`, `ZNAXISn`, `ZTILEn`, `ZNAMEn`, `ZVALn`, `ZQUANTIZ`, `ZDITHER0`, …) und die Tabellenkarten
-(`TFIELDS`, `TTYPEn`, `TFORMn`, `THEAP`, …) erhalten. Die Tabellen-Struktur (`BITPIX = 8`, `NAXIS1/2 = Zeilenlänge/Zeilen`, `PCOUNT` des Heaps)
+(`TFIELDS`, `TTYPEn`, `TFORMn`, `THEAP`, …) erhalten. `CHECKSUM`/`DATASUM` der Tabelle gehören ebenfalls in diese Gruppe; die Prüfsummen des
+Bildes (`ZHECKSUM`/`ZDATASUM`) erscheinen im Bild-Header als `CHECKSUM`/`DATASUM`. Die Tabellen-Struktur (`BITPIX = 8`, `NAXIS1/2 = Zeilenlänge/Zeilen`, `PCOUNT` des Heaps)
 wird nicht gezeigt.
 
 ### Robustheit
@@ -156,15 +157,20 @@ wird nicht gezeigt.
 Zusätzlich zu den Regeln des unkomprimierten Lesers (Abschnitt „Robustheit“ oben):
 
 - Ein Bild, das mehr Pixel verspricht, als die Datei fassen kann (mehr als 1100 Pixel je Byte von Tabelle und Heap — gzip schafft höchstens
-  etwa 1032:1), wird schon in `open` als `Malformed` abgelehnt, ehe Speicher reserviert wird. Gleiches gilt für Tabellen, deren Spalten breiter
+  etwa 1032:1, Rice mit Blockgröße ≤ 256 weniger), oder mehr als 2^29 Pixel (wie beim XISF-Leser), wird schon in `open` als `Malformed`
+  abgelehnt, ehe Speicher reserviert wird. Gleiches gilt für Tabellen, deren Spalten breiter
   als die Zeile sind, für zu wenige Zeilen, ein `THEAP` hinter dem Datenende und unsinnige Rice-Parameter.
 - Jeder Heap-Zugriff wird gegen den Heap geprüft (Anzahl und Offset, 32- und 64-Bit, auch negativ oder überlaufend). Ein gzip-Strom darf
   nicht mehr Bytes liefern als die Kachel groß ist; die Reservierung ist an die Länge des gepackten Stroms gebunden, nicht an die Kachelgröße.
-  Ein zu kurzer Rice-Strom, falsche Längen und kaputte gzip-Daten sind `Malformed` mit Kachelnummer.
-- Ein unbekanntes `ZQUANTIZ` ist `Unsupported`.
+  Ein zu kurzer Rice-Strom, falsche Längen und kaputte gzip-Daten sind `Malformed` mit Kachelnummer. Außerdem darf ein Deskriptor nicht länger sein
+  als jede gültige Kachel dieser Pixelzahl (Rice: höchstens doppelt so viele Bytes wie roh; gzip: roh plus Deckelung; roh: genau), sonst könnten viele
+  Kacheln auf denselben großen Heap-Bereich zeigen und das Laden blockieren.
+- Ein unbekanntes `ZQUANTIZ` ist `Unsupported`; `ZDITHER0` außerhalb 1…10000 ist `Malformed` (kein Überlauf bei der Startberechnung).
 - Getestet wird mit selbst geschriebenen Encodern (Rice, gzip, Quantisierung mit Dither) gegen das unkomprimierte Bild — Ganzzahlen bitgenau,
   quantisierte Gleitkommazahlen innerhalb eines halben Quantisierungsschritts — und, wenn `fpack`/`funpack` installiert sind, gegen deren Ausgabe
-  (Gleitkomma bitgenau gleich der von `funpack`). Ein kleiner Fuzz-Test dreht Bytes in Header, Tabelle und Heap und verlangt Fehler statt Panic.
+  (Gleitkomma bitgenau gleich der von `funpack`). Weil die CI diese Werkzeuge nicht installiert, liegen sechs kleine, von `fpack` erzeugte Dateien
+  (Nutzdaten, Skalen, Dither-Startwerte) samt `funpack`-Ausgabe als Konstanten in `crates/io/tests/fz_encode/cfitsio_fixtures.rs`; sie decken Rice u16
+  mit `BZERO`, GZIP_2 i32, Dither 1 und 2, Leerwerte und `NO_DITHER` ab und laufen überall. Ein kleiner Fuzz-Test dreht Bytes in Header, Tabelle und Heap und verlangt Fehler statt Panic.
 
 ## XISF
 
