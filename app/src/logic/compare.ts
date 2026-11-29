@@ -69,9 +69,10 @@ export function secondIndex(current: number, count: number): number | null {
   return current + 1 < count ? current + 1 : current - 1;
 }
 
-/** What Esc closes, innermost first: the help or the About dialog, then the comparison, then the presentation. */
-export function escapeTarget(open: { overlay: boolean; compare: boolean; presenting: boolean }): "overlay" | "compare" | "presentation" | null {
+/** What Esc closes, innermost first: the help or the About dialog, the menu of a tile, the comparison, then the presentation. */
+export function escapeTarget(open: { overlay: boolean; menu?: boolean; compare: boolean; presenting: boolean }): "overlay" | "menu" | "compare" | "presentation" | null {
   if (open.overlay) return "overlay";
+  if (open.menu) return "menu";
   if (open.compare) return "compare";
   return open.presenting ? "presentation" : null;
 }

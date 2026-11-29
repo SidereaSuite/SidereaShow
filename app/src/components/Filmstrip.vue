@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { scrollToShow, tabStop, tileLeft, trackWidth, visibleRange } from "../logic/filmstrip";
+import { canOpenTileMenu, scrollToShow, tabStop, tileLeft, trackWidth, visibleRange } from "../logic/filmstrip";
 import FilmTile from "./FilmTile.vue";
-import { openFolderFile, presentation, requestThumbnailRange, setCompareImage, state, toggleFilmstrip } from "../state";
+import { closeTileMenu, openFolderFile, openTileMenu, presentation, requestThumbnailRange, setCompareImage, state, toggleFilmstrip } from "../state";
 
 // Hidden, not removed, in the presentation, so the scroll position and the tiles are still there afterwards.
 // The filmstrip of the folder (docs/design.md): a tile per file, the current one framed and kept in view, "n / m" at the right, folded
@@ -96,43 +96,70 @@ function onWheel(event: WheelEvent): void {
 const position = computed(() => `${index.value + 1} / ${count.value}`);
 
 // ---- context menu of a tile: "Compare with this" ------------------------------------------------------------------------
+// The state (where, for which file) is in state.ts, so Esc can close it in its place in the order of things; the focus is handled here.
 
-const menu = ref<{ x: number; y: number; index: number; from: HTMLElement } | null>(null);
+const menu = computed(() => state.tileMenu);
 const menuBox = ref<HTMLElement | null>(null);
+/** The tile the menu was opened from: it gets the focus back. */
+let menuFrom: HTMLElement | null = null;
 
 function openMenu(i: number, x: number, y: number, from: HTMLElement): void {
-  menu.value = { x: Math.min(x, window.innerWidth - 192), y: Math.max(0, Math.min(y, window.innerHeight - 44)), index: i, from };
-  void nextTick(() => menuBox.value?.querySelector<HTMLElement>("button:not(:disabled)")?.focus());
+  if (!canOpenTileMenu(i, index.value)) return;
+  menuFrom = from;
+  openTileMenu(i, Math.max(0, Math.min(x, window.innerWidth - 192)), Math.max(0, Math.min(y, window.innerHeight - 44)));
 }
 
-function closeMenu(restoreFocus = false): void {
-  const from = menu.value?.from;
-  menu.value = null;
-  if (restoreFocus) from?.focus();
+/** Closes the menu; the focus goes back to the tile it came from (a menu item that is removed would take the focus with it). */
+function closeMenu(restoreFocus = true): void {
+  closeTileMenu();
+  if (restoreFocus) menuFrom?.focus({ preventScroll: true });
 }
 
 function chooseSecond(): void {
-  const target = menu.value?.index;
-  closeMenu(true);
+  const target = state.tileMenu?.index;
+  closeMenu();
   if (target !== undefined) void setCompareImage(target);
 }
 
-const closeOutside = (event: Event): void => {
-  if (!menuBox.value?.contains(event.target as Node)) closeMenu();
-};
-const closeNow = (): void => closeMenu();
-function removeMenuListeners(): void {
-  window.removeEventListener("pointerdown", closeOutside, true);
-  window.removeEventListener("blur", closeNow);
-  window.removeEventListener("resize", closeNow);
+/** Esc closes the menu and stays with it (it must not also end the comparison); Tab closes it and goes on from the tile; the other keys stay in the menu. */
+function onMenuKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeMenu();
+  } else if (event.key === "Tab") closeMenu();
+  else event.stopPropagation();
 }
+
+// Focus the first item that can be used when the menu opens; when something else closed it (Esc through the command, a changed file) the focus
+// goes back to the tile if it was lost.
 watch(menu, (now, before) => {
   if (now && !before) {
     window.addEventListener("pointerdown", closeOutside, true);
     window.addEventListener("blur", closeNow);
     window.addEventListener("resize", closeNow);
-  } else if (!now && before) removeMenuListeners();
+    void nextTick(() => menuBox.value?.querySelector<HTMLElement>("button:not(:disabled)")?.focus());
+  } else if (!now && before) {
+    removeMenuListeners();
+    void nextTick(() => {
+      if (document.activeElement === document.body) menuFrom?.focus({ preventScroll: true });
+    });
+  }
 });
+const closeOutside = (event: Event): void => {
+  if (!menuBox.value?.contains(event.target as Node)) closeMenu(false);
+};
+const closeNow = (): void => closeMenu(false);
+function removeMenuListeners(): void {
+  window.removeEventListener("pointerdown", closeOutside, true);
+  window.removeEventListener("blur", closeNow);
+  window.removeEventListener("resize", closeNow);
+}
+// The menu belongs to one file of one list: another first image, another list or the presentation takes it away.
+watch(
+  () => [index.value, state.folder?.folderGen, presentation.view.on],
+  () => closeTileMenu(),
+);
 onBeforeUnmount(removeMenuListeners);
 
 /** The file that is the second image of the comparison, by its path (the folder may have been listed again since it was chosen). */
@@ -162,8 +189,8 @@ const badgeOf = (i: number): string | null => (!state.compare.on ? null : isSeco
       </ul>
     </div>
     <!-- Esc closes the menu and stays with it: it must not also end the comparison. -->
-    <div v-if="menu" ref="menuBox" class="menu" role="menu" aria-label="File" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @keydown.esc.prevent.stop="closeMenu(true)" @keydown.tab="closeMenu()" @contextmenu.prevent>
-      <button role="menuitem" :disabled="menu.index === index" :title="menu.index === index ? 'This is the first image' : undefined" @click="chooseSecond">Compare with this</button>
+    <div v-if="menu" ref="menuBox" class="menu" role="menu" aria-label="Tile actions" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @keydown="onMenuKeydown" @contextmenu.prevent>
+      <button role="menuitem" @click="chooseSecond">Compare with this</button>
     </div>
     <div class="side">
       <span class="count mono" aria-label="Position in the folder">{{ position }}</span>
@@ -236,10 +263,6 @@ const badgeOf = (i: number): string | null => (!state.compare.on ? null : isSeco
 .menu button:hover:not(:disabled),
 .menu button:focus-visible {
   background: var(--accent-soft);
-}
-.menu button:disabled {
-  color: var(--off);
-  cursor: default;
 }
 .side {
   display: flex;

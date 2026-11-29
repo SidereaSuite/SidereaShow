@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GAP, PAD, clickAction, isCompareKey, PITCH, TILE, extensionOf, tabStop, farthest, isCurrentGeneration, middleTruncate, missing, scrollToShow, stepTarget, tileLeft, trackWidth, visibleRange } from "./filmstrip";
+import { GAP, PAD, canOpenTileMenu, clickAction, isCompareKey, PITCH, TILE, extensionOf, tabStop, farthest, isCurrentGeneration, middleTruncate, missing, scrollToShow, stepTarget, tileLeft, trackWidth, visibleRange } from "./filmstrip";
 
 describe("stepTarget", () => {
   it("goes to the neighbour and does not wrap around at the ends", () => {
@@ -157,5 +157,13 @@ describe("the gestures that choose the second image of a comparison", () => {
     expect(isCompareKey({ ...enter, shiftKey: true, altKey: true })).toBe(false);
     expect(isCompareKey({ ...enter, shiftKey: true, metaKey: true })).toBe(false);
     expect(isCompareKey({ key: " ", shiftKey: true, altKey: false, ctrlKey: false, metaKey: false })).toBe(false);
+  });
+});
+
+describe("the menu of a tile", () => {
+  it("opens for every tile but the one of the first image, which would have an item nobody can use", () => {
+    expect(canOpenTileMenu(4, 3)).toBe(true);
+    expect(canOpenTileMenu(2, 3)).toBe(true);
+    expect(canOpenTileMenu(3, 3)).toBe(false);
   });
 });

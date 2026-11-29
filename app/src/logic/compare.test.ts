@@ -145,6 +145,13 @@ describe("Esc", () => {
     expect(escapeTarget({ overlay: false, compare: true, presenting: false })).toBe("compare");
     expect(escapeTarget({ overlay: false, compare: false, presenting: false })).toBeNull();
   });
+
+  it("closes the menu of a tile before anything under it, but not before the help", () => {
+    expect(escapeTarget({ overlay: false, menu: true, compare: true, presenting: true })).toBe("menu");
+    expect(escapeTarget({ overlay: false, menu: true, compare: false, presenting: false })).toBe("menu");
+    expect(escapeTarget({ overlay: true, menu: true, compare: true, presenting: true })).toBe("overlay");
+    expect(escapeTarget({ overlay: false, menu: false, compare: true, presenting: true })).toBe("compare");
+  });
 });
 
 describe("the blinker", () => {

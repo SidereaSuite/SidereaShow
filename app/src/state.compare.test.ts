@@ -33,7 +33,7 @@ vi.mock("./api", () => api);
 import { escapeTarget, paneSize, viewCentre } from "./logic/compare";
 import { BAR_MS } from "./logic/presentation";
 import { fitView } from "./logic/viewport";
-import { hoverAt, holdBlink, leaveCompare, markSecondDrawn, presentation, runCommand, setBlinkInterval, setCompareImage, setFullSize, state } from "./state";
+import { closeTileMenu, hoverAt, holdBlink, openTileMenu, leaveCompare, markSecondDrawn, presentation, runCommand, setBlinkInterval, setCompareImage, setFullSize, state } from "./state";
 import type { DocumentDto } from "./types";
 
 const flush = async (): Promise<void> => {
@@ -435,5 +435,52 @@ describe("the problems of drawing", () => {
     expect(state.compare.drawError).toBeNull();
     expect(state.drawError).toBe("A problem");
     state.drawError = null;
+  });
+});
+
+describe("the menu of a tile", () => {
+  afterEach(() => closeTileMenu());
+
+  it("does not open for the tile of the first image", () => {
+    state.folder = { index: 1, folderGen: 1, files };
+    openTileMenu(1, 10, 20);
+    expect(state.tileMenu).toBeNull();
+    openTileMenu(2, 10, 20);
+    expect(state.tileMenu).toEqual({ x: 10, y: 20, index: 2 });
+  });
+
+  it("closes with Esc before the comparison and the presentation, which stay", async () => {
+    runCommand("toggleCompare");
+    await flush();
+    runCommand("present");
+    await flush();
+    openTileMenu(2, 0, 0);
+    runCommand("leavePresent");
+    await flush();
+    expect(state.tileMenu).toBeNull();
+    expect(state.compare.on).toBe(true);
+    expect(presentation.view.on).toBe(true);
+    runCommand("leavePresent");
+    await flush();
+    expect(state.compare.on).toBe(false);
+  });
+});
+
+describe("choosing the first image again as the second", () => {
+  it("is ignored: A would be compared with itself", async () => {
+    await setCompareImage(0);
+    expect(api.compareOpen).not.toHaveBeenCalled();
+    expect(state.compare.on).toBe(false);
+  });
+});
+
+describe("a second image that cannot be read after a draw problem", () => {
+  it("does not keep the draw problem of the old one in the status bar", async () => {
+    runCommand("toggleCompare");
+    await flush();
+    state.compare.drawError = "old B problem";
+    api.compareOpen.mockRejectedValueOnce(new Error("damaged"));
+    await setCompareImage(2);
+    expect(state.compare.drawError).toBeNull();
   });
 });

@@ -102,3 +102,8 @@ export function clickAction(event: { altKey: boolean }, mac: boolean): TileActio
 export function isCompareKey(event: { key: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }): boolean {
   return event.key === "Enter" && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
 }
+
+/** Whether the menu of a tile ("Compare with this") opens for it: not for the tile of the first image, which has nothing to offer. */
+export function canOpenTileMenu(index: number, current: number): boolean {
+  return index !== current;
+}

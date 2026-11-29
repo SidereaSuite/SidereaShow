@@ -33,8 +33,8 @@ function onKeydown(event: KeyboardEvent): void {
     return;
   }
   if (!command || (event.repeat && !repeats(command))) return;
-  // Esc is a key of the presentation and the comparison only: outside of them, it stays with whatever else may want it.
-  if (command === "leavePresent" && !presentation.view.on && !state.compare.on) return;
+  // Esc is a key of the presentation, the comparison and the menu of a tile only: outside of them, it stays with whatever else may want it.
+  if (command === "leavePresent" && !presentation.view.on && !state.compare.on && state.tileMenu === null) return;
   // Space holds the blinking; at any other time it belongs to the control that has the focus (a button, a tile).
   if (command === "holdBlink") {
     if (!blinkActive()) return;

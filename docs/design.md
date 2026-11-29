@@ -135,7 +135,8 @@ Ohne Vergleichsmodus ändert sich am Bildbereich nichts: kein zweiter Bereich, k
 - **Das Bild A** ist das Bild, das ohnehin gezeigt wird (Panel, Header und Info-Zeile gehören ihm). **Das Bild B** kommt aus dem
   Filmstreifen. Wege, B zu wählen: mit dem Fokus auf einer Kachel **Shift+Enter** (reiner Enter öffnet die Datei wie ein Klick); das
   **Kontextmenü** der Kachel (Rechtsklick, Menütaste, Shift+F10) mit dem Eintrag **Compare with this** (für die Kachel von A
-  abgeschaltet); am Mac zusätzlich **Option+Klick**. Alt+Klick gibt es unter Windows und Linux nicht: dort belegen es Fenstermanager
+  öffnet es nicht, A mit sich selbst zu vergleichen zeigt nichts; beim Öffnen bekommt der Eintrag den Fokus, Esc schließt das Menü und gibt der Kachel
+  den Fokus zurück, ohne den Vergleich zu beenden, Tab schließt es und geht von der Kachel aus weiter); am Mac zusätzlich **Option+Klick**. Alt+Klick gibt es unter Windows und Linux nicht: dort belegen es Fenstermanager
   (KDE, Xfce) für das Verschieben, und die Tastatur hätte sonst keinen Weg. Jeder Weg startet den Vergleich, wenn er aus ist. Ohne Wahl
   ist B die nächste Datei des Ordners, am Ende des Ordners die vorige. ←/→ blättert weiter nur A; B bleibt, bis eine andere Kachel
   gewählt wird, auch wenn A aus einem anderen Ordner geöffnet wird (B hat dann keine Kachel im neuen Streifen, die Marke „B“ fehlt;

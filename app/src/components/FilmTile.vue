@@ -70,6 +70,7 @@ watch(() => props.thumb, draw, { flush: "post" });
     :title="name"
     @click="onClick"
     @keydown="onKeydown"
+    aria-haspopup="menu"
     @contextmenu="onContextmenu"
   >
     <span class="frame" :class="{ failed, placeholder: thumb?.state !== 'ready' }">

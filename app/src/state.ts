@@ -7,7 +7,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { patternOf, type CommandId } from "./logic/commands";
 import { movePinned, shiftPinned, togglePinned, uniquePins } from "./logic/header";
-import { farthest, isCurrentGeneration, missing, stepTarget, type Step } from "./logic/filmstrip";
+import { canOpenTileMenu, farthest, isCurrentGeneration, missing, stepTarget, type Step } from "./logic/filmstrip";
 import { createCoalescer, createLatest } from "./logic/latest";
 import {
   BLINK_DEFAULT_S,
@@ -132,6 +132,8 @@ export const state = reactive({
   thumbs: {} as Record<number, ThumbEntry>,
   /** The filmstrip is unfolded (settings.json: `filmstripOpen`). */
   filmstripOpen: true,
+  /** The menu of a filmstrip tile is open: where, and for which file. */
+  tileMenu: null as { x: number; y: number; index: number } | null,
   /** A short message that goes away by itself (a settings file that could not be written); it is no error of the image. */
   notice: null as string | null,
   /** The comparison of two images (docs/design.md, "Vergleich"); `on` is off for the ordinary single view. */
@@ -658,6 +660,7 @@ async function loadSecond(entry: { path: string; fileName: string }): Promise<vo
     if (!secondLoads.isCurrent(token)) return;
     c.b = b;
     c.error = null;
+    c.drawError = null;
     c.generation += 1;
     refit();
     syncBlink();
@@ -665,6 +668,7 @@ async function loadSecond(entry: { path: string; fileName: string }): Promise<vo
     const message = api.errorText(error);
     if (!secondLoads.isCurrent(token) || message === api.SUPERSEDED) return;
     c.b = null;
+    c.drawError = null;
     c.error = { message, file: entry.fileName };
     refit();
     syncBlink();
@@ -743,10 +747,21 @@ export function leaveCompare(): void {
   refreshHover();
 }
 
+/** Opens the menu of a tile at a position of the window; not for the tile of the first image. */
+export function openTileMenu(index: number, x: number, y: number): void {
+  if (!canOpenTileMenu(index, state.folder?.index ?? -1)) return;
+  state.tileMenu = { x, y, index };
+}
+
+export function closeTileMenu(): void {
+  state.tileMenu = null;
+}
+
 /** The file at `index` of the folder becomes the second image (Shift+Enter, the tile menu, Option+click on the Mac); it starts the comparison when there is none. */
 export async function setCompareImage(index: number): Promise<void> {
   const entry = state.folder?.files[index];
-  if (!state.doc || !entry) return;
+  // The first image compared with itself shows nothing: the menu does not offer it, and the other ways to choose are ignored too.
+  if (!state.doc || !entry || index === state.folder?.index) return;
   if (state.compare.on) await loadSecond(entry);
   else await startCompare("side", index);
 }
@@ -957,8 +972,9 @@ export function runCommand(id: CommandId): void {
       break;
     case "leavePresent": {
       // Esc closes the innermost thing first (the help and About took it above already): the comparison, then the presentation.
-      const target = escapeTarget({ overlay: overlayOpen(), compare: state.compare.on, presenting: presentation.view.on });
-      if (target === "compare") leaveCompare();
+      const target = escapeTarget({ overlay: overlayOpen(), menu: state.tileMenu !== null, compare: state.compare.on, presenting: presentation.view.on });
+      if (target === "menu") closeTileMenu();
+      else if (target === "compare") leaveCompare();
       else if (target === "presentation") void presentation.leave();
       break;
     }
