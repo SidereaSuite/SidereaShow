@@ -23,9 +23,20 @@ pub use stretch::{StretchLut, StretchMode, StretchParams, apply, auto_stf, defau
 
 #[cfg(test)]
 mod tests {
-    /// The crate shares the workspace version, so every crate of a release carries the same number.
+    /// The crate shares the workspace version, and a release carries the same number in the app's package.json and
+    /// tauri.conf.json (the release run refuses a tag that does not match all of them).
     #[test]
-    fn crate_version_matches_workspace_version() {
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.1.0");
+    fn crate_version_matches_the_app_version() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../app");
+        let needle = format!("\"version\": \"{}\"", env!("CARGO_PKG_VERSION"));
+        for file in ["package.json", "src-tauri/tauri.conf.json"] {
+            let text =
+                std::fs::read_to_string(format!("{root}/{file}")).expect("app file is readable");
+            assert!(
+                text.contains(&needle),
+                "{file} does not carry version {}",
+                env!("CARGO_PKG_VERSION")
+            );
+        }
     }
 }
