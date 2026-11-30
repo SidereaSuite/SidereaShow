@@ -823,9 +823,10 @@ export async function selectImage(hdu: number, plane: number): Promise<void> {
   try {
     let target: { hdu: number; plane: number } | null = { hdu, plane };
     while (target) {
-      await loadSelection(target.hdu, target.plane);
-      // Another file came on screen meanwhile: a plane of the old one is not wanted any more.
-      target = state.doc?.path === path ? selectPending : null;
+      const token = await loadSelection(target.hdu, target.plane);
+      // Another file came on screen meanwhile, or another open or step has begun (it took a newer token): a plane of the old file is not
+      // wanted any more, and sent now it would make the backend drop that newer request.
+      target = state.doc?.path === path && loads.isCurrent(token) ? selectPending : null;
       selectPending = null;
     }
   } finally {
@@ -834,10 +835,10 @@ export async function selectImage(hdu: number, plane: number): Promise<void> {
   }
 }
 
-/** One `select_hdu`. */
-async function loadSelection(hdu: number, plane: number): Promise<void> {
-  if (!state.doc) return;
+/** One `select_hdu`; answers its token (`loads.isCurrent(token)`: nothing newer has been asked since). */
+async function loadSelection(hdu: number, plane: number): Promise<number> {
   const token = loads.next();
+  if (!state.doc) return token;
   state.loading = true;
   try {
     const doc = await api.selectHdu(hdu, plane, token);
@@ -849,6 +850,7 @@ async function loadSelection(hdu: number, plane: number): Promise<void> {
   } finally {
     if (loads.isCurrent(token)) state.loading = false;
   }
+  return token;
 }
 
 /** Takes a view state the backend answered with: the controls, the status bar and the tile follow it. */

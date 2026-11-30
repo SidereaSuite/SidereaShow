@@ -406,6 +406,19 @@ describe("dragging the cube-plane slider", () => {
     expect(vi.mocked(api.selectHdu).mock.calls.map((call) => call[1])).toEqual([2]);
   });
 
+  it("drops the waiting plane when an open began meanwhile: it would make the backend drop that open", async () => {
+    let first: (doc: DocumentDto) => void = () => undefined;
+    vi.mocked(api.selectHdu).mockImplementationOnce(() => new Promise<DocumentDto>((resolve) => (first = resolve)));
+    vi.mocked(api.openPath).mockImplementation(() => new Promise<DocumentDto>(() => undefined));
+    void selectImage(0, 2);
+    void selectImage(0, 6);
+    // A file is dropped while the first plane is still being decoded; its answer has not come yet.
+    void openFile("/n/dropped.fits");
+    first(planeDoc(2));
+    await flush();
+    expect(vi.mocked(api.selectHdu).mock.calls.map((call) => call[1])).toEqual([2]);
+  });
+
   it("goes on after a plane that failed", async () => {
     let first: (error: string) => void = () => undefined;
     vi.mocked(api.selectHdu)
