@@ -20,10 +20,12 @@ describe("the epoch of a page load", () => {
     expect(core.invoke).toHaveBeenLastCalledWith("open_path", { path: "/n/a.fits", epoch: 7, requestId: 3 });
   });
 
-  it("stays the time of the load when there is no backend to ask", async () => {
-    const before = api.EPOCH;
+  it("is 0 without an answer from the backend: below every epoch it hands out, so this page can never outrank a later one", async () => {
+    vi.resetModules();
+    const fresh = await import("./api");
+    expect(fresh.EPOCH).toBe(0);
     core.invoke.mockRejectedValueOnce(new Error("not in Tauri"));
-    await api.registerPage();
-    expect(api.EPOCH).toBe(before);
+    await fresh.registerPage();
+    expect(fresh.EPOCH).toBe(0);
   });
 });
