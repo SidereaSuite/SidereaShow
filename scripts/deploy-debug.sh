@@ -16,9 +16,10 @@ set -u
 export PATH="/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 
 root=$(git rev-parse --show-toplevel)
-# Installs run one at a time across sessions (CLAUDE.md); the wrapper exists on Philipp's machine only.
-install=""
-[ -x "$HOME/.claude/bin/heavy-lock" ] && install="$HOME/.claude/bin/heavy-lock"
+# Optional: DEPLOY_INSTALL_WRAPPER names an executable that `pnpm install` is run through (for example to serialise installs across
+# several checkouts); without it, or when it is not executable, the install runs directly. The default is a wrapper some machines have.
+install="${DEPLOY_INSTALL_WRAPPER:-$HOME/.claude/bin/heavy-lock}"
+[ -x "$install" ] || install=""
 lock="$root/.git/deploy.lock"
 log="$root/deploy-debug.log"
 

@@ -110,6 +110,12 @@ jobs:
         if: runner.os == 'Linux'
         run: node site/build.ts
 
+      # Node strips the types of site/*.ts without checking them, and vue-tsc of the app does not look at site/.
+      - name: Type-check the project site
+        if: runner.os == 'Linux'
+        working-directory: app
+        run: pnpm check:site
+
       # Debug build without bundle: proves that the Tauri shell links and the frontend embeds, without the cost of LTO or signing.
       # beforeBuildCommand generates the third-party notice (cargo-about), so a broken licence set fails here too.
       - name: Tauri build (smoke test)

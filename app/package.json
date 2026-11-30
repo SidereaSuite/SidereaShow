@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run",
+    "check:site": "tsc -p ../site/tsconfig.json",
     "check:licenses": "node scripts/check-licenses.mjs",
     "gen:licenses": "node scripts/gen-licenses.mjs"
   },
@@ -24,6 +25,7 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "~2.12.0",
+    "@types/node": "^24.19.4",
     "@vitejs/plugin-vue": "^6.0.7",
     "typescript": "~6.0.3",
     "vite": "^8.0.16",

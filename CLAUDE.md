@@ -36,6 +36,7 @@ cd app && pnpm build                         # Frontend bauen (vue-tsc + vite)
 cd app && pnpm test                          # Frontend-Tests (vitest)
 cd app && pnpm check:licenses                # npm-Lizenzen gegen die GPL-Liste
 node site/build.ts                           # Projektseite bauen (nach pnpm install in app/); CI prüft das bei jedem Push
+cd app && pnpm check:site                    # Typen von site/*.ts prüfen (tsc -p ../site/tsconfig.json)
 actionlint                                   # Workflows prüfen
 ```
 

@@ -116,8 +116,9 @@ Vorlage war Planets (PLANETS-13).
 - **Oberfläche:** **Check for Updates…** im Menü „Siderea Show“ (Mac) und im About-Dialog (alle Systeme), dort auch das Häkchen **Check for updates
   automatically** (Standard an, in `localStorage`); die automatische Prüfung läuft fünf Sekunden nach dem Start, höchstens einmal am Tag.
   Eine neuere Version öffnet `UpdateDialog.vue` (Install and Restart, Later, Skip This Version). Hilfeseite: `app/src/docs/pages/updates.md`.
+- **Nicht in Entwicklungsbuilds:** `pnpm tauri dev` macht keine automatische Prüfung, und `update_install_supported` ist dort `false` (ein Debug-Binary liegt in keinem App-Bündel). Jede Prüfung bricht nach 30 s ab, statt zu hängen.
 - **Wer sich selbst ersetzen kann:** macOS-App, Windows-Installer (NSIS) und Linux-AppImage. Das `.deb` und das portable Windows-ZIP nicht
-  (`update_install_supported` in `app/src-tauri/src/update_commands.rs`); der Dialog nennt dann die Release-Seite.
+  (`update_install_supported` in `app/src-tauri/src/update_commands.rs`; ein AppImage erkennt es daran, dass die Exe im Mount von `APPDIR` liegt, nicht nur an der geerbten Variablen `APPIMAGE`); der Dialog nennt dann die Release-Seite.
 - **Noch nicht in der echten Pipeline erprobt:** ein Probe-Release testet den ganzen Weg. GitHub zählt eine Vorabversion nie als „latest“,
   `releases/latest/download/latest.json` findet sie also nicht. Den rc-Release nach dem Veröffentlichen von Hand zum neuesten machen
   (`gh release edit v0.1.0-rc.1 --latest`), dann eine ältere Version installieren und die Prüfung auslösen.
@@ -129,7 +130,7 @@ Benutzerdokumentation nach `site/dist`. Die Hilfeseiten kommen aus `app/src/docs
 Markdown-Bibliothek), Farben aus `docs/design/tokens.css`, das Icon aus `docs/design/icon/`. Die Downloadknöpfe füllt `site/assets/site.js`
 beim Laden aus der GitHub-API (`releases/latest`) mit den Namen aus „Was ein Release liefert“; ohne JavaScript führen sie zur Release-Seite.
 
-- `.github/workflows/ci.yml` baut die Seite bei jedem Push (Linux) mit; ein Link auf eine Datei, die es auf der Seite nicht gibt, bricht den Bau ab.
+- `.github/workflows/ci.yml` baut die Seite bei jedem Push (Linux) mit und prüft die Typen von `site/*.ts` (`cd app && pnpm check:site`); ein Link auf eine Datei, die es auf der Seite nicht gibt, bricht den Bau ab. Die Repository-Adresse der Seite kommt aus `SOURCE_URL` der App (`site/config.ts`).
 - `.github/workflows/pages.yml` veröffentlicht bei jedem Push auf `main`, der `site/`, die Hilfeseiten, den Docs-Parser, die Tokens oder das
   Icon berührt, und auf Knopfdruck (`workflow_dispatch`). Beide Jobs tragen `if: !github.event.repository.private`: solange das Repository
   privat ist, läuft nichts (und es kostet nichts).
@@ -139,10 +140,10 @@ beim Laden aus der GitHub-API (`releases/latest`) mit den Namen aus „Was ein R
 
 Was Philipp klickt (der Rest steht auf `main` bereit):
 
-1. **Vorher:** die Git-Historie ist bereinigt (SIDSHOW-19, vom Controller), die Secrets aus „Einmal einrichten“ stehen im Repository oder in der
+1. **Vorher:** die Git-Historie ist bereinigt (SIDSHOW-19), die Secrets aus „Einmal einrichten“ stehen im Repository oder in der
    Organisation, und `RELEASES_ENABLED` ist noch **nicht** gesetzt (sonst startet ein Tag gleich den Release-Lauf).
 2. Repository → Settings → General → Danger Zone → **Change visibility → Make public**.
-3. Settings → **Pages** → Source: **GitHub Actions**. Erst jetzt hat `actions/configure-pages` etwas zu konfigurieren.
+3. Settings → **Pages** → Source: **GitHub Actions**. Erst jetzt kann `actions/deploy-pages` veröffentlichen. Die Schritte 2 und 3 am besten hintereinander: ein Push auf `main`, der die Seite berührt, dazwischen lässt den Pages-Lauf rot enden (harmlos, der Lauf von Schritt 4 holt es nach).
 4. Actions → **Pages** → **Run workflow** (auf `main`): der Push, der das Repository öffentlich machte, hat die Seite nicht gebaut, weil der Lauf
    damals noch „privat“ sah. Danach erscheint die Seite unter `https://sidereasuite.github.io/SidereaShow/`; weitere Veröffentlichungen laufen
    bei jedem passenden Push von allein.

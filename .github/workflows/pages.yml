@@ -22,13 +22,11 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
-# One deployment at a time; a newer push replaces a running one.
+# One deployment at a time. A deployment that has started is finished; runs that wait behind it collapse to the newest one.
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -58,8 +56,7 @@ jobs:
       - name: Build the site
         run: node site/build.ts
 
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-
+      # No configure-pages: the site uses relative links only, so it needs no base path, and the build job stays without Pages rights.
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site/dist
@@ -70,6 +67,10 @@ jobs:
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Only this job may publish; the build job (which runs the install of the dependencies) has no token for it.
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

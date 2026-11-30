@@ -1,11 +1,11 @@
 # Siderea Show — Design
 
-Stand 2026-11-29, mit Philipp im Interview festgelegt. Grundlage für den Umsetzungsplan und die Tickets in Jira **SIDSHOW**.
+Stand 2026-11-29, im Gespräch mit dem Maintainer festgelegt. Grundlage für den Umsetzungsplan und die Tickets in Jira **SIDSHOW**.
 
 ## Absicht
 
 Siderea Show ist ein **Viewer** für die eigenen Astro-Aufnahmen: FITS- und andere Astronomie-Dateien öffnen, sinnvoll gestreckt
-ansehen, Histogramm und Header lesen. Der Anlass: Philipp will Astro-Kollegen schnell zeigen, was er aufgenommen hat, und selbst eine
+ansehen, Histogramm und Header lesen. Der Anlass: der Maintainer will Astro-Kollegen schnell zeigen, was er aufgenommen hat, und selbst eine
 Session schnell durchsehen — per Doppelklick bzw. „Öffnen mit“ direkt aus Finder, Explorer oder Dateimanager.
 
 Die App gehört zur Suite um Siderea Stack und Siderea Planets und sieht auch so aus. Das Repo liegt unter
@@ -16,7 +16,7 @@ Die App gehört zur Suite um Siderea Stack und Siderea Planets und sieht auch so
 1. **Öffnen:** FITS (`.fit`, `.fits`, `.fts`, auch kachelkomprimiert `.fz`), XISF, TIFF (8/16/32 bit), PNG, JPEG.
 2. **Ansehen:** Zoom (Fit, 100 %, stufenlos), Pan, Pixelwerte unter dem Mauszeiger (Rohwert/ADU und normiert).
 3. **Stretch und Histogramm:** nur **Auto-Stretch** (Auto-STF) an/aus — aus heißt linear; Farbkanäle gekoppelt oder getrennt. Das
-   Histogramm ist reine Anzeige. Kein manueller Stretch (Philipp, 2026-11-29: Show ist ein Viewer, Strecken macht Siderea Stack).
+   Histogramm ist reine Anzeige. Kein manueller Stretch (Maintainer, 2026-11-29: Show ist ein Viewer, Strecken macht Siderea Stack).
 4. **Debayer:** Rohbilder von Farbkameras (`BAYERPAT` im Header) erscheinen direkt in Farbe, die Rohansicht ist umschaltbar.
 5. **Header-Infos:** der komplette Header mit Suche; Werte lassen sich anheften (Favoriten, gelten für alle Dateien) und erscheinen dann
    oben im Panel und als Info-Zeile im Bild. Dazu berechnete Werte (Pixelmaßstab, Bildfeld, Gesamtbelichtung, Koordinaten lesbar).
@@ -24,7 +24,7 @@ Die App gehört zur Suite um Siderea Stack und Siderea Planets und sieht auch so
 7. **Vollbild-Präsentation:** eine Taste blendet alles außer dem Bild (und optional der Info-Zeile) aus.
 8. **„Öffnen mit Siderea Show“** auf macOS, Windows und Linux, dazu Drag & Drop aufs Fenster.
 9. **Drei Plattformen** aus einer Codebasis, Builds und Releases über GitHub Actions wie bei Planets.
-10. **Bildvergleich** (gebaut, SIDSHOW-20; Philipp, 2026-11-29: zuerst v2, dann in den Umfang genommen): zwei Bilder nebeneinander mit gekoppeltem Zoom/Pan und gleichem
+10. **Bildvergleich** (gebaut, SIDSHOW-20; Maintainer, 2026-11-29: zuerst v2, dann in den Umfang genommen): zwei Bilder nebeneinander mit gekoppeltem Zoom/Pan und gleichem
     Stretch, per Taste umschaltbar auf **Blinken** an derselben Stelle.
 11. **Export der Ansicht** (gebaut, SIDSHOW-21): das ganze Bild in voller Auflösung mit dem Zustand der Ansicht als PNG oder JPEG speichern oder in die Zwischenablage
     kopieren, auf Wunsch mit der Info-Zeile. Die geöffnete Datei ist nie ein Ziel, geschrieben wird nur, wohin die Person im Speichern-Dialog zeigt.
@@ -54,7 +54,7 @@ Die App gehört zur Suite um Siderea Stack und Siderea Planets und sieht auch so
 | egui/eframe (alles Rust) | eine Sprache, GPU-Textur direkt, kleine Binaries, kein WebKitGTK | wirkt wie ein Entwicklerwerkzeug (in Planets deshalb verworfen), Pipeline/Updater/Dateizuordnung neu |
 | Slint | nativ und hübscher als egui | eigene DSL, Design-Skills greifen nicht, kleinere Community |
 
-**Gewählt: Tauri 2 + Vue 3.** Philipps ursprünglicher Wunsch war „UI in Rust“. Entschieden hat er sich für die Planets-Technik, weil sich so die
+**Gewählt: Tauri 2 + Vue 3.** Der ursprüngliche Wunsch des Maintainers war „UI in Rust“. Entschieden hat er sich für die Planets-Technik, weil sich so die
 gesamte Infrastruktur übernehmen lässt. Der Rechenkern bleibt reines Rust. Den Engpass bei der Übertragung umgeht Show, indem es nie das
 ganze Bild in die Webview schickt, sondern nur den sichtbaren Ausschnitt in Bildschirmauflösung (siehe „Anzeige“).
 
@@ -100,7 +100,7 @@ werden gegen die Dateigröße geprüft, bevor Speicher reserviert wird.
 - **Statistik je Kanal:** Min, Max, Median, MAD — für große Bilder auf einer Stichprobe (z. B. jedes n-te Pixel, ≥ 1 Mio. Werte), damit
   das Öffnen schnell bleibt.
 - **Histogramm:** 4096 Klassen je Kanal plus Luminanz, Darstellung im Frontend logarithmisch.
-- **Stretch** (in der Oberfläche nur Auto an/aus, Philipp 2026-11-29):
+- **Stretch** (in der Oberfläche nur Auto an/aus, Maintainer 2026-11-29):
   - **Auto-STF** (Standard): Midtones-Transfer-Funktion mit Shadows-Clipping bei Median − 2,8 · MAD und Ziel-Hintergrund 0,25 — die
     übliche Bildschirm-Streckung für lineare Astro-Daten. Parameter in `docs/`, nicht im Code verstreut.
   - **Aus = Linear:** der Anzeigebereich des Datentyps 1:1.
@@ -155,7 +155,7 @@ Verbindlich beschrieben in `docs/design.md`, Tokens in `docs/design/tokens.css`,
 - **Farben „Carbon“** aus Siderea Stack (warmes Anthrazit, ein oranger Akzent `#F0963C`), **Aufbau und Token-Struktur** aus Planets.
   Dark ist Standard, Light folgt dem System.
 - Mehrere Bild-HDUs: Auswahl in der Toolbar; Würfel: Ebenen-Regler.
-- **Sprache der Oberfläche: Englisch** wie Planets (TARS' Festlegung); Hilfe in der App wie bei Planets aus Markdown-Seiten.
+- **Sprache der Oberfläche: Englisch** wie Planets (Festlegung ohne Rückfrage); Hilfe in der App wie bei Planets aus Markdown-Seiten.
 
 ### Tastatur
 
@@ -225,7 +225,7 @@ Bildvergleich und Export stehen nicht mehr hier: sie sind gebaut (Ziele 10 und 1
 | Zeigen v1 | Ordner durchblättern, Vollbild-Präsentation |
 | Bildvergleich | gebaut (nebeneinander + Blinken), zuerst v2, dann in den Umfang genommen (SIDSHOW-20) |
 | Export | gebaut (PNG/JPEG, Zwischenablage), zuerst v2, dann in den Umfang genommen (SIDSHOW-21) |
-| Stretch | nur Auto-Stretch an/aus, Histogramm als Anzeige, kein manueller Stretch (Philipp, 2026-11-29) |
+| Stretch | nur Auto-Stretch an/aus, Histogramm als Anzeige, kein manueller Stretch (Maintainer, 2026-11-29) |
 | Header-Infos | komplette Liste mit Suche + angeheftete Favoriten (global) + Info-Zeile im Bild + berechnete Werte |
 | Debayer | ja, bilinear nach `BAYERPAT`, Roh umschaltbar |
 | Öffnen mit | nur „Öffnen mit“, nicht Standard-App |
@@ -233,7 +233,7 @@ Bildvergleich und Export stehen nicht mehr hier: sie sind gebaut (Ziele 10 und 1
 | Repo | `SidereaSuite/SidereaShow`, privat, später öffentlich (Updater, Projektseite und volle CI-Matrix liegen bereit, SIDSHOW-19) |
 | Plan | Design-Doku + Mockup im Repo, Umsetzung als Tickets in Jira SIDSHOW |
 
-**TARS' Festlegungen** (ohne Rückfrage, bitte beim Lesen prüfen): Auto-STF als Standard mit den üblichen Parametern; Linear als Standard für
+**Festlegungen ohne Rückfrage** (ohne Rückfrage, bitte beim Lesen prüfen): Auto-STF als Standard mit den üblichen Parametern; Linear als Standard für
 bereits nichtlineare Bilder; Oberfläche Englisch; Bundle-ID `de.kuhlmay.siderea.show`; TIFF/PNG/JPEG nicht in der Dateizuordnung;
 Cache 3 Bilder; Vorschaubilder 160 px; Leistungsziele < 1 s Öffnen, < 150 ms Blättern.
 
@@ -244,4 +244,4 @@ Cache 3 Bilder; Vorschaubilder 160 px; Leistungsziele < 1 s Öffnen, < 150 ms Bl
 - **Windows-NSIS und „nur Öffnen mit“:** Tauris Standard-Vorlage setzt die Zuordnung womöglich als Standard. Klärung im Ticket.
 - **Linux/WebKitGTK:** Übertragung und Canvas-Leistung nicht gemessen (wie in Planets).
 - **XISF-Varianten:** verteilte XISF (`.xish` + Blöcke) wird nicht unterstützt — Meldung statt Absturz.
-- **Planets zieht später nach `SidereaSuite` um** (Philipp, 2026-11-29): betrifft die Update-URL und `SOURCE_URL` von Planets, nicht Show.
+- **Planets zieht später nach `SidereaSuite` um** (Maintainer, 2026-11-29): betrifft die Update-URL und `SOURCE_URL` von Planets, nicht Show.
