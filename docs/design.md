@@ -204,4 +204,27 @@ ihre Seite mit.
 - **About-Dialog:** Name, Version (aus `package.json`, vom Release gegen `Cargo.toml` und `tauri.conf.json` geprüft), Lizenz
   GPL-3.0-or-later mit Link, Quellcode (`SOURCE_URL` in `app/src/logic/about.ts`, die einzige Stelle) und **Third-party licenses**
   (`third-party-licenses.html`, von `pnpm gen:licenses` vor `tauri dev` und `tauri build` geschrieben). Am Mac öffnet ihn App > About
-  Siderea Show, sonst der Button **About** in der Hilfe. Das Fehlerformular nennt ihn als Fundort der Version.
+  Siderea Show, sonst der Button **About** in der Hilfe. Das Fehlerformular nennt ihn als Fundort der Version. Darunter eine Zeile
+  **Updates**: der Button **Check for Updates…** und das Häkchen **Check for updates automatically** (Standard an, im `localStorage`
+  gemerkt); die Antwort einer von Hand ausgelösten Prüfung steht darunter (*Siderea Show is up to date.* in `--text`, *No update
+  information could be fetched…* in `--warning`). Findet die Prüfung eine neuere Version, schließt About und der Update-Dialog öffnet sich.
+
+### Update-Dialog (SIDSHOW-19)
+
+`app/src/components/UpdateDialog.vue`, modal wie der About-Dialog: Hintergrund `--scrim` über dem ganzen Fenster (z-Index 100), Karte
+480 px breit auf `--panel` mit Umriss `--line-strong`, Radius `--r-l` und `--shadow`, Innenabstand 20/22/16 px, Zeilenabstand 8 px. Er erscheint,
+wenn die Prüfung beim Start (fünf Sekunden nach dem Fenster, höchstens einmal am Tag) oder **Check for Updates…** eine neuere Version findet. Eine
+Prüfung beim Start, die nichts findet oder scheitert (solange das Repository privat ist, antwortet die Release-Adresse mit 404), bleibt stumm.
+
+- Kopf: „Siderea Show ‹Version› is available“ (`--fs-l`), darunter „You have version ‹aktuelle›.“ in `--muted`.
+- „What’s new“ (`--fs-s`, `--muted`) und darunter die Release-Notes als reiner Text in einem Feld (`--field`, Umriss `--line-strong`,
+  höchstens 220 px hoch, scrollt, per Tab erreichbar); nie als HTML gedeutet. Ohne Notes steht „This release has no notes.“ in `--muted`.
+- Fuß, rechtsbündig: **Skip This Version** (ghost, ganz links), **Later** und **Install and Restart** (Hauptschaltfläche in `--accent`,
+  beim Öffnen fokussiert). Esc heißt Later; Tab bleibt im Dialog.
+- Zustände: *Installation kann sich nicht selbst ersetzen* (`.deb`, portables ZIP): Install and Restart gesperrt, dazu eine Hinweiszeile
+  (`--accent-soft`, 3-px-Streifen links in `--accent`) mit der Adresse der Release-Seite. *Installiert gerade*: alle Schaltflächen gesperrt,
+  darüber „Downloading… ‹n› %“ mit 6-px-Balken in `--accent` auf `--raised`, bei unbekannter Größe „Downloading…“. *Fehler*: dieselbe
+  Hinweiszeile mit dem Text, die Schaltflächen sind wieder frei.
+- Reihenfolge: Ist die Hilfe oder About offen, erscheint der Update-Dialog erst nach dem Schließen. Solange er offen ist (auch verdeckt),
+  erreichen weder Tastenkürzel noch Menüleiste das Fenster dahinter (`overlayOpen()` in `state.ts`).
+- Eingänge: **Check for Updates…** im Menü Siderea Show (Mac) und im About-Dialog (alle Systeme).

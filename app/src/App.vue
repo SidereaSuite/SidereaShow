@@ -8,6 +8,7 @@ import ImageView from "./components/ImageView.vue";
 import SidePanel from "./components/SidePanel.vue";
 import StatusBar from "./components/StatusBar.vue";
 import Toolbar from "./components/Toolbar.vue";
+import UpdateDialog from "./components/UpdateDialog.vue";
 import { watchExportMenu } from "./exportView";
 import { parseMenuId, repeats } from "./logic/commands";
 import { commandForKey, passesTextField } from "./logic/keys";
@@ -85,7 +86,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <!-- inert: while the help or the About dialog is open, nothing behind it takes focus or clicks -->
+  <!-- inert: while the help, the About dialog or the dialog of a new version is open, nothing behind it takes focus or clicks -->
   <div class="app" :class="{ present: presentation.view.on }" :inert="overlayOpen()">
     <!-- The presentation leaves only the image: no toolbar, panel, filmstrip or status bar (docs/design.md). The panel and the filmstrip
          stay mounted and are only hidden, so what they hold (the header filter, open rows, the strip's scroll position) is still there
@@ -103,6 +104,8 @@ onBeforeUnmount(() => {
   <!-- About opened from the help sits above it: the help is inert then, so Tab cannot leave the About dialog -->
   <HelpView v-if="state.helpOpen" :inert="state.aboutOpen" />
   <AboutDialog v-if="state.aboutOpen" />
+  <!-- The dialog of a new version waits until the help and About are closed; it covers the window like they do -->
+  <UpdateDialog />
 </template>
 
 <style scoped>

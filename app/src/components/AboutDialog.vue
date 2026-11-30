@@ -1,18 +1,32 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { LICENSE_ID, LICENSE_URL, NOTICE_URL, SOURCE_URL, versionLabel } from "../logic/about";
 import { openLink } from "../openLink";
 import { state } from "../state";
+import { checkForUpdates, updates } from "../updater";
 
 // About: the version, the licence, the way to the source code and the licences of everything the app contains. The notice is
 // app/public/third-party-licenses.html, written by `pnpm gen:licenses`; it is shown in a frame without scripts.
 const version = versionLabel(__APP_VERSION__);
 const view = ref<"about" | "licenses">("about");
+const flow = updates.state;
 const dialog = ref<HTMLElement | null>(null);
 let before: Element | null = null;
 
 function close(): void {
   state.aboutOpen = false;
+}
+
+// A new version found by Check for Updates… shows its own dialog; About steps aside for it.
+watch(
+  () => flow.update,
+  (update) => {
+    if (update) close();
+  },
+);
+
+function setAuto(event: Event): void {
+  updates.setAuto((event.target as HTMLInputElement).checked);
 }
 
 function onKey(event: KeyboardEvent): void {
@@ -23,6 +37,8 @@ function onKey(event: KeyboardEvent): void {
 }
 
 onMounted(async () => {
+  // An answer of an earlier check is old news by now.
+  updates.clearNote();
   before = document.activeElement;
   // Capture phase: the Esc of this dialog must not also reach the help below it.
   window.addEventListener("keydown", onKey, true);
@@ -54,6 +70,14 @@ onBeforeUnmount(() => {
           </dd>
         </dl>
         <p class="muted">Siderea Show is free software: you may use, study, share and change it under the terms of the GNU General Public License, version 3 or later. It comes without any warranty.</p>
+        <div class="updates">
+          <button type="button" class="btn" :disabled="flow.checking" title="Look for a new version now" @click="checkForUpdates()">Check for Updates…</button>
+          <label class="auto" title="Look for a new version when the app starts, at most once a day">
+            <input type="checkbox" :checked="flow.auto" @change="setAuto" />Check for updates automatically
+          </label>
+          <p v-if="flow.checking" class="muted" role="status">Checking…</p>
+          <p v-else-if="flow.note" class="answer" :class="{ failure: flow.note.failure }" role="status">{{ flow.note.text }}</p>
+        </div>
         <div class="acts">
           <button type="button" class="btn" @click="view = 'licenses'">Third-party licenses</button>
           <button type="button" class="btn next" @click="close">Close</button>
@@ -132,6 +156,24 @@ dd {
 a {
   color: var(--accent-ink);
   cursor: pointer;
+}
+.updates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.answer {
+  flex-basis: 100%;
+}
+.answer.failure {
+  color: var(--warning);
 }
 .notice {
   flex: 1;

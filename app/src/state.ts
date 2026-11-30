@@ -27,6 +27,7 @@ import {
   type Slot,
 } from "./logic/compare";
 import { runExport } from "./exportView";
+import { checkForUpdates, updates } from "./updater";
 import { createPresentation } from "./logic/presentation";
 import { clampPanelWidth, panelWidthFromSetting, panelWidthToSetting } from "./logic/panel";
 import { createViewControl, optimisticDebayer } from "./logic/viewChange";
@@ -1010,12 +1011,19 @@ export function toggleSection(name: "stretch" | "header"): void {
 
 // ---- commands ----------------------------------------------------------------------------------------------------------
 
-/** The help or the About dialog covers the window. */
-export const overlayOpen = (): boolean => state.helpOpen || state.aboutOpen;
+/** The help, the About dialog or the dialog of a new version covers the window. */
+export const overlayOpen = (): boolean => state.helpOpen || state.aboutOpen || updates.state.update !== null;
+
+/** Check for Updates… of the menu bar: asks at once and says in the status bar what came of it (a new version opens its dialog instead). */
+async function checkForUpdatesFromMenu(): Promise<void> {
+  await checkForUpdates();
+  const note = updates.state.note;
+  if (note) showNotice(note.text, 8000, !note.failure);
+}
 
 /** One command of the menu bar or the keys. */
 export function runCommand(id: CommandId): void {
-  // The help and the About dialog sit above the window: what lies under them is not operated through the keys or the menu bar.
+  // The help, the About dialog and the dialog of a new version sit above the window: what lies under them is not operated through the keys or the menu bar.
   if (overlayOpen() && id !== "help" && id !== "about") return;
   switch (id) {
     case "help":
@@ -1023,6 +1031,9 @@ export function runCommand(id: CommandId): void {
       break;
     case "about":
       state.aboutOpen = true;
+      break;
+    case "checkForUpdates":
+      void checkForUpdatesFromMenu();
       break;
     case "open":
       void openDialog();

@@ -14,6 +14,7 @@
 - **Export**: saves the whole image at full size as a PNG or JPEG with the current stretch, channel view and Debayer, or copies it to the clipboard (Cmd+Shift+C, Ctrl+Shift+C on Windows and Linux), optionally with the pinned values written into the corner. The save dialog starts in Pictures or on the Desktop, never in the folder of the image, and a file that is open, the second image of a comparison included, is never replaced.
 - **Present** (F): full screen with only the image and an optional info line.
 - Help and About: help pages with a page list and search open from the Help menu on a Mac, the ? button on Windows and Linux, or F1; About shows the version, the licence (GPL-3.0-or-later), the source code link and the licences of everything the app contains. Dark and light follow the system.
+- **Updates**: Siderea Show looks for a new release on GitHub when it starts (at most once a day; switch it off in About) and offers **Install and Restart**, **Later** or **Skip This Version**. **Check for Updates…** is in the Siderea Show menu on a Mac and in About. The update is checked against a signature before it is installed. A Linux `.deb` and the portable Windows ZIP do not update themselves; the dialog points to the release page.
 
 ### Deutsch
 
@@ -27,3 +28,4 @@
 - **Export**: speichert das ganze Bild in voller Größe als PNG oder JPEG mit dem aktuellen Stretch, der Kanalwahl und Debayer, oder kopiert es in die Zwischenablage (Cmd+Shift+C, unter Windows und Linux Strg+Shift+C), auf Wunsch mit den angehefteten Werten in der Ecke. Der Speichern-Dialog beginnt in Bilder oder auf dem Schreibtisch, nie im Ordner des Bildes, und eine geöffnete Datei, auch das zweite Bild eines Vergleichs, wird nie ersetzt.
 - **Present** (F): Vollbild mit nur dem Bild und auf Wunsch einer Info-Zeile.
 - Hilfe und About: Hilfeseiten mit Seitenliste und Suche öffnen sich über das Help-Menü am Mac, den ?-Knopf unter Windows und Linux oder F1; About zeigt Version, Lizenz (GPL-3.0-or-later), den Link zum Quellcode und die Lizenzen aller enthaltenen Komponenten. Dunkel und Hell folgen dem System.
+- **Updates**: Siderea Show sucht beim Start nach einem neuen Release auf GitHub (höchstens einmal am Tag; in About abschaltbar) und bietet **Install and Restart**, **Later** oder **Skip This Version** an. **Check for Updates…** steht am Mac im Menü Siderea Show und in About. Das Update wird vor der Installation gegen eine Signatur geprüft. Ein Linux-`.deb` und das portable Windows-ZIP aktualisieren sich nicht selbst; der Dialog verweist dann auf die Release-Seite.

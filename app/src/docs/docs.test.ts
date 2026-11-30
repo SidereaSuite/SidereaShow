@@ -150,6 +150,7 @@ describe("the pages of the app", () => {
       "comparing-two-images",
       "supported-formats",
       "keyboard-shortcuts",
+      "updates",
     ]);
   });
 

@@ -29,6 +29,7 @@ export type CommandId =
   | "leavePresent"
   | "help"
   | "about"
+  | "checkForUpdates"
   | "previous"
   | "next"
   | "first"
@@ -56,6 +57,7 @@ const commandIds: readonly string[] = [
   "leavePresent",
   "help",
   "about",
+  "checkForUpdates",
   "previous",
   "next",
   "first",

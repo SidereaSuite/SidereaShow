@@ -3,6 +3,7 @@ import App from "./App.vue";
 import { openDroppedFiles, watchOpenedFiles } from "./openFromOutside";
 import { loadSettings, registerThisPage } from "./state";
 import { followSystemTheme } from "./theme";
+import { startUpdateCheck } from "./updater";
 import "./styles/tokens.css";
 import "./styles/base.css";
 
@@ -15,6 +16,7 @@ async function start(): Promise<void> {
   createApp(App).mount("#app");
   openDroppedFiles();
   void watchOpenedFiles();
+  startUpdateCheck();
   if (import.meta.env.DEV) void import("./devTiming").then((timing) => timing.installDevTiming());
 }
 

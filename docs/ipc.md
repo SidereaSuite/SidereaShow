@@ -38,6 +38,7 @@ JSON-Felder sind **camelCase**. Spätere Tickets erweitern die Liste (Header, Hi
 | `export_view` | **Binär** (siehe unten) | `string`: der geschriebene Pfad |
 | `copy_view` | **Binär** (siehe unten) | – |
 | `take_opened_files` | – | `string[]`: die Pfade, um die das System die App gebeten hat (Finder, Explorer, zweiter Start; `app/src-tauri/src/opening.rs`), ältester zuerst; danach ist die Warteschlange leer. Das Event `files-opened` (ohne Daten) meldet neue Pfade, siehe `docs/opening.md` |
+| `update_install_supported` | – | `bool`: ob sich diese Installation selbst ersetzen kann (macOS-App, Windows-Installer, Linux-AppImage ja; Linux-`.deb` und portables Windows-ZIP nein; `app/src-tauri/src/update_commands.rs`). Suchen, Laden und Installieren erledigt das Updater-Plugin direkt aus dem Fenster (Schlüssel `plugins.updater` in `tauri.conf.json`, Rechte in `capabilities/updater.json`), siehe `docs/release.md` |
 
 **Neueste Anfrage zählt:** `open_path`, `select_hdu` und `render_view` tragen `epoch` (je Seitenladen eindeutig: das Backend zählt sie mit `register_page` hoch, das Fenster holt sie vor der ersten Anfrage; die Uhr taugt nicht, sie kann zwischen zwei Ladevorgängen zurückgestellt werden)
 und `requestId` (zählt je Art von Anfrage innerhalb der Epoche hoch). Ist beim Start oder vor dem Einsetzen schon eine neuere Anfrage

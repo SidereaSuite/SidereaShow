@@ -28,6 +28,8 @@ pub fn install(app: &App) -> tauri::Result<()> {
     // About is our own item, not the system panel: the dialog of the window also names the licence and the third-party notice.
     let app_menu = SubmenuBuilder::new(handle, "Siderea Show")
         .item(&item("about", "About Siderea Show", None)?)
+        // Looks for a new release at once and answers in the window (SIDSHOW-19); the About dialog has the same button.
+        .item(&item("checkForUpdates", "Check for Updates…", None)?)
         .separator()
         .services()
         .separator()
