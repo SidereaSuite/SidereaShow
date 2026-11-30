@@ -15,3 +15,6 @@ app/src-tauri/gen/
 # Local tooling: Claude Code setup (installed via claude-kit) and Playwright MCP captures
 .claude/
 .playwright-mcp/
+
+# Local implementation plans (written by the planning tools, not part of the project)
+/docs/superpowers/plans/

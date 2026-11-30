@@ -61,10 +61,10 @@ re-local/       Lokal, nicht in Git: Beispieldateien (FITS/XISF verschiedener Ka
 
 ## Vorbild Siderea Planets
 
-`../SidereaPlanets` ist die technische Vorlage (Lesezugriff in `.claude/kit/config.yaml` freigegeben):
-CI/Release-Workflows, `deny.toml`/`about.toml`, Lizenzskripte, Tauri-Konfiguration je Plattform, Updater, Hilfe-Ansicht aus Markdown,
+Das Schwesterrepository **Siderea Planets** (`SidereaPlanets`, lokal neben diesem Checkout; der Lesezugriff ist in `.claude/kit/config.yaml`
+freigegeben) ist die technische Vorlage: CI/Release-Workflows, `deny.toml`/`about.toml`, Lizenzskripte, Tauri-Konfiguration je Plattform, Updater, Hilfe-Ansicht aus Markdown,
 Histogramm-Karte, Deploy-Hook. Übernehmen und anpassen, **nicht** Planets' Bundle-ID, Updater-Schlüssel oder Secrets wiederverwenden.
-In Planets wird nichts geändert. Siderea Stack (`…/SidereaStack/DESIGN.md`) ist die Quelle der Carbon-Farben.
+In Planets wird nichts geändert. Siderea Stack (`DESIGN.md` im Schwesterrepository `SidereaStack`) ist die Quelle der Carbon-Farben.
 
 ## Repo und Release
 
@@ -79,7 +79,7 @@ In Planets wird nichts geändert. Siderea Stack (`…/SidereaStack/DESIGN.md`) i
 
 ## Tickets und Commits
 
-- Jira-Projekt **SIDSHOW** auf <jira> (MCP `<jira-mcp>`). Akzeptanzkriterien stehen im Ticket, nicht im Repo.
+- Jira-Projekt **SIDSHOW**; Instanz und MCP-Zugang stehen in der lokalen claude-kit-Konfiguration (`.claude/kit/config.yaml`). Akzeptanzkriterien stehen im Ticket, nicht im Repo.
 - Commits: `[TYPE] SIDSHOW-N - Message in English`, direkt auf `main` (siehe `.claude/kit/config.yaml`).
 
 ## Konventionen
