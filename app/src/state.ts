@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { patternOf, type CommandId } from "./logic/commands";
+import { baseName } from "./logic/export";
 import { NO_IMAGE_IN_FOLDER } from "./logic/folderDrop";
 import { movePinned, shiftPinned, togglePinned, uniquePins } from "./logic/header";
 import { canOpenTileMenu, farthest, isCurrentGeneration, missing, stepTarget, type Step } from "./logic/filmstrip";
@@ -318,10 +319,6 @@ function refreshHover(): void {
 }
 
 // ---- files -------------------------------------------------------------------------------------------------------------
-
-function baseName(path: string): string {
-  return path.split(/[\\/]/).pop() ?? path;
-}
 
 async function showTitle(): Promise<void> {
   try {

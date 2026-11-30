@@ -452,6 +452,15 @@ describe("dropping a folder without an image", () => {
     expect(state.error?.message).toBe(SENTENCE);
   });
 
+  it("names the folder in the error of the image area also when its path ends in a separator", async () => {
+    state.doc = null;
+    vi.mocked(api.openPath).mockRejectedValue(SENTENCE);
+    await openFile("/n/night/");
+    expect(state.error?.file).toBe("night");
+    await openFile("C:\\n\\night2\\");
+    expect(state.error?.file).toBe("night2");
+  });
+
   it("does not spare a file that fails to open: that one replaces the image with its error", async () => {
     vi.mocked(api.openPath).mockRejectedValue("The file could not be read.");
     await openFile("/n/broken.fits");
