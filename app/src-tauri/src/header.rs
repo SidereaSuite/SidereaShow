@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use serde::Serialize;
-use show_io::{CardSource, Derived, Hdu, HeaderCard, Value, derive};
+use show_io::{CardSource, Derived, Document, Format, Hdu, HeaderCard, Value, derive};
 
 /// The HDU the header belongs to.
 #[derive(Debug, Serialize, PartialEq)]
@@ -72,13 +72,23 @@ pub fn header_dto(path: &Path, hdu: &Hdu, primary: Option<&Hdu>) -> HeaderDto {
 }
 
 /// Keywords that describe one HDU's own data or structure: never inherited.
-const OWN_KEYWORDS: [&str; 14] = [
+const OWN_KEYWORDS: [&str; 19] = [
     "SIMPLE", "XTENSION", "BITPIX", "NAXIS", "EXTEND", "END", "GROUPS", "PCOUNT", "GCOUNT",
-    "BSCALE", "BZERO", "BLANK", "INHERIT", "THEAP",
+    "BSCALE", "BZERO", "BLANK", "INHERIT", "THEAP", "CHECKSUM", "DATASUM", "EXTNAME", "EXTVER",
+    "EXTLEVEL",
 ];
 
+/// The HDU whose keywords an extension of `doc` can inherit: the primary HDU of a FITS file. XISF and the raster formats have no such
+/// thing (their first image is an image like the others).
+pub fn primary_hdu(doc: &Document) -> Option<&Hdu> {
+    (doc.format == Format::Fits)
+        .then(|| doc.hdus.first())
+        .flatten()
+}
+
 /// The cards of the primary HDU that `hdu` inherits (`INHERIT = T`): the ones whose key `hdu` does not have itself, without the
-/// structural and scaling cards, the commentary cards and the compression cards.
+/// structural, scaling and checksum cards, the commentary cards and anything that is not a plain FITS card (compression cards have their
+/// own source).
 fn inherited_cards(hdu: &Hdu, primary: Option<&Hdu>) -> Vec<HeaderCard> {
     let inherits = hdu
         .header
@@ -89,9 +99,12 @@ fn inherited_cards(hdu: &Hdu, primary: Option<&Hdu>) -> Vec<HeaderCard> {
     };
     let own = |key: &str| {
         OWN_KEYWORDS.iter().any(|k| key.eq_ignore_ascii_case(k))
-            || (key.len() > 5
-                && key[..5].eq_ignore_ascii_case("NAXIS")
-                && key[5..].bytes().all(|b| b.is_ascii_digit()))
+            // NAXISn, compared on bytes: a key is free text (lossy UTF-8, HIERARCH names) and may have a wide character across byte 5.
+            || key.as_bytes().split_at_checked(5).is_some_and(|(head, digits)| {
+                head.eq_ignore_ascii_case(b"NAXIS")
+                    && !digits.is_empty()
+                    && digits.iter().all(u8::is_ascii_digit)
+            })
     };
     primary
         .header
@@ -171,6 +184,7 @@ fn float_text(f: f64) -> String {
 mod tests {
     use super::*;
     use show_io::{HduKind, ImageInfo, SampleKind};
+    use std::path::PathBuf;
 
     fn card(key: &str, value: Value, comment: Option<&str>, source: CardSource) -> HeaderCard {
         HeaderCard {
@@ -417,5 +431,60 @@ mod tests {
         let primary_again = primary_of_a_mosaic();
         let dto = super::header_dto(Path::new("/data/m.fits"), &primary, Some(&primary_again));
         assert_eq!(dto.cards.len(), primary.header.len());
+    }
+
+    /// Keys come from `from_utf8_lossy` and `HIERARCH` names are free text: a character that is wider than one byte can sit across the
+    /// fifth byte, where slicing the key would panic (and the release build aborts).
+    #[test]
+    fn a_key_with_a_wide_character_across_the_fifth_byte_does_not_panic_the_header() {
+        let primary = hdu(vec![
+            fits("ABCD\u{e9}", Value::Int(1)),
+            fits("ABCD\u{fffd}", Value::Int(2)),
+            fits("HIERARCH \u{e9}\u{e9}\u{e9}", Value::Int(3)),
+            fits("NAXIS12", Value::Int(4)),
+            fits("OBJECT", Value::Text("M 31".into())),
+        ]);
+        let sci = extension(vec![fits("INHERIT", Value::Bool(true))]);
+        let dto = super::header_dto(Path::new("/data/m.fits"), &sci, Some(&primary));
+        let keys: Vec<_> = dto.cards.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "INHERIT",
+                "ABCD\u{e9}",
+                "ABCD\u{fffd}",
+                "HIERARCH \u{e9}\u{e9}\u{e9}",
+                "OBJECT"
+            ],
+            "NAXISn is structural and not inherited, the odd keys are"
+        );
+    }
+
+    #[test]
+    fn the_checksums_and_the_name_of_the_primary_are_not_inherited() {
+        let primary = hdu(vec![
+            fits("CHECKSUM", Value::Text("abc".into())),
+            fits("DATASUM", Value::Text("0".into())),
+            fits("EXTNAME", Value::Text("PRIMARY".into())),
+            fits("EXTVER", Value::Int(1)),
+            fits("OBJECT", Value::Text("M 31".into())),
+        ]);
+        let sci = extension(vec![fits("INHERIT", Value::Bool(true))]);
+        let dto = super::header_dto(Path::new("/data/m.fits"), &sci, Some(&primary));
+        let keys: Vec<_> = dto.cards.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(keys, ["INHERIT", "OBJECT"]);
+    }
+
+    #[test]
+    fn only_a_fits_file_has_a_primary_header_to_inherit_from() {
+        let document = |format| Document {
+            path: PathBuf::from("/data/m"),
+            format,
+            hdus: vec![hdu(vec![fits("OBJECT", Value::Text("M 31".into()))])],
+        };
+        assert!(primary_hdu(&document(Format::Fits)).is_some());
+        // The first image of an XISF file is an image like the others; its FITS keywords may say INHERIT without a primary behind them.
+        assert!(primary_hdu(&document(Format::Xisf)).is_none());
+        assert!(primary_hdu(&document(Format::Png)).is_none());
     }
 }
