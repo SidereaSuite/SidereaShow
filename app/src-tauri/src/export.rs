@@ -186,7 +186,7 @@ pub fn render_frame(shown: &Shown) -> Result<Frame, String> {
 fn render_error(error: &SessionError) -> String {
     match error {
         SessionError::Render(RenderError::TooLarge) => {
-            "The image is too large to export (more than 64 megapixels).".to_owned()
+            "The image is too large to export (more than 64 megapixels, or wider or taller than 32768 pixels).".to_owned()
         }
         other => other.to_string(),
     }
@@ -1000,7 +1000,7 @@ mod tests {
     fn a_render_that_is_too_large_says_so_in_terms_of_the_image() {
         assert_eq!(
             render_error(&SessionError::Render(RenderError::TooLarge)),
-            "The image is too large to export (more than 64 megapixels)."
+            "The image is too large to export (more than 64 megapixels, or wider or taller than 32768 pixels)."
         );
         assert_eq!(render_error(&SessionError::NotOpen), "No file is open.");
     }

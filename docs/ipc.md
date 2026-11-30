@@ -230,7 +230,7 @@ des Formats, wird sie angehängt; gibt es die Datei mit der angehängten Endung 
 die temporäre Datei zurück.
 
 **Vergleich:** Während eines Vergleichs (SIDSHOW-20) exportieren und kopieren beide Commands das **erste Bild** (das Bild der Session), auch wenn der Blink gerade das zweite zeigt.
-Das steht auf der Hilfeseite, im Export-Menü und in der Meldung beim Kopieren. **Fehler:** Ein Bild über 64 Mio. Pixel antwortet „The image is too large to export (more than 64 megapixels).“ (ein Streifen-Export ohne diese Grenze ist nicht gebaut); Schreibfehler (Platte voll) und Kodierfehler haben getrennte Sätze; ein Puffer, der nicht
+Das steht auf der Hilfeseite, im Export-Menü und in der Meldung beim Kopieren. **Fehler:** Ein Bild über 64 Mio. Pixel antwortet „The image is too large to export (more than 64 megapixels, or wider or taller than 32768 pixels).“ (ein Streifen-Export ohne diese Grenze ist nicht gebaut); Schreibfehler (Platte voll) und Kodierfehler haben getrennte Sätze; ein Puffer, der nicht
 angelegt werden kann (`RenderError::OutOfMemory`), ist ein Fehlersatz statt eines Abbruchs.
 
 **Info-Zeile:** Das Fenster zeichnet das Plättchen (Text, Schrift, Farben der Tokens, Größe nach dem Bild: `overlayStyle`) auf ein kleines Canvas und schickt die
