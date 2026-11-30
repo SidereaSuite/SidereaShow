@@ -219,7 +219,7 @@ Bildvergleich und Export stehen nicht mehr hier: sie sind gebaut (Ziele 10 und 1
 | Design | Carbon-Farben aus Stack, Aufbau und Token-Struktur aus Planets |
 | Layout | Bild zuerst, rechtes Panel einklappbar (Histogramm/Stretch, Header), Filmstreifen unten |
 | Zeigen v1 | Ordner durchblättern, Vollbild-Präsentation |
-| Bildvergleich | gebaut (nebeneinander, übereinander + Blinken), zuerst v2, dann in den Umfang genommen (SIDSHOW-20) |
+| Bildvergleich | gebaut (nebeneinander + Blinken), zuerst v2, dann in den Umfang genommen (SIDSHOW-20) |
 | Export | gebaut (PNG/JPEG, Zwischenablage), zuerst v2, dann in den Umfang genommen (SIDSHOW-21) |
 | Stretch | nur Auto-Stretch an/aus, Histogramm als Anzeige, kein manueller Stretch (Philipp, 2026-11-29) |
 | Header-Infos | komplette Liste mit Suche + angeheftete Favoriten (global) + Info-Zeile im Bild + berechnete Werte |

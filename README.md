@@ -17,7 +17,7 @@ the GPL-3.0-or-later.
 - **Colour cameras:** raw frames with a Bayer pattern are shown in colour (Debayer on and off)
 - **Header:** every keyword with search; pin the values you care about and see them on every file and on the image
 - **Browse:** arrow keys and a filmstrip for all images in the folder
-- **Compare:** two images side by side, one over the other, or blinking, with one shared zoom and position
+- **Compare:** two images side by side or blinking in the same place, with one shared zoom and position
 - **Share:** save the view as a PNG or JPEG, or copy it to the clipboard
 - **Present:** full screen with only the image and an optional info line
 - **Open with Siderea Show** on macOS, Windows and Linux, and drag and drop of files and folders
