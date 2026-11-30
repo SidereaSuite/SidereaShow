@@ -26,7 +26,7 @@ Finder / Explorer / Dateimanager / zweiter Start
 - **Filter:** `paths_from_args` überspringt Optionen (`-x`, `--x`, das `-psn_…` alter macOS-Starts; ein einzelnes `--` beendet die Optionen,
   danach ist jedes Argument eine Datei, so lässt sich `-dark.fits` aus dem Terminal öffnen), wandelt `file://`-Adressen in
   Pfade, löst relative Pfade gegen den Arbeitsordner des Starts auf (beim zweiten Start gegen dessen Ordner, nicht gegen den der
-  laufenden App) und verwirft alles, was keine vorhandene Datei mit unterstützter Endung ist. Ein verirrtes Argument ersetzt so nie
+  laufenden App) und verwirft alles, was weder ein Ordner (`open_path` öffnet dann das erste Bild darin, oder meldet, dass keines da ist) noch eine vorhandene Datei mit unterstützter Endung ist. Ein verirrtes Argument ersetzt so nie
   das Bild im Fenster durch eine Fehlermeldung. Die Argumente werden als `args_os` gelesen (`std::env::args` bricht bei einem Namen, der
   kein Unicode ist, mit einem Panic ab, die App startete dann nicht). Das Fenster nimmt Pfade als Text; ein Pfad, der kein Unicode ist
   (Latin-1-Name auf Linux), lässt sich deshalb nicht öffnen und wird mit einer Zeile auf stderr übersprungen.

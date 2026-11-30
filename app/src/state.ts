@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { patternOf, type CommandId } from "./logic/commands";
+import { NO_IMAGE_IN_FOLDER } from "./logic/folderDrop";
 import { movePinned, shiftPinned, togglePinned, uniquePins } from "./logic/header";
 import { canOpenTileMenu, farthest, isCurrentGeneration, missing, stepTarget, type Step } from "./logic/filmstrip";
 import { createCoalescer, createLatest } from "./logic/latest";
@@ -386,6 +387,11 @@ export async function openFile(path: string): Promise<void> {
   } catch (error) {
     const message = api.errorText(error);
     if (!loads.isCurrent(token) || message === api.SUPERSEDED) return;
+    // A folder without an image is not a broken file: the image on screen stays, the folder position did not move.
+    if (message === NO_IMAGE_IN_FOLDER && state.doc) {
+      showNotice(message);
+      return;
+    }
     showFailure(message, baseName(path));
     // The backend moved to the folder of this file all the same, so browsing goes on from here.
     void refreshFolder();

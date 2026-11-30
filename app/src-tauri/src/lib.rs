@@ -58,6 +58,10 @@ pub(crate) type CommandResult<T> = Result<T, CommandError>;
 /// What a request rejects with when a newer one has arrived meanwhile; the frontend ignores it.
 const SUPERSEDED: &str = "superseded";
 
+/// What `open_path` rejects with for a folder without an image; the window tells it from a broken file by this text
+/// (`app/src/logic/folderDrop.ts`).
+const NO_IMAGE_IN_FOLDER: &str = "This folder has no image Siderea Show can open.";
+
 /// Everything the commands share.
 ///
 /// The session keeps the image on screen and the view state behind a lock of its own that is held only for a pointer swap, a pointer
@@ -234,9 +238,7 @@ fn open_path_in(
         return Err(superseded());
     }
     let path = if path.is_dir() {
-        Library::first_in(&path).ok_or_else(|| {
-            CommandError::from("This folder has no image Siderea Show can open.".to_owned())
-        })?
+        Library::first_in(&path).ok_or_else(|| CommandError::from(NO_IMAGE_IN_FOLDER.to_owned()))?
     } else {
         path
     };

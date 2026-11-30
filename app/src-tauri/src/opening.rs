@@ -48,8 +48,8 @@ pub fn show_window(app: &AppHandle) {
 /// The files among the arguments of a start, without the program name: a path as it is, a `file://` address as a path, a relative
 /// path made absolute against `cwd` (the folder the start was made in). Options (`-x`, `--x`, the `-psn_…` of old macOS launches)
 /// are skipped until a lone `--`, after which every argument is a file (so `-dark.fits` can be opened from a terminal). Everything
-/// that is not an existing file of a supported extension is skipped too: the window would only show an error for it, and a stray
-/// argument must not replace the image on screen.
+/// that is neither an existing file of a supported extension nor a folder is skipped too: the window would only show an error for it,
+/// and a stray argument must not replace the image on screen. A folder goes on as it is: `open_path` opens the first image in it.
 ///
 /// Arguments are `OsString`s, as the system gives them: a Linux file name need not be Unicode. The window takes paths as text, so a
 /// path that is not Unicode cannot be opened; it is skipped with a line on stderr instead of being mangled into another path.
@@ -91,9 +91,10 @@ where
     paths
 }
 
-/// The path as text when it is an existing file that the viewer can read by its extension (the content is checked when it opens).
+/// The path as text when it is an existing file that the viewer can read by its extension (the content is checked when it opens), or a
+/// folder (`open_path` opens the first image in it, or says there is none).
 fn openable_text(path: PathBuf) -> Option<String> {
-    if !show_io::supported_extension(&path) {
+    if !path.is_dir() && !show_io::supported_extension(&path) {
         return None;
     }
     let Some(text) = path.to_str() else {
@@ -103,7 +104,7 @@ fn openable_text(path: PathBuf) -> Option<String> {
         );
         return None;
     };
-    path.is_file().then(|| text.to_owned())
+    (path.is_file() || path.is_dir()).then(|| text.to_owned())
 }
 
 /// The files among the addresses of a macOS open request (only `file://` addresses are files).
@@ -187,11 +188,32 @@ mod tests {
     }
 
     #[test]
-    fn a_file_of_another_type_or_a_folder_is_dropped() {
+    fn a_file_of_another_type_is_dropped() {
         let dir = Scratch::new("unsupported");
         let text = dir.file("notes.txt");
+        assert!(paths_from_args([text], None).is_empty());
+    }
+
+    /// A folder is handed on like a folder dropped on the window: `open_path` opens its first image, or says it has none.
+    #[test]
+    fn a_folder_is_taken_for_the_window_to_open_its_first_image() {
+        let dir = Scratch::new("folder");
         let folder = dir.0.to_string_lossy().into_owned();
-        assert!(paths_from_args([text, folder], None).is_empty());
+        assert_eq!(paths_from_args([folder.clone()], None), [folder]);
+        let text = dir.file("notes.txt");
+        assert_eq!(
+            paths_from_args(args(&[&text]), Some(&dir.0)),
+            Vec::<String>::new()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_address_of_a_folder_becomes_a_path_too() {
+        let dir = Scratch::new("folder-address");
+        let folder = dir.0.to_string_lossy().into_owned();
+        let address = tauri::Url::from_file_path(&dir.0).unwrap();
+        assert_eq!(paths_from_urls(&[address]), [folder]);
     }
 
     #[test]

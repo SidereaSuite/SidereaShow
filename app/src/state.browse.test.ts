@@ -17,7 +17,7 @@ vi.mock("./api", () => ({
 }));
 
 import * as api from "./api";
-import { loadSettings, resetThumbnails, runCommand, selectImage, state, toggleFilmstrip } from "./state";
+import { loadSettings, openFile, resetThumbnails, runCommand, selectImage, state, toggleFilmstrip } from "./state";
 import type { DocumentDto, FolderDto } from "./types";
 
 const files = (count: number) => Array.from({ length: count }, (_, i) => ({ path: `/n/f_${i}.fits`, fileName: `f_${i}.fits` }));
@@ -417,5 +417,32 @@ describe("dragging the cube-plane slider", () => {
     await flush();
     expect(state.doc?.plane).toBe(5);
     expect(state.loading).toBe(false);
+  });
+});
+
+describe("dropping a folder without an image", () => {
+  const SENTENCE = "This folder has no image Siderea Show can open.";
+
+  it("says so in the status bar and keeps the image that is on screen", async () => {
+    vi.mocked(api.openPath).mockRejectedValue(SENTENCE);
+    await openFile("/n/empty-folder");
+    expect(state.doc?.fileName).toBe("f_4.fits");
+    expect(state.error).toBeNull();
+    expect(state.notice).toBe(SENTENCE);
+    expect(state.loading).toBe(false);
+  });
+
+  it("is the error of the image area when there is no image to keep", async () => {
+    state.doc = null;
+    vi.mocked(api.openPath).mockRejectedValue(SENTENCE);
+    await openFile("/n/empty-folder");
+    expect(state.error?.message).toBe(SENTENCE);
+  });
+
+  it("does not spare a file that fails to open: that one replaces the image with its error", async () => {
+    vi.mocked(api.openPath).mockRejectedValue("The file could not be read.");
+    await openFile("/n/broken.fits");
+    expect(state.doc).toBeNull();
+    expect(state.error?.message).toBe("The file could not be read.");
   });
 });
