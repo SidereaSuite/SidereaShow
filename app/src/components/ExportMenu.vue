@@ -97,7 +97,7 @@ onBeforeUnmount(() => {
     </svg>
     Export
   </button>
-  <div v-if="open" ref="box" class="menu" role="menu" aria-label="Export" :style="{ left: `${at.x}px`, top: `${at.y}px`, width: `${MENU_WIDTH}px` }" @keydown="onKeydown" @contextmenu.prevent>
+  <div v-if="open" ref="box" class="menu" role="menu" aria-label="Export" :aria-describedby="note ? 'export-note' : undefined" :style="{ left: `${at.x}px`, top: `${at.y}px`, width: `${MENU_WIDTH}px` }" @keydown="onKeydown" @contextmenu.prevent>
     <template v-for="item in items" :key="item.id">
       <span v-if="item.id === 'infoLine'" class="rule" role="separator"></span>
       <button
@@ -112,7 +112,7 @@ onBeforeUnmount(() => {
         <kbd v-if="item.id === 'copy'" class="mono">{{ copyHint }}</kbd>
       </button>
     </template>
-    <p v-if="note" class="note">{{ note }}</p>
+    <p v-if="note" id="export-note" class="note" role="none">{{ note }}</p>
   </div>
 </template>
 
@@ -126,7 +126,7 @@ onBeforeUnmount(() => {
   background: var(--raised);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-l);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow);
 }
 .menu button {
   display: flex;
@@ -160,7 +160,6 @@ kbd {
 }
 .note {
   margin: 4px 10px 2px;
-  max-width: 190px;
   color: var(--muted);
   font-size: var(--fs-xs);
   white-space: normal;

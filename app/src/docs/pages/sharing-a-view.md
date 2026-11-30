@@ -19,9 +19,9 @@ Click **Export** in the toolbar and choose **Save as PNGâ€¦** or **Save as JPEGâ
 
 If you type a name without the ending, for example `M31`, the ending is added (`M31.png`). If that file already exists the export stops and says so, so nothing is replaced that the dialog did not ask about; type the full name with the ending to replace it.
 
-While you compare two images, the export is always of the **first image**, even when the blinking shows the second. The Export menu says so while the comparison is on. To export the other one, make it the first image first.
+While you compare two images, the export is always of the **first image**, even when the blinking shows the second. The Export menu says so while the comparison is on. To export the other one, page to it with the arrow keys (they change the first image), or close the comparison and open that file.
 
-The original file is never changed, and a file that is open is never replaced: if you pick its own name, the export stops with a message.
+The original file is never changed, and a file that is open is never replaced, the second image of a comparison included: if you pick its name, the export stops with a message. If another image comes on screen while the save dialog is open, the export stops too, so a file never holds a different image than the one you chose it for.
 
 ## Include the info line
 

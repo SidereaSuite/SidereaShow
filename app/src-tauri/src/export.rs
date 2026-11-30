@@ -18,8 +18,8 @@ use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ExtendedColorType, ImageEncoder};
 use serde::Deserialize;
-use show_core::render::{ChannelView, ViewRequest};
-use show_session::Shown;
+use show_core::render::{ChannelView, RenderError, ViewRequest};
+use show_session::{SessionError, Shown};
 
 /// The JPEG quality when the window sends none.
 pub const DEFAULT_JPEG_QUALITY: u8 = 90;
@@ -82,6 +82,7 @@ struct RequestHeader {
     format: Option<String>,
     quality: Option<u8>,
     overlay: Option<OverlayHeader>,
+    image_id: Option<u64>,
 }
 
 /// A request of the window, read from its body.
@@ -91,6 +92,19 @@ pub struct ExportRequest {
     pub format: Format,
     pub quality: u8,
     pub overlay: Option<Overlay>,
+    /// The image the window meant (`ViewStateDto.imageId` when it started the export). `None` when the window did not say.
+    pub image_id: Option<u64>,
+}
+
+/// The export is of the image the window asked for: while the save dialog was open an Open With or a key press can have put another
+/// image on screen, and the file would then hold that one under the name of the first.
+pub fn ensure_same_image(shown: &Shown, request: &ExportRequest) -> Result<(), String> {
+    match request.image_id {
+        Some(id) if id != shown.view_info().image_id => {
+            Err("The image changed while the dialog was open. Export again.".to_owned())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The body of an export command is raw bytes: a little endian `u32` with the length of a JSON header (`path`, `format`, `quality`,
@@ -132,6 +146,7 @@ pub fn parse_body(body: &[u8]) -> Result<ExportRequest, String> {
             .quality
             .map_or(DEFAULT_JPEG_QUALITY, |q| q.clamp(1, 100)),
         overlay,
+        image_id: header.image_id,
     })
 }
 
@@ -159,7 +174,7 @@ pub fn render_frame(shown: &Shown) -> Result<Frame, String> {
             // Replaced by the channel of the view state.
             channel: ChannelView::Rgb,
         })
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| render_error(&e))?;
     Ok(Frame {
         width,
         height,
@@ -167,9 +182,21 @@ pub fn render_frame(shown: &Shown) -> Result<Frame, String> {
     })
 }
 
+/// The sentence for a render that failed. The renderer's own size sentence talks about a view, which the user did not ask for.
+fn render_error(error: &SessionError) -> String {
+    match error {
+        SessionError::Render(RenderError::TooLarge) => {
+            "The image is too large to export (more than 64 megapixels).".to_owned()
+        }
+        other => other.to_string(),
+    }
+}
+
 /// Why the encoder gave up: the target could not take the bytes, or the picture could not be encoded.
 #[derive(Debug)]
 pub enum EncodeError {
+    /// The target could not take the bytes. The PNG encoder of the `image` crate reports every PNG error as an I/O error, so a fault of
+    /// the picture itself (which our fixed 8-bit RGB input cannot cause) would also read as "could not be written" for PNG.
     Write(String),
     Encode(String),
 }
@@ -309,19 +336,27 @@ pub fn with_extension(path: PathBuf, format: Format) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Writes the encoded frame to `target`: to a temporary name in the same folder first, then renamed over the target. The opened file is
-/// refused as a target, whatever name it is reached by.
+/// Whether `target` is one of the files that are open (the first image and the second image of a comparison), whatever name it is
+/// reached by.
+fn is_open(target: &Path, open: &[&Path]) -> bool {
+    let target = canonical_or_same(target);
+    open.iter().any(|path| canonical_or_same(path) == target)
+}
+
+const REPLACES_OPEN_FILE: &str =
+    "The export cannot replace the file that is open. Pick another name.";
+
+/// Writes the encoded frame to `target`: to a temporary name in the same folder first, then renamed over the target. The files that
+/// are open (`open`) are refused as a target, whatever name they are reached by.
 pub fn write_frame(
     frame: Frame,
     format: Format,
     quality: u8,
     target: &Path,
-    opened: &Path,
+    open: &[&Path],
 ) -> Result<(), String> {
-    if canonical_or_same(target) == canonical_or_same(opened) {
-        return Err(
-            "The export cannot replace the file that is open. Pick another name.".to_owned(),
-        );
+    if is_open(target, open) {
+        return Err(REPLACES_OPEN_FILE.to_owned());
     }
     let name = target
         .file_name()
@@ -357,15 +392,28 @@ fn write_error(target: &Path, error: &std::io::Error) -> String {
     format!("{} could not be written: {error}", target.display())
 }
 
-/// Renders the view, burns the info line in and writes the file; returns the path it was written to.
-pub fn export_to_file(shown: &Shown, request: &ExportRequest) -> Result<PathBuf, String> {
+/// Renders the view, burns the info line in and writes the file; returns the path it was written to. `second` is the second image of a
+/// comparison: it is open too and never a target.
+pub fn export_to_file(
+    shown: &Shown,
+    request: &ExportRequest,
+    second: Option<&Path>,
+) -> Result<PathBuf, String> {
+    ensure_same_image(shown, request)?;
     let path = request
         .path
         .clone()
         .ok_or_else(|| "The export has no target file.".to_owned())?;
     let with_ending = with_extension(path.clone(), request.format);
+    let first = shown.document().path.as_path();
+    let open: Vec<&Path> = std::iter::once(first).chain(second).collect();
+    // Before the "exists" hint below: telling the user to type the full name of a file that is open would lead them to a second refusal.
+    if is_open(&with_ending, &open) {
+        return Err(REPLACES_OPEN_FILE.to_owned());
+    }
     // The dialog confirmed the name the user typed. An ending added here makes another file, which the dialog never asked about.
-    if with_ending != path && with_ending.exists() {
+    // `symlink_metadata` also sees a dangling link, which a rename would replace.
+    if with_ending != path && fs::symlink_metadata(&with_ending).is_ok() {
         return Err(format!(
             "{} already exists. Type a name that ends in .{} to replace it, or pick another name.",
             with_ending.display(),
@@ -377,13 +425,7 @@ pub fn export_to_file(shown: &Shown, request: &ExportRequest) -> Result<PathBuf,
     if let Some(overlay) = &request.overlay {
         frame.burn(overlay);
     }
-    write_frame(
-        frame,
-        request.format,
-        request.quality,
-        &path,
-        &shown.document().path,
-    )?;
+    write_frame(frame, request.format, request.quality, &path, &open)?;
     Ok(path)
 }
 
@@ -589,8 +631,9 @@ mod tests {
             format: Format::Png,
             quality: 90,
             overlay: None,
+            image_id: None,
         };
-        let written = export_to_file(&shown, &request).unwrap();
+        let written = export_to_file(&shown, &request, None).unwrap();
         assert_eq!(written, target);
         let (width, height, _) = decode_png(&fs::read(&target).unwrap());
         assert_eq!((width, height), (8, 6));
@@ -621,8 +664,9 @@ mod tests {
                 format: Format::Png,
                 quality: 90,
                 overlay: None,
+                image_id: None,
             };
-            let error = export_to_file(&shown, &request).unwrap_err();
+            let error = export_to_file(&shown, &request, None).unwrap_err();
             assert!(
                 error.contains("cannot replace the file that is open"),
                 "{error}"
@@ -643,7 +687,7 @@ mod tests {
         // A folder of that name makes the final rename fail after the encode.
         let target = folder.0.join("taken.png");
         fs::create_dir_all(target.join("inside")).unwrap();
-        let result = write_frame(frame, Format::Png, 90, &target, &opened);
+        let result = write_frame(frame, Format::Png, 90, &target, &[&opened]);
         assert!(result.is_err());
         assert!(target.is_dir());
         let leftovers: Vec<_> = fs::read_dir(&folder.0)
@@ -858,8 +902,9 @@ mod tests {
             format: Format::Png,
             quality: 90,
             overlay: None,
+            image_id: None,
         };
-        let error = export_to_file(&shown, &request).unwrap_err();
+        let error = export_to_file(&shown, &request, None).unwrap_err();
         assert!(error.contains("already exists"), "{error}");
         assert_eq!(fs::read(&existing).unwrap(), b"precious");
         // A free name gets its extension.
@@ -868,7 +913,7 @@ mod tests {
             ..request
         };
         assert_eq!(
-            export_to_file(&shown, &request).unwrap(),
+            export_to_file(&shown, &request, None).unwrap(),
             folder.0.join("bar.png")
         );
     }
@@ -892,5 +937,108 @@ mod tests {
         let message = frame.encode(Format::Png, 90, Full).unwrap_err().to_string();
         assert!(message.contains("could not be written"), "{message}");
         assert!(message.contains("No space left"), "{message}");
+    }
+
+    fn request_for(path: PathBuf, image_id: Option<u64>) -> ExportRequest {
+        ExportRequest {
+            path: Some(path),
+            format: Format::Png,
+            quality: 90,
+            overlay: None,
+            image_id,
+        }
+    }
+
+    #[test]
+    fn the_second_image_of_a_comparison_is_never_a_target() {
+        let folder = Folder::new("second");
+        let (session, _) = shown_ramp(&folder, false);
+        let shown = session.snapshot().unwrap();
+        let second = folder.0.join("other.png");
+        image::RgbImage::from_pixel(3, 3, image::Rgb([1, 2, 3]))
+            .save(&second)
+            .unwrap();
+        let before = fs::read(&second).unwrap();
+        let error =
+            export_to_file(&shown, &request_for(second.clone(), None), Some(&second)).unwrap_err();
+        assert!(
+            error.contains("cannot replace the file that is open"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&second).unwrap(), before);
+        // Without a comparison the same name is an ordinary target.
+        assert!(export_to_file(&shown, &request_for(second.clone(), None), None).is_ok());
+    }
+
+    #[test]
+    fn an_export_of_another_image_than_the_one_asked_for_is_refused() {
+        let folder = Folder::new("changed");
+        let (session, _) = shown_ramp(&folder, false);
+        let shown = session.snapshot().unwrap();
+        let id = shown.view_info().image_id;
+        let target = folder.0.join("out.png");
+        let error =
+            export_to_file(&shown, &request_for(target.clone(), Some(id + 1)), None).unwrap_err();
+        assert!(
+            error.contains("image changed while the dialog was open"),
+            "{error}"
+        );
+        assert!(!target.exists(), "a file was written for the wrong image");
+        // The image the window meant, or none named: exported.
+        assert!(export_to_file(&shown, &request_for(target.clone(), Some(id)), None).is_ok());
+        assert!(export_to_file(&shown, &request_for(folder.0.join("b.png"), None), None).is_ok());
+    }
+
+    #[test]
+    fn the_image_id_travels_in_the_request_body() {
+        let request = parse_body(&body(r#"{"imageId":7}"#, &[])).unwrap();
+        assert_eq!(request.image_id, Some(7));
+        assert_eq!(parse_body(&body(r#"{}"#, &[])).unwrap().image_id, None);
+    }
+
+    #[test]
+    fn a_render_that_is_too_large_says_so_in_terms_of_the_image() {
+        assert_eq!(
+            render_error(&SessionError::Render(RenderError::TooLarge)),
+            "The image is too large to export (more than 64 megapixels)."
+        );
+        assert_eq!(render_error(&SessionError::NotOpen), "No file is open.");
+    }
+
+    #[test]
+    fn a_typed_name_that_ends_up_as_the_open_file_is_refused_without_the_hint_to_type_it_in_full() {
+        let folder = Folder::new("ending-open");
+        let opened = folder.0.join("sky.png");
+        image::RgbImage::from_pixel(5, 4, image::Rgb([10, 20, 30]))
+            .save(&opened)
+            .unwrap();
+        let session = Session::with_auto(false);
+        session.open(&opened).unwrap();
+        let shown = session.snapshot().unwrap();
+        // "sky" gets ".png", which is the file that is open.
+        let error =
+            export_to_file(&shown, &request_for(folder.0.join("sky"), None), None).unwrap_err();
+        assert!(
+            error.contains("cannot replace the file that is open"),
+            "{error}"
+        );
+        assert!(!error.contains("already exists"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_with_the_added_ending_counts_as_a_file_that_exists() {
+        let folder = Folder::new("dangling");
+        let (session, _) = shown_ramp(&folder, false);
+        let shown = session.snapshot().unwrap();
+        std::os::unix::fs::symlink(folder.0.join("nowhere"), folder.0.join("foo.png")).unwrap();
+        let error =
+            export_to_file(&shown, &request_for(folder.0.join("foo"), None), None).unwrap_err();
+        assert!(error.contains("already exists"), "{error}");
+        assert!(
+            fs::symlink_metadata(folder.0.join("foo.png"))
+                .unwrap()
+                .is_symlink()
+        );
     }
 }

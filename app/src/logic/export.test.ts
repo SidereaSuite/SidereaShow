@@ -71,6 +71,11 @@ describe("packRequest", () => {
     expect(rest.length).toBe(0);
   });
 
+  it("carries the image the export was started for", () => {
+    const { header } = read(packRequest({ format: "png", imageId: 12 }));
+    expect(header).toEqual({ format: "png", imageId: 12 });
+  });
+
   it("counts the header in bytes, not in characters: a path with umlauts", () => {
     const { header } = read(packRequest({ path: "/Bilder/Größe-Müller.png" }));
     expect(header.path).toBe("/Bilder/Größe-Müller.png");

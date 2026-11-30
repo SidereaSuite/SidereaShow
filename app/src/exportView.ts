@@ -80,7 +80,7 @@ function infoOverlay(): Overlay | null {
   return drawInfoLine(text, state.doc.image.width, state.doc.image.height);
 }
 
-async function saveAs(format: ExportFormat): Promise<void> {
+async function saveAs(format: ExportFormat, imageId: number): Promise<void> {
   const suggestion = await api.exportSuggestion(format);
   const picked = await save({
     title: `Export the view as ${FORMAT_LABEL[format]}`,
@@ -91,14 +91,16 @@ async function saveAs(format: ExportFormat): Promise<void> {
   if (!picked) return;
   showNotice("Exporting the view…", 120_000, true);
   const overlay = infoOverlay() ?? undefined;
-  const written = await api.exportView(packRequest({ path: picked, format, quality: format === "jpeg" ? JPEG_QUALITY : undefined }, overlay));
+  const written = await api.exportView(packRequest({ path: picked, format, quality: format === "jpeg" ? JPEG_QUALITY : undefined, imageId }, overlay));
   showNotice(`Saved ${baseName(written)}`, 5000, true);
 }
 
-async function copyToClipboard(): Promise<void> {
+async function copyToClipboard(imageId: number): Promise<void> {
+  // Read now: the notice says what was copied, and the comparison can be closed or opened while the copy runs.
+  const comparing = state.compare.on;
   showNotice("Copying the view…", 120_000, true);
-  await api.copyView(packRequest({}, infoOverlay() ?? undefined));
-  showNotice(state.compare.on ? "Copied the first image to the clipboard" : "Copied the view to the clipboard", 5000, true);
+  await api.copyView(packRequest({ imageId }, infoOverlay() ?? undefined));
+  showNotice(comparing ? "Copied the first image to the clipboard" : "Copied the view to the clipboard", 5000, true);
 }
 
 // The File menu of the Mac offers the export only with an image on screen. Elsewhere (a plain browser during UI work, Windows, Linux)
@@ -115,9 +117,11 @@ export function watchExportMenu(): void {
 export async function runExport(action: ExportAction): Promise<void> {
   if (!state.doc || exportUi.busy) return;
   exportUi.busy = true;
+  // The image the user chose the export for: the backend refuses it when another one is on screen by the time it runs.
+  const imageId = state.doc.view.imageId;
   try {
-    if (action === "copy") await copyToClipboard();
-    else await saveAs(action);
+    if (action === "copy") await copyToClipboard(imageId);
+    else await saveAs(action, imageId);
   } catch (error) {
     showNotice(api.errorText(error), 10_000);
   } finally {

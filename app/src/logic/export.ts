@@ -59,6 +59,8 @@ export interface ExportHeader {
   path?: string;
   format?: ExportFormat;
   quality?: number;
+  /** The image the window meant (`view.imageId` of the document when the export started); the backend refuses another one. */
+  imageId?: number;
 }
 
 export interface Overlay {
@@ -70,7 +72,7 @@ export interface Overlay {
 
 /**
  * The body of `export_view` and `copy_view` (the same layout as `parse_body` in src-tauri/src/export.rs reads): a little endian u32 with
- * the length of the JSON header, the header (`path`, `format`, `quality` and `overlay: { width, height }` when there is a picture of the
+ * the length of the JSON header, the header (`path`, `format`, `quality`, `imageId` and `overlay: { width, height }` when there is a picture of the
  * info line) and the RGBA bytes of that picture. Raw bytes, so a large picture does not go through JSON.
  */
 export function packRequest(header: ExportHeader, overlay?: Overlay): Uint8Array<ArrayBuffer> {

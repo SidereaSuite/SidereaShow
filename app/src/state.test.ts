@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { overlayOpen, runCommand, showNotice, state } from "./state";
 
 afterEach(() => {
@@ -40,6 +40,16 @@ describe("the help and the About dialog over the window", () => {
 });
 
 describe("the notice in the status bar", () => {
+  // Fake timers: the notice sets one that would otherwise stay pending after the test.
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    state.notice = null;
+    state.noticeNeutral = false;
+  });
+
   it("is a warning unless it reports progress or success", () => {
     showNotice("The settings could not be saved");
     expect(state.noticeNeutral).toBe(false);
@@ -48,6 +58,15 @@ describe("the notice in the status bar", () => {
     // The next warning takes the colour back.
     showNotice("Something went wrong");
     expect(state.noticeNeutral).toBe(false);
-    state.notice = null;
+  });
+
+  it("goes away by itself after the time it was given, the newest notice keeping its own time", () => {
+    showNotice("Exporting the view…", 1000, true);
+    showNotice("Saved M31-view.png", 5000, true);
+    // The first notice's time ran out: it must not take the newer one with it.
+    vi.advanceTimersByTime(4999);
+    expect(state.notice).toBe("Saved M31-view.png");
+    vi.advanceTimersByTime(1);
+    expect(state.notice).toBeNull();
   });
 });

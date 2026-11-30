@@ -659,7 +659,9 @@ async fn export_view(request: tauri::ipc::Request<'_>, state: Shared<'_>) -> Com
     let state = Arc::clone(state.inner());
     blocking(move || {
         let shown = state.snapshot().ok_or(SessionError::NotOpen)?;
-        let path = export::export_to_file(&shown, &request)?;
+        // The second image of a comparison is open too and never a target.
+        let second = state.session.compare_path();
+        let path = export::export_to_file(&shown, &request, second.as_deref())?;
         Ok(path.to_string_lossy().into_owned())
     })
     .await
@@ -672,6 +674,7 @@ async fn copy_view(request: tauri::ipc::Request<'_>, state: Shared<'_>) -> Comma
     let state = Arc::clone(state.inner());
     blocking(move || {
         let shown = state.snapshot().ok_or(SessionError::NotOpen)?;
+        export::ensure_same_image(&shown, &request)?;
         let mut frame = export::render_frame(&shown)?;
         if let Some(overlay) = &request.overlay {
             frame.burn(overlay);

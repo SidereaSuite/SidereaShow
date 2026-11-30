@@ -15,7 +15,8 @@ pub fn reserved<T>(n: usize) -> Result<Vec<T>, AllocError> {
     Ok(v)
 }
 
-/// A vector of `n` default (zero) items.
+/// A vector of `n` default (zero) items. Unlike `vec![0; n]` this writes every item, so the pages are committed at once and not when
+/// they are first used (a full memset of a large buffer): the price of an allocation that can fail without aborting.
 pub fn zeroed<T: Clone + Default>(n: usize) -> Result<Vec<T>, AllocError> {
     let mut v = reserved(n)?;
     v.resize(n, T::default());
