@@ -19,6 +19,7 @@ interface Calls {
   downloads: number;
   installs: number;
   relaunches: number;
+  closes: number;
 }
 
 function fakeUpdate(version: string, calls: Calls, failInstall = false): AvailableUpdate {
@@ -33,14 +34,15 @@ function fakeUpdate(version: string, calls: Calls, failInstall = false): Availab
       calls.installs++;
       if (failInstall) throw new Error("disk full");
     },
+    close: () => void calls.closes++,
   };
 }
 
 /** An updater with fake plugin calls; `offered` is what the release feed has. */
 function setup(
-  options: { offered?: string | null; supported?: boolean; store?: Record<string, string>; now?: number; failCheck?: boolean; failInstall?: boolean } = {},
+  options: { offered?: string | null; supported?: boolean; store?: Record<string, string>; now?: number; failCheck?: boolean; failInstall?: boolean; failSupported?: boolean } = {},
 ) {
-  const calls: Calls = { checks: 0, downloads: 0, installs: 0, relaunches: 0 };
+  const calls: Calls = { checks: 0, downloads: 0, installs: 0, relaunches: 0, closes: 0 };
   const storage = memoryStore(options.store);
   const updater = createUpdater({
     check: async () => {
@@ -50,7 +52,11 @@ function setup(
       return options.offered ? fakeUpdate(options.offered, calls, options.failInstall) : null;
     },
     relaunch: async () => void calls.relaunches++,
-    installSupported: async () => options.supported ?? true,
+    installSupported: async () => {
+      // What the command does when it is missing or refused (a capability that was dropped by mistake).
+      if (options.failSupported) throw new Error("command update_install_supported not allowed");
+      return options.supported ?? true;
+    },
     now: () => options.now ?? NOW,
     storage,
   });
@@ -156,6 +162,26 @@ describe("Check for Updates…", () => {
   });
 });
 
+describe("who asked for the dialog", () => {
+  it("is remembered: a manual check asked for it, the automatic one did not", async () => {
+    const automatic = setup({ offered: "0.2.0" });
+    await automatic.updater.startCheck();
+    expect(automatic.updater.state.offeredManually).toBe(false);
+    const manual = setup({ offered: "0.2.0" });
+    await manual.updater.checkNow();
+    expect(manual.updater.state.offeredManually).toBe(true);
+  });
+});
+
+describe("a version found although the installation cannot be asked", () => {
+  it("is still offered, as one that cannot install itself, and is no failed fetch", async () => {
+    const { updater } = setup({ offered: "0.2.0", failSupported: true });
+    await updater.checkNow();
+    expect(updater.state.update).toEqual({ version: "0.2.0", notes: "Notes of 0.2.0", canInstall: false });
+    expect(updater.state.note).toBeNull();
+  });
+});
+
 describe("the dialog", () => {
   it("closes on Later and asks again the next day, not for this version only", async () => {
     const { updater, storage } = setup({ offered: "0.2.0" });
@@ -163,6 +189,24 @@ describe("the dialog", () => {
     updater.later();
     expect(updater.state.update).toBeNull();
     expect(storage.data["show-update-skipped"]).toBeUndefined();
+  });
+
+  it("lets go of the update when the dialog closes, on Later and on Skip This Version", async () => {
+    const later = setup({ offered: "0.2.0" });
+    await later.updater.startCheck();
+    later.updater.later();
+    expect(later.calls.closes).toBe(1);
+    const skip = setup({ offered: "0.2.0" });
+    await skip.updater.startCheck();
+    skip.updater.skip();
+    expect(skip.calls.closes).toBe(1);
+  });
+
+  it("lets go of the update it replaces when a newer check finds one again", async () => {
+    const { updater, calls } = setup({ offered: "0.2.0" });
+    await updater.checkNow();
+    await updater.checkNow();
+    expect(calls.closes).toBe(1);
   });
 
   it("stores the version on Skip This Version and closes", async () => {

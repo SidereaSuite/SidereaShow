@@ -20,7 +20,7 @@ When there is a new version, a dialog shows its number and what is new in it (th
 - **Later** closes the dialog. The automatic check offers the same version again the next day.
 - **Skip This Version** closes the dialog and the automatic check does not mention this version again. A newer version is still offered. **Check for Updates…** always shows the newest version, skipped or not.
 
-**Esc** also means Later. A version that is found while Help or About is open is shown when you close them.
+**Esc** also means Later. A version that **Check for Updates…** finds is shown at once; if you used the button in About, About closes for it. A version that the check at the start finds while Help or About is open is shown when you close them.
 
 The update is checked against a signature before it is installed; a download that was changed on the way is refused.
 
@@ -34,4 +34,4 @@ The update is checked against a signature before it is installed; a download tha
 | Linux AppImage | yes |
 | Linux `.deb` package | no |
 
-The `.deb` package belongs to your package manager and the portable ZIP is only the program file, so Siderea Show cannot replace them. The dialog still tells you about the new version, with the address of the release page, where you download the new file and use it as before. If you want an app that updates itself on Linux, use the AppImage.
+The app does not replace the `.deb` package (it belongs to your package manager) or the portable ZIP (it is only the program file). The dialog still tells you about the new version, with the address of the release page, where you download the new file and use it as before. If you want an app that updates itself on Linux, use the AppImage.

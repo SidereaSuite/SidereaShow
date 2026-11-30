@@ -76,7 +76,7 @@ gesperrt), Kopieren mit Cmd+Shift+C, sonst Strg+Shift+C. Die Info-Zeile im Bild 
 
 - **Histogramm**: Plot 84 px hoch, volle Panelbreite minus 2 × 12 px, `--field`, `--r`. Y-Achse logarithmisch. Luminanz als Fläche
   (`--ch-l` bei 25 % Deckkraft), R/G/B als 1-px-Linien (`--ch-r/g/b`); Mono nur Fläche in `--ch-l`.
-- **Nur Anzeige, kein manueller Stretch** (Philipp, 2026-11-29: Show ist ein Viewer; Strecken und Bearbeiten macht Siderea Stack). Es gibt
+- **Nur Anzeige, kein manueller Stretch** (Maintainer, 2026-11-29: Show ist ein Viewer; Strecken und Bearbeiten macht Siderea Stack). Es gibt
   keine Griffe, keine Zahlenfelder und keine weiteren Modi. Im Plot zeigen zwei dünne `--muted`-Linien, wo der Auto-Stretch Schwarz- und
   Weißpunkt gesetzt hat (nur bei eingeschaltetem Auto, im Input-Histogramm; im Display-Histogramm lägen sie am Rand).
 - **Zeile darunter:** Segment **Input | Display** (Histogramm der Rohdaten oder nach dem Stretch).
@@ -207,7 +207,7 @@ ihre Seite mit.
   Siderea Show, sonst der Button **About** in der Hilfe. Das Fehlerformular nennt ihn als Fundort der Version. Darunter eine Zeile
   **Updates**: der Button **Check for Updates…** und das Häkchen **Check for updates automatically** (Standard an, im `localStorage`
   gemerkt); die Antwort einer von Hand ausgelösten Prüfung steht darunter (*Siderea Show is up to date.* in `--text`, *No update
-  information could be fetched…* in `--warning`). Findet die Prüfung eine neuere Version, schließt About und der Update-Dialog öffnet sich.
+  information could be fetched…* in `--warning`). Findet **Check for Updates…** eine neuere Version, schließt About und der Update-Dialog öffnet sich sofort; eine Version, die die Prüfung beim Start findet, während About offen ist, wartet, bis About geschlossen wird.
 
 ### Update-Dialog (SIDSHOW-19)
 
@@ -225,6 +225,6 @@ Prüfung beim Start, die nichts findet oder scheitert (solange das Repository pr
   (`--accent-soft`, 3-px-Streifen links in `--accent`) mit der Adresse der Release-Seite. *Installiert gerade*: alle Schaltflächen gesperrt,
   darüber „Downloading… ‹n› %“ mit 6-px-Balken in `--accent` auf `--raised`, bei unbekannter Größe „Downloading…“. *Fehler*: dieselbe
   Hinweiszeile mit dem Text, die Schaltflächen sind wieder frei.
-- Reihenfolge: Ist die Hilfe oder About offen, erscheint der Update-Dialog erst nach dem Schließen. Solange er offen ist (auch verdeckt),
+- Reihenfolge: Findet die Prüfung beim Start eine Version, während die Hilfe oder About offen ist, erscheint der Update-Dialog erst nach dem Schließen; von **Check for Updates…** gefunden, erscheint er sofort (About schließt für ihn, `offeredManually` im Controller). **Check for Updates…** (Menü, About-Button) läuft auch bei offener Hilfe oder offenem About; solange der Update-Dialog offen ist, nicht. Solange er offen ist (auch verdeckt),
   erreichen weder Tastenkürzel noch Menüleiste das Fenster dahinter (`overlayOpen()` in `state.ts`).
 - Eingänge: **Check for Updates…** im Menü Siderea Show (Mac) und im About-Dialog (alle Systeme).

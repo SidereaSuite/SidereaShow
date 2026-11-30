@@ -161,6 +161,9 @@ describe("the release location", () => {
     expect(config.plugins.updater.pubkey).not.toMatch(/PLACEHOLDER/);
     // A minisign public key file: its first line is a comment that names it.
     expect(atob(config.plugins.updater.pubkey)).toMatch(/^untrusted comment: minisign public key: /);
+    // The key of Siderea Show (private half: TAURI_SIGNING_PRIVATE_KEY). Another key, Planets' or a throwaway, would make every
+    // installed app refuse every update.
+    expect(atob(config.plugins.updater.pubkey)).toMatch(/^untrusted comment: minisign public key: 3D9D408D2BE2914E\n/);
   });
 
   it("is configured once: the release overlay only switches on the updater files", () => {

@@ -1,22 +1,38 @@
 //! Support for the auto-updater (SIDSHOW-19). The plugin itself does the check, download and install; the one thing the window
 //! needs to ask is whether this installation can replace itself.
 
+use std::ffi::OsStr;
 use std::path::Path;
 
-/// Whether "Install and Restart" can work for this installation. On Linux only an AppImage replaces itself; a `.deb` is owned
-/// by the package manager, so the window offers the download page instead. On Windows only the installed app can: the updater
-/// runs the installer, which the portable EXE from the ZIP does not come from. macOS (app bundle) always can.
+/// Whether "Install and Restart" can work for this installation. Never in a debug build (`pnpm tauri dev`): its binary is not inside
+/// an app bundle, and the updater would try to replace what is not an installation. On Linux only an AppImage replaces itself; a
+/// `.deb` is owned by the package manager, so the window offers the download page instead. On Windows only the installed app can: the
+/// updater runs the installer, which the portable EXE from the ZIP does not come from. macOS (app bundle) always can.
 #[tauri::command]
 pub fn update_install_supported() -> bool {
     install_supported(
+        !cfg!(debug_assertions),
         cfg!(target_os = "linux"),
-        std::env::var_os("APPIMAGE").is_some(),
+        std::env::current_exe().is_ok_and(|exe| {
+            inside_appimage(
+                std::env::var_os("APPIMAGE").as_deref(),
+                std::env::var_os("APPDIR").as_deref().map(Path::new),
+                &exe,
+            )
+        }),
         cfg!(target_os = "windows") && portable_run(),
     )
 }
 
-fn install_supported(linux: bool, appimage: bool, portable: bool) -> bool {
-    (!linux || appimage) && !portable
+fn install_supported(release: bool, linux: bool, appimage: bool, portable: bool) -> bool {
+    release && (!linux || appimage) && !portable
+}
+
+/// Whether the running program is the one an AppImage started: `APPIMAGE` names the image, `APPDIR` its mount, and the executable
+/// lies inside that mount. The two variables alone are not enough: they are handed on to every program started from an AppImage, so
+/// a `.deb` installation started from one would think it is that AppImage and the updater would replace the other program.
+fn inside_appimage(appimage: Option<&OsStr>, appdir: Option<&Path>, exe: &Path) -> bool {
+    appimage.is_some() && appdir.is_some_and(|dir| exe.starts_with(dir))
 }
 
 /// Whether the running EXE is a portable one: the NSIS installer puts `uninstall.exe` next to the program, the ZIP does not.
@@ -31,19 +47,27 @@ fn is_portable(exe: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{install_supported, is_portable};
+    use super::{inside_appimage, install_supported, is_portable};
+    use std::ffi::OsStr;
     use std::fs;
+    use std::path::Path;
 
     #[test]
     fn only_a_linux_install_outside_an_appimage_cannot_update_itself() {
-        assert!(install_supported(false, false, false));
-        assert!(install_supported(true, true, false));
-        assert!(!install_supported(true, false, false));
+        assert!(install_supported(true, false, false, false));
+        assert!(install_supported(true, true, true, false));
+        assert!(!install_supported(true, true, false, false));
     }
 
     #[test]
     fn a_portable_run_cannot_update_itself() {
-        assert!(!install_supported(false, false, true));
+        assert!(!install_supported(true, false, false, true));
+    }
+
+    #[test]
+    fn a_debug_build_never_updates_itself() {
+        assert!(!install_supported(false, false, false, false));
+        assert!(!install_supported(false, true, true, false));
     }
 
     #[test]
@@ -57,5 +81,39 @@ mod tests {
         fs::write(dir.join("uninstall.exe"), b"").unwrap();
         assert!(!is_portable(&exe));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_program_inside_the_mount_of_the_appimage_is_that_appimage() {
+        let image = Some(OsStr::new("/home/me/Siderea-Show.AppImage"));
+        let mount = Some(Path::new("/tmp/.mount_Sidereab12"));
+        assert!(inside_appimage(
+            image,
+            mount,
+            Path::new("/tmp/.mount_Sidereab12/usr/bin/show-app")
+        ));
+    }
+
+    #[test]
+    fn variables_handed_on_from_another_appimage_do_not_make_a_program_one() {
+        let image = Some(OsStr::new("/home/me/Other.AppImage"));
+        let mount = Some(Path::new("/tmp/.mount_Otherxyz"));
+        // A .deb installation started from a terminal that is itself an AppImage.
+        assert!(!inside_appimage(
+            image,
+            mount,
+            Path::new("/usr/bin/show-app")
+        ));
+        // Without APPDIR or without APPIMAGE there is no AppImage to speak of.
+        assert!(!inside_appimage(
+            image,
+            None,
+            Path::new("/usr/bin/show-app")
+        ));
+        assert!(!inside_appimage(
+            None,
+            mount,
+            Path::new("/tmp/.mount_Otherxyz/usr/bin/show-app")
+        ));
     }
 }

@@ -18,6 +18,8 @@ export interface AvailableUpdate {
   download(onProgress: (fraction: number | null) => void): Promise<void>;
   /** Installs what was downloaded. On Windows this ends the app, so it comes last before `relaunch`. */
   install(): Promise<void>;
+  /** Lets go of what the plugin holds for this update; called when the dialog closes without installing. */
+  close(): Promise<void> | void;
 }
 
 export interface KeyValueStore {
@@ -43,6 +45,11 @@ export interface UpdateNote {
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** Lets go of an update; a failure to do so is of no interest to anyone. */
+function release(update: AvailableUpdate | null): void {
+  if (update) void Promise.resolve(update.close()).catch(() => undefined);
+}
+
 export function createUpdater(deps: UpdaterDeps) {
   const state = reactive({
     /** About > Check for updates automatically. */
@@ -52,6 +59,8 @@ export function createUpdater(deps: UpdaterDeps) {
     progress: null as number | null,
     /** The update the dialog shows; null = no dialog. */
     update: null as { version: string; notes: string; canInstall: boolean } | null,
+    /** The dialog was asked for (Check for Updates…), not found by the check at the start; About steps aside only for the first. */
+    offeredManually: false,
     /** Why the last install failed (shown in the dialog). */
     error: null as string | null,
     /** The answer of the last manual check, unless it opened the dialog. An automatic check never sets it. */
@@ -75,10 +84,16 @@ export function createUpdater(deps: UpdaterDeps) {
       const outcome = checkOutcome(mode, found?.version ?? null, deps.storage.get(KEY_SKIPPED));
       if (outcome === "upToDate") state.note = { text: "Siderea Show is up to date.", failure: false };
       if (outcome === "show" && found) {
+        release(pending);
         pending = found;
         state.error = null;
         state.progress = null;
-        state.update = { version: found.version, notes: found.notes, canInstall: await deps.installSupported() };
+        // A refused or missing command must not hide the version: it is then offered as one the app cannot install itself.
+        const canInstall = await deps.installSupported().catch(() => false);
+        state.offeredManually = mode === "manual";
+        state.update = { version: found.version, notes: found.notes, canInstall };
+      } else {
+        release(found);
       }
     } catch {
       // An automatic check that fails is not worth a word (while the repository is private it always fails); a manual one says so.
@@ -114,6 +129,7 @@ export function createUpdater(deps: UpdaterDeps) {
     /** Later: closes the dialog; the next automatic check offers the version again. */
     later: (): void => {
       if (state.installing) return;
+      release(pending);
       pending = null;
       state.update = null;
     },
@@ -121,6 +137,7 @@ export function createUpdater(deps: UpdaterDeps) {
     skip: (): void => {
       if (state.installing || !state.update) return;
       deps.storage.set(KEY_SKIPPED, state.update.version);
+      release(pending);
       pending = null;
       state.update = null;
     },

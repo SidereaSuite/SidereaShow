@@ -10,6 +10,9 @@ import { createUpdater, type AvailableUpdate, type KeyValueStore } from "./updat
 /** Waits this long after the start before the automatic check, so it does not compete with the window coming up. */
 const START_DELAY_MS = 5000;
 
+/** How long the plugin waits for the release feed; a connection that stalls (captive portal, half-open proxy) would otherwise never answer. */
+const CHECK_TIMEOUT_MS = 30_000;
+
 /** localStorage of the webview; where it is blocked every read says "nothing stored" and a write is dropped. */
 const storage: KeyValueStore = {
   get: (key) => {
@@ -32,7 +35,7 @@ const storage: KeyValueStore = {
 export async function checkRelease(): Promise<AvailableUpdate | null> {
   let update;
   try {
-    update = await check();
+    update = await check({ timeout: CHECK_TIMEOUT_MS });
   } catch (error) {
     // The window only says that nothing could be fetched; the reason (a 404 while the repository is private, no connection) is for the console.
     console.warn("The check for updates failed:", error);
@@ -52,6 +55,7 @@ export async function checkRelease(): Promise<AvailableUpdate | null> {
       });
     },
     install: () => update.install(),
+    close: () => update.close(),
   };
 }
 
@@ -68,8 +72,9 @@ const inTauri = (): boolean => "__TAURI_INTERNALS__" in window;
 
 /** The check at the start of the app, once a day and only when switched on in About. Called once from main.ts. */
 export function startUpdateCheck(): void {
-  // A plain browser during UI work has no updater.
-  if (!inTauri()) return;
+  // A plain browser during UI work has no updater, and a development build (`pnpm tauri dev`) is no installed release: it would
+  // offer to replace a binary that is not inside an app bundle.
+  if (!inTauri() || import.meta.env.DEV) return;
   window.setTimeout(() => void updates.startCheck(), START_DELAY_MS);
 }
 

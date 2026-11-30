@@ -17,11 +17,12 @@ function close(): void {
   state.aboutOpen = false;
 }
 
-// A new version found by Check for Updates… shows its own dialog; About steps aside for it.
+// A new version that Check for Updates… found shows its own dialog at once, so About steps aside for it. One that the check at the
+// start found while About is open waits: reading About is not interrupted, the dialog appears when About is closed (UpdateDialog.vue).
 watch(
   () => flow.update,
   (update) => {
-    if (update) close();
+    if (update && flow.offeredManually) close();
   },
 );
 

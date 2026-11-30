@@ -1016,15 +1016,21 @@ export const overlayOpen = (): boolean => state.helpOpen || state.aboutOpen || u
 
 /** Check for Updates… of the menu bar: asks at once and says in the status bar what came of it (a new version opens its dialog instead). */
 async function checkForUpdatesFromMenu(): Promise<void> {
+  // A slow network must not look like a menu item that did nothing.
+  showNotice("Checking for updates…", 35_000, true);
   await checkForUpdates();
   const note = updates.state.note;
   if (note) showNotice(note.text, 8000, !note.failure);
+  else state.notice = null;
 }
 
 /** One command of the menu bar or the keys. */
 export function runCommand(id: CommandId): void {
   // The help, the About dialog and the dialog of a new version sit above the window: what lies under them is not operated through the keys or the menu bar.
-  if (overlayOpen() && id !== "help" && id !== "about") return;
+  // Check for Updates… also works from there (its answer shows in About, or the dialog of a new version waits for them), but not
+  // while that dialog is open.
+  const passes = id === "help" || id === "about" || (id === "checkForUpdates" && updates.state.update === null);
+  if (overlayOpen() && !passes) return;
   switch (id) {
     case "help":
       state.helpOpen = true;

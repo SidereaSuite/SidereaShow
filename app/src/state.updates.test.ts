@@ -74,10 +74,26 @@ describe("Check for Updates… of the menu bar", () => {
     expect(state.notice).toBeNull();
   });
 
-  it("does nothing while the help or a dialog covers the window", () => {
+  it("says in the status bar that it is looking while it waits for the answer", async () => {
+    let answer: () => void = () => undefined;
+    updater.checkForUpdates.mockImplementation(() => new Promise<void>((resolve) => (answer = resolve)));
+    runCommand("checkForUpdates");
+    expect(state.notice).toBe("Checking for updates…");
+    expect(state.noticeNeutral).toBe(true);
+    answer();
+    await vi.waitFor(() => expect(state.notice).toBeNull());
+  });
+
+  it("works while the help or About is open, where the answer shows in the dialog or waits for it", () => {
     state.helpOpen = true;
     runCommand("checkForUpdates");
     state.helpOpen = false;
+    state.aboutOpen = true;
+    runCommand("checkForUpdates");
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+  });
+
+  it("does nothing while the dialog of a new version is open", () => {
     updates.state.update = OFFER;
     runCommand("checkForUpdates");
     expect(updater.checkForUpdates).not.toHaveBeenCalled();
