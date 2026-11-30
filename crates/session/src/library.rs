@@ -347,7 +347,7 @@ impl Library {
 
     /// Another HDU or cube plane of the document `base` is from. Cached like a file, so going back and forth does not decode again,
     /// but as a prefetch is: it never pushes out the image on screen or a cached neighbour (dragging the plane slider decodes many
-    /// planes nobody sees), and it is not cached at all when there is no room next to those. `cancel` ends the decode at the next
+    /// planes nobody sees), and it is not cached at all when there is no room next to those. A plane that is not cached is still shown, so the cache and the image on screen can together hold one plane more than the budget; going back to it decodes it again. `cancel` ends the decode at the next
     /// safe point with [`SessionError::Cancelled`] (a newer request took over); a cancelled select leaves nothing in the cache.
     /// If the file changed on disk since `base` was read, the file is read afresh first: the offsets of the old document must not
     /// be applied to new bytes.
