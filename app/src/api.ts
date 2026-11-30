@@ -16,13 +16,21 @@ export const SUPERSEDED = "superseded";
  */
 export let EPOCH = 0;
 
-/** Takes the epoch of this page load from the backend; call it before the first request. */
-export async function registerPage(): Promise<void> {
-  try {
-    EPOCH = await invoke<number>("register_page");
-  } catch {
-    // Not running inside Tauri: nothing else answers the requests either.
+/**
+ * Takes the epoch of this page load from the backend; call it before the first request. Asks a second time when the first answer is an
+ * error, and answers whether it got one: without it every request of a reloaded page ranks below the old page's and is dropped as
+ * superseded (outside Tauri there is no backend, and nothing else answers either).
+ */
+export async function registerPage(): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      EPOCH = await invoke<number>("register_page");
+      return true;
+    } catch {
+      // Try once more, then give up.
+    }
   }
+  return false;
 }
 
 /** The message of a rejected command as text. */

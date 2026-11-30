@@ -2,6 +2,7 @@
 
 import { markRaw, reactive } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
@@ -896,6 +897,14 @@ export const isColour = (): boolean => (state.doc?.view.channels ?? 1) === 3;
 
 /** Whether the image is a mosaic with a pattern (from the header or picked): the Debayer switch of the toolbar. */
 export const hasBayer = (): boolean => !!state.doc?.view.debayer.available && state.doc.view.debayer.pattern !== null;
+
+/** Registers this page load with the backend (`api.registerPage`) and says in the image area when that did not work. */
+export async function registerThisPage(): Promise<void> {
+  if ((await api.registerPage()) || !isTauri()) return;
+  // Without an epoch every request of this page ranks below the one of the page it replaced and is dropped as superseded: a window
+  // that shows nothing and says nothing would be the alternative.
+  state.error = { message: "The window could not reach the app, so no file can be opened. Close Siderea Show and open it again.", file: "" };
+}
 
 // ---- settings ----------------------------------------------------------------------------------------------------------
 
