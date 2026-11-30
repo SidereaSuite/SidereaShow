@@ -96,8 +96,8 @@ jobs:
             echo "::error::Missing repository secrets:$missing (see docs/release.md)"
             exit 1
           fi
-          if grep -q PLACEHOLDER app/src-tauri/tauri.release.conf.json; then
-            echo "::error::app/src-tauri/tauri.release.conf.json still has the placeholder public key (see docs/release.md)"
+          if grep -q PLACEHOLDER app/src-tauri/tauri.conf.json; then
+            echo "::error::app/src-tauri/tauri.conf.json still has the placeholder public key (see docs/release.md)"
             exit 1
           fi
 
@@ -215,9 +215,8 @@ jobs:
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          # Updater artifacts: the bundles are signed with this key. The app does not check for updates yet (the repository is
-          # private), but the files are made from the first release on, so that the public half only has to go into tauri.conf.json
-          # later (docs/release.md).
+          # Updater artifacts: the bundles are signed with this key; the public half is plugins.updater.pubkey in tauri.conf.json
+          # (docs/release.md).
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # macOS signing and notarisation; empty on the other platforms.
@@ -228,7 +227,7 @@ jobs:
           APPLE_API_KEY: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY || '' }}
         with:
           projectPath: app
-          # tauri.release.conf.json switches on createUpdaterArtifacts (the .sig files and the updater bundles); ci.yml does not use it.
+          # tauri.release.conf.json only switches on createUpdaterArtifacts (the .sig files and the updater bundles); ci.yml does not use it.
           # The path is relative to projectPath (app), where the Tauri CLI runs.
           args: ${{ matrix.args }} --config src-tauri/tauri.release.conf.json
           releaseId: ${{ needs.create-release.outputs.release_id }}

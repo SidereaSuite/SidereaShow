@@ -29,9 +29,16 @@ serde_json = "1"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
 
+# Restart after an update (SIDSHOW-19).
+tauri-plugin-process = "2"
+
 # A second start hands its files to the running app instead of opening a second window (SIDSHOW-16); the Mac does that through the system.
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"
+
+# Auto-updater over GitHub Releases (SIDSHOW-19); desktop only.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"
 
 [lints]
 workspace = true

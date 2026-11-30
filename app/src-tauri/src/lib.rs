@@ -9,6 +9,7 @@ mod header;
 mod latest;
 mod menu;
 mod opening;
+mod update_commands;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -752,6 +753,11 @@ pub fn run() {
         );
         opening::show_window(app);
     }));
+    // The updater checks GitHub Releases and installs the new version; the process plugin restarts the app after it (SIDSHOW-19).
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
     let app = builder
         .manage(opening::OpenedFiles::default())
         .plugin(tauri_plugin_dialog::init())
@@ -801,6 +807,7 @@ pub fn run() {
             export_view,
             copy_view,
             opening::take_opened_files,
+            update_commands::update_install_supported,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

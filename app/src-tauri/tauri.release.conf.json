@@ -1,11 +1,5 @@
 {
   "bundle": {
     "createUpdaterArtifacts": true
-  },
-  "plugins": {
-    "updater": {
-      "endpoints": ["https://github.com/SidereaSuite/SidereaShow/releases/latest/download/latest.json"],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNEOUQ0MDhEMkJFMjkxNEUKUldST2tlSXJqVUNkUGFtTlByMFU3aVlEZW53UHZOTDA5Mm4rTlNNcUc3SzlhOU5mbEc1TEN5cW8K"
-    }
   }
 }
