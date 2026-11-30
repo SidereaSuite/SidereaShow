@@ -92,6 +92,8 @@ oder negatives `NAXISn`, Größen, die 64 Bit überlaufen, und Daten, die länge
 Datei zwischen `open` und `read_image` verändert (andere Größe oder Art der HDU), gibt `read_image` einen Fehler zurück. Ein fehlender
 HDU- oder Ebenenindex wird ebenfalls als `Malformed` gemeldet.
 
+Die Dateilänge allein schützt nicht vor dem Speicher: eine Sparse-Datei oder ein Netzlaufwerk kann jede Länge melden. Deshalb gilt auch hier die Grenze aller Leser (`MAX_SAMPLES`, 2^29 Samples, gezählt über alle Ebenen, die gelesen werden: ein RGB-Bild zählt dreimal), geprüft in `read_image` vor dem Reservieren, und die Puffer werden fallibel angelegt (`show_core::alloc`): ein Bild, das nicht passt, ist ein `Malformed` mit „The image is too large to open (W x H pixels).“, kein Abbruch der App. Das Farbbild des Debayer (drei Ebenen) zählt gegen dieselbe Grenze; ein Mosaik, dessen Farbbild darüber läge oder nicht in den Speicher passt, bleibt ein Mosaik (`DebayerError`, `DebayerInfo.failed`).
+
 ## FITS kachelkomprimiert
 
 Ein kachelkomprimiertes Bild (von `fpack`, auch `.fits.fz`) steckt in einer `BINTABLE`-HDU mit `ZIMAGE = T`. Show zeigt diese HDU wie ein
