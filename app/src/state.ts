@@ -277,9 +277,11 @@ let lastSlot: Slot | undefined;
 const pixelReader = createCoalescer<{ x: number; y: number; slot: Slot }>(async ({ x, y, slot }) => {
   const generation = state.imageGeneration;
   const secondGeneration = state.compare.generation;
+  const viewGeneration = state.viewGeneration;
   const value = await (slot === "b" ? api.pixelAtB : api.pixelAt)(x + 0.5, y + 0.5).catch(() => null);
   const current = state.hover;
-  if (generation === state.imageGeneration && secondGeneration === state.compare.generation && current && current.x === x && current.y === y && current.slot === slot) {
+  // An answer that was asked for before a view change (Debayer) is of the old view: the new one is on its way.
+  if (generation === state.imageGeneration && secondGeneration === state.compare.generation && viewGeneration === state.viewGeneration && current && current.x === x && current.y === y && current.slot === slot) {
     state.hover = { x, y, value, slot };
   }
 });
@@ -847,6 +849,7 @@ function applyView(view: ViewStateDto): void {
   // Debayer changes the second image too: the status bar tells its colour from here.
   if (state.compare.b && view.compareChannels !== null) state.compare.b.image.channels = view.compareChannels;
   state.viewGeneration += 1;
+  refreshHover();
 }
 
 const views = createViewControl({

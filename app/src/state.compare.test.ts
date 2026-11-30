@@ -95,6 +95,23 @@ describe("the colour of the second image", () => {
     expect(state.compare.b?.image.channels).toBe(3);
   });
 
+  it("reads the pixel under a resting pointer again after Debayer changed what the pixel is", async () => {
+    state.doc = { ...(state.doc as DocumentDto), view: view(false, null) };
+    state.fitted = false;
+    state.view = { scale: 1, x: 0, y: 0 };
+    api.pixelAt.mockResolvedValueOnce({ x: 10, y: 5, raw: [500], norm: [0.5] });
+    hoverAt({ x: 10.2, y: 5.7 }, "a");
+    await flush();
+    expect(state.hover?.value?.raw).toEqual([500]);
+    // The mosaic value was one channel; debayered the same pixel has three.
+    api.pixelAt.mockResolvedValueOnce({ x: 10, y: 5, raw: [500, 480, 450], norm: [0.5, 0.48, 0.45] });
+    api.setDebayer.mockResolvedValue(view(true, null));
+    await setDebayer(true);
+    await flush();
+    expect(api.pixelAt).toHaveBeenCalledTimes(2);
+    expect(state.hover?.value?.raw).toEqual([500, 480, 450]);
+  });
+
   it("keeps what the second image said when the answer has no comparison in it", async () => {
     runCommand("toggleCompare");
     await flush();
