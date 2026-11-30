@@ -108,7 +108,8 @@ fn openable_text(path: PathBuf) -> Option<String> {
 }
 
 /// The files among the addresses of a macOS open request (only `file://` addresses are files).
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+// Used by the macOS open handler and by the unix-only tests; a Windows test build has neither.
+#[cfg_attr(not(any(target_os = "macos", all(test, unix))), allow(dead_code))]
 pub fn paths_from_urls(urls: &[tauri::Url]) -> Vec<String> {
     urls.iter()
         .filter_map(|url| url.to_file_path().ok())
