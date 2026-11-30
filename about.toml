@@ -1,6 +1,6 @@
 # cargo-about configuration (SIDSHOW-2): the licence texts of the Rust dependencies for the third-party notice in About.
 # `pnpm gen:licenses` (in app/, from SIDSHOW-11) runs `cargo about generate --format json` with this file and merges the result with the npm
-# packages into app/public/third-party-licenses.html. The accepted list matches deny.toml.
+# packages into app/public/third-party-licenses.html. The accepted list is the `allow` list of deny.toml, entry for entry: a licence is added to both or to neither.
 
 accepted = [
     "MIT",
@@ -14,8 +14,6 @@ accepted = [
     "CC0-1.0",
     "0BSD",
     "ISC",
-    "MIT-0",
-    "Unlicense",
     "BSL-1.0",
 ]
 
