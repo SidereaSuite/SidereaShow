@@ -1,8 +1,10 @@
 name: CI
 
-# While the repository is private (SIDSHOW-2) every push and pull request is checked on Linux only. The macOS/Windows/Linux
-# matrix exists as well, but only behind workflow_dispatch (started by hand from the Actions tab). It is one job with one list of
-# steps; only the matrix differs, so the checks of the three systems cannot drift apart. Releases are built by release.yml (SIDSHOW-18).
+# Every push and pull request is checked on macOS, Windows and Linux once the repository is public (SIDSHOW-19; macOS and Windows
+# runner minutes are free there). While it is private only Linux runs, because the other two cost minutes (macOS ten-fold). The
+# matrix is picked from github.event.repository.private, so making the repository public needs no change here. workflow_dispatch
+# (started by hand from the Actions tab) always runs all three. It is one job with one list of steps; only the matrix differs, so the
+# checks of the three systems cannot drift apart. Releases are built by release.yml (SIDSHOW-18), the site by pages.yml (SIDSHOW-19).
 on:
   push:
     branches: ["**"]
@@ -30,9 +32,8 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      # Push and pull request: Linux only. Enable the other systems for push and pull_request (drop the condition) once the
-      # repository is public and macOS/Windows runner minutes are free.
-      matrix: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '{"include":[{"name":"macOS","os":"macos-latest"},{"name":"Windows","os":"windows-latest"},{"name":"Linux","os":"ubuntu-24.04"}]}' || '{"include":[{"name":"Linux","os":"ubuntu-24.04"}]}') }}
+      # All three systems for a manual run and for a public repository, Linux only for a push or pull request while it is private.
+      matrix: ${{ fromJSON((github.event_name == 'workflow_dispatch' || github.event.repository.private == false) && '{"include":[{"name":"macOS","os":"macos-latest"},{"name":"Windows","os":"windows-latest"},{"name":"Linux","os":"ubuntu-24.04"}]}' || '{"include":[{"name":"Linux","os":"ubuntu-24.04"}]}') }}
     defaults:
       run:
         shell: bash
@@ -102,6 +103,12 @@ jobs:
       - name: Frontend tests
         working-directory: app
         run: pnpm test
+
+      # The project site (site/) is built from the docs pages of the app; a page that links to a file the site does not have fails
+      # the build. Once the repository is public pages.yml publishes the same build. Linux only: the output does not depend on the system.
+      - name: Build the project site
+        if: runner.os == 'Linux'
+        run: node site/build.ts
 
       # Debug build without bundle: proves that the Tauri shell links and the frontend embeds, without the cost of LTO or signing.
       # beforeBuildCommand generates the third-party notice (cargo-about), so a broken licence set fails here too.
