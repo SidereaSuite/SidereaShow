@@ -13,6 +13,8 @@ on:
       - "app/src/docs/pages/**"
       # Inputs of the build besides the site folder: the docs parser, the design tokens and the icon.
       - "app/src/docs/docs.ts"
+      # SOURCE_URL of the About dialog is the repository address of the site (site/config.ts).
+      - "app/src/logic/about.ts"
       - "app/package.json"
       - "app/pnpm-lock.yaml"
       - "docs/design/tokens.css"
@@ -69,6 +71,7 @@ jobs:
     timeout-minutes: 10
     # Only this job may publish; the build job (which runs the install of the dependencies) has no token for it.
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:

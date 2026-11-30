@@ -17,8 +17,8 @@ export PATH="/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:$HOME/.cargo/bin:$HO
 
 root=$(git rev-parse --show-toplevel)
 # Optional: DEPLOY_INSTALL_WRAPPER names an executable that `pnpm install` is run through (for example to serialise installs across
-# several checkouts); without it, or when it is not executable, the install runs directly. The default is a wrapper some machines have.
-install="${DEPLOY_INSTALL_WRAPPER:-$HOME/.claude/bin/heavy-lock}"
+# several checkouts); the maintainer sets it locally. Without it the install runs directly.
+install="${DEPLOY_INSTALL_WRAPPER:-}"
 [ -x "$install" ] || install=""
 lock="$root/.git/deploy.lock"
 log="$root/deploy-debug.log"
