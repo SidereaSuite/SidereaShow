@@ -12,7 +12,7 @@ Siderea Show is a viewer for astronomy images. It opens a file, shows it stretch
 There are four ways to open a file:
 
 - Click **Open** in the toolbar, or press **Ctrl+O** (**Cmd+O** on a Mac), and pick a file.
-- Drag a file from the file manager onto the window. A frame around the image area shows where to drop it.
+- Drag a file from the file manager onto the window. A frame around the image area shows where to drop it. A folder works too: Siderea Show opens the first image in it and lists that folder. A folder without an image says so and changes nothing.
 - Choose **Open With** in the file manager and pick Siderea Show.
 - Double-click a file in the file manager, once Siderea Show is set as the program for that type.
 

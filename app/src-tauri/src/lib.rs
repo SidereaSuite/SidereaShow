@@ -203,21 +203,35 @@ async fn open_path(
 ) -> CommandResult<DocumentDto> {
     let state = Arc::clone(state.inner());
     state.loads.register(epoch, request_id);
-    blocking(move || {
-        if state.loads.is_superseded(epoch, request_id) {
-            return Err(superseded());
-        }
-        let path = PathBuf::from(path);
-        // Both the listing and the decode happen outside the lock.
-        let listing = Library::scan(&path);
-        // A newer request makes this one give up at the next safe point of the decode.
-        let overtaken = || state.loads.is_superseded(epoch, request_id);
-        let loaded = state.library.load_cancellable(&path, false, &overtaken);
-        install(&state, epoch, request_id, loaded, |library| {
-            library.arrive(&path, listing);
-        })
+    blocking(move || open_path_in(&state, PathBuf::from(path), epoch, request_id)).await
+}
+
+/// What `open_path` does once it runs on the blocking pool. A folder (dropped on the window, or handed over by the system) opens its
+/// first image; a folder without one is an error that leaves the window as it was, so it never becomes an entry of a file list.
+fn open_path_in(
+    state: &AppState,
+    path: PathBuf,
+    epoch: u64,
+    request_id: u64,
+) -> CommandResult<DocumentDto> {
+    if state.loads.is_superseded(epoch, request_id) {
+        return Err(superseded());
+    }
+    let path = if path.is_dir() {
+        Library::first_in(&path).ok_or_else(|| {
+            CommandError::from("This folder has no image Siderea Show can open.".to_owned())
+        })?
+    } else {
+        path
+    };
+    // Both the listing and the decode happen outside the lock.
+    let listing = Library::scan(&path);
+    // A newer request makes this one give up at the next safe point of the decode.
+    let overtaken = || state.loads.is_superseded(epoch, request_id);
+    let loaded = state.library.load_cancellable(&path, false, &overtaken);
+    install(state, epoch, request_id, loaded, |library| {
+        library.arrive(&path, listing);
     })
-    .await
 }
 
 /// Opens the file at a position of the folder list (the arrow keys and the filmstrip of SIDSHOW-14); `folder_gen` is the generation of
@@ -841,6 +855,50 @@ mod tests {
             Ok(_) => String::new(),
             Err(error) => error.0,
         }
+    }
+
+    fn open_in(state: &AppState, path: &Path, id: u64) -> CommandResult<DocumentDto> {
+        state.loads.register(EPOCH, id);
+        open_path_in(state, path.to_path_buf(), EPOCH, id)
+    }
+
+    #[test]
+    fn a_dropped_folder_opens_its_first_image_and_lists_that_folder() {
+        let dir = Dir::new("drop-folder");
+        let night = dir.0.join("night");
+        std::fs::create_dir_all(night.join("sub")).unwrap();
+        let beside = dir.fits("a-beside.fits", 8, 1000);
+        let first = dir.fits("night/light-1.fits", 9, 2000);
+        let second = dir.fits("night/light-2.fits", 10, 3000);
+        let state = state();
+        let document = open_in(&state, &night, 1).expect("a folder with images opens");
+        assert_eq!(document.file_name, "light-1.fits");
+        let folder = state.library.folder();
+        assert_eq!(folder.paths, vec![first, second]);
+        assert_eq!(folder.index, 0);
+        assert!(!folder.paths.contains(&night), "the folder is no entry");
+        assert!(!folder.paths.contains(&beside));
+    }
+
+    #[test]
+    fn a_dropped_folder_without_an_image_fails_and_leaves_the_window_as_it_was() {
+        let dir = Dir::new("drop-empty");
+        let a = dir.fits("a.fits", 8, 1000);
+        let b = dir.fits("b.fits", 9, 2000);
+        let empty = dir.0.join("empty");
+        std::fs::create_dir_all(empty.join("sub")).unwrap();
+        std::fs::write(empty.join("notes.txt"), b"x").unwrap();
+        let state = state();
+        open_in(&state, &b, 1).unwrap();
+        let before = state.library.folder();
+        assert_eq!(
+            message(open_in(&state, &empty, 2)),
+            "This folder has no image Siderea Show can open."
+        );
+        let after = state.library.folder();
+        assert_eq!(after, before, "the folder position moved");
+        assert_eq!(after.paths, vec![a, b.clone()]);
+        assert_eq!(state.session.snapshot().unwrap().document().path, b);
     }
 
     #[test]

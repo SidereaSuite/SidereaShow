@@ -394,6 +394,12 @@ impl Library {
         folder::scan(path).ok()
     }
 
+    /// The first file of the folder `dir` itself that Siderea Show opens (natural order, by the rules of [`folder::scan`]), `None`
+    /// when there is none or the folder cannot be read. This is what a folder dropped on the window opens. Reads names only.
+    pub fn first_in(dir: &Path) -> Option<PathBuf> {
+        folder::list(dir).ok()?.into_iter().next()
+    }
+
     /// Records that the window now shows (or tried to show) `path`: sets the folder position, replaces the folder list by `listing`
     /// when one is given, and starts the prefetch of the neighbours. Cheap and in memory only (images that leave the cache are let
     /// go by the prefetch thread, not here). Call it also when the load failed: browsing continues from a broken file.

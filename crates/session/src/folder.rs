@@ -66,8 +66,13 @@ pub(crate) fn folder_of(path: &Path) -> PathBuf {
 /// Lists the folder of `path`: supported extensions only, no sub-folders, no hidden files (a leading dot, which includes the
 /// `._` companions macOS leaves on foreign volumes), in natural order. Reads names only, never file contents.
 pub fn scan(path: &Path) -> io::Result<Vec<PathBuf>> {
+    list(&folder_of(path))
+}
+
+/// The files of the folder `dir` itself, listed by the rules of [`scan`].
+pub(crate) fn list(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
-    for entry in std::fs::read_dir(folder_of(path))? {
+    for entry in std::fs::read_dir(dir)? {
         // One entry that cannot be read does not make the rest of the folder disappear.
         let Ok(entry) = entry else {
             continue;
