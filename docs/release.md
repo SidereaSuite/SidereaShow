@@ -5,10 +5,11 @@ Ein Tag `v<version>` baut Siderea Show für macOS, Windows und Linux, signiert u
 `.github/workflows/release.yml`; geprüft wird bei jedem Push von `.github/workflows/ci.yml`. Es gibt eine Version für alle drei
 Plattformen und nur Tags `v<version>`.
 
-**Stand (2026-11-29): noch nie gelaufen.** Das Repository ist privat, und macOS- und Windows-Runner sind dort teuer (macOS zählt
+**Stand (2026-11-30): noch nie gelaufen.** Das Repository ist privat, und macOS- und Windows-Runner sind dort teuer (macOS zählt
 zehnfach). Deshalb wurde kein Tag gesetzt; `release.yml` ist nur mit `actionlint` und durch Lesen geprüft, der Mac-Bau lokal. Der
-erste echte Lauf (ein Probe-Tag `v0.1.0-rc.1`, siehe unten) steht aus, bis Philipp ihn freigibt oder das Repository öffentlich ist
-(SIDSHOW-19).
+erste echte Lauf (ein Probe-Tag `v0.1.0-rc.1`, siehe unten) steht aus, bis Philipp ihn freigibt oder das Repository öffentlich ist.
+Der Updater und die Projektseite sind gebaut (SIDSHOW-19); was beim Öffentlichmachen noch zu klicken ist, steht unter
+„Repository öffentlich machen“.
 
 ## Was ein Release liefert
 
@@ -30,6 +31,7 @@ auch ein MSI bauen).
 | Was | Wert |
 |---|---|
 | Repository | `github.com/SidereaSuite/SidereaShow` (privat, wird öffentlich) |
+| Projektseite | `https://sidereasuite.github.io/SidereaShow/` (GitHub Pages, erst ab öffentlichem Repository) |
 | Bundle-ID | `de.kuhlmay.siderea.show` |
 | Produktname | `Siderea Show` (Bündel `Siderea Show.app`) |
 | Apple-Team | `75QWYYP7DB` (wie bei Planets) |
@@ -86,48 +88,68 @@ gh secret set TAURI_SIGNING_PRIVATE_KEY --repo SidereaSuite/SidereaShow < ~/.tau
 gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo SidereaSuite/SidereaShow
 ```
 
-Der Inhalt von `~/.tauri/siderea-show.key.pub` ist der öffentliche Schlüssel (nicht geheim). **Vor dem ersten Release** gehört er in
-`app/src-tauri/tauri.release.conf.json` bei `plugins.updater.pubkey` (ersetzt den Platzhalter `PLACEHOLDER-…`) und wird committet:
-`createUpdaterArtifacts` lässt Tauri den Schlüssel am Ende des Baus dekodieren, ein Platzhalter bricht also erst nach dem langen Bau ab.
-Der Workflow prüft das deshalb im ersten Job (`create-release`), noch vor dem Entwurf, und bricht mit einer Fehlermeldung ab. **Den privaten Schlüssel sichern:** geht er
-verloren, kann keine installierte App mehr ein Update annehmen. Die Secrets `TAURI_SIGNING_*` sind schon jetzt Pflicht, weil die
-Release-Bündel ab dem ersten Release signierte Updater-Dateien enthalten sollen.
+Der Inhalt von `~/.tauri/siderea-show.key.pub` ist der öffentliche Schlüssel (nicht geheim). Er steht schon in `app/src-tauri/tauri.conf.json`
+bei `plugins.updater.pubkey` (SIDSHOW-18). Ein Platzhalter dort bräche erst am Ende des langen Baus ab, weil `createUpdaterArtifacts` Tauri den
+Schlüssel dann erst dekodieren lässt; der Workflow prüft das deshalb im ersten Job (`create-release`), noch vor dem Entwurf, und bricht mit einer
+Fehlermeldung ab. **Den privaten Schlüssel sichern:** geht er verloren, kann keine installierte App mehr ein Update annehmen. Die Secrets
+`TAURI_SIGNING_*` sind Pflicht, weil die Release-Bündel signierte Updater-Dateien enthalten.
 
-## Updater: vorbereitet, aber aus
+## Updater
 
-Eine App kann aus einem privaten Repository nichts laden, daher hat Show **noch kein Updater-Plugin** (weder `tauri-plugin-updater`
-in `Cargo.toml`/`package.json`, keinen `plugins.updater`-Eintrag in `tauri.conf.json`, keine Capability). Das wäre bis zum Öffentlichwerden
-toter Code. Vorbereitet ist nur, was der Bau braucht:
+Seit SIDSHOW-19 ist der Updater **eingebaut und an**: `tauri-plugin-updater` und `tauri-plugin-process` (Neustart nach dem Update) sind in
+`app/src-tauri/Cargo.toml` und `lib.rs` registriert, `app/src-tauri/capabilities/updater.json` erlaubt sie dem Fenster `main`, und
+`plugins.updater` in `app/src-tauri/tauri.conf.json` trägt den Endpunkt und den öffentlichen Schlüssel (`pubkey`, der echte, kein Platzhalter).
+Vorlage war Planets (PLANETS-13).
 
-- `app/src-tauri/tauri.release.conf.json` setzt `bundle.createUpdaterArtifacts` und trägt dazu `plugins.updater` (Endpunkt und
-  `pubkey`; Tauri verlangt den Eintrag, sonst bricht das Bündeln mit „plugins > updater doesn't exist“ ab). Der Release-Lauf gibt die
-  Datei mit `--config src-tauri/tauri.release.conf.json` an `tauri build`. Lokale und CI-Builds (`ci.yml`) brauchen den privaten
-  Schlüssel deshalb nicht. Ohne registriertes Plugin bleibt der Eintrag in der gebauten App wirkungslos.
-- `TAURI_SIGNING_PRIVATE_KEY` signiert die Updater-Dateien (`.sig`), `tauri-action` lädt `latest.json` hoch
-  (`uploadUpdaterJson`), und der Job „Checksums and completeness“ prüft sie: Version, und für `darwin-aarch64`, `darwin-x86_64`
-  (beide vom Universal-Bau), `windows-x86_64` und `linux-x86_64` je eine URL und eine Signatur.
-- Der Endpunkt, den die App später abfragt, ist
-  `https://github.com/SidereaSuite/SidereaShow/releases/latest/download/latest.json`. Ein Entwurf ist für diese Adresse unsichtbar;
-  erst „Publish release“ macht ihn erreichbar.
+- **Endpunkt:** `https://github.com/SidereaSuite/SidereaShow/releases/latest/download/latest.json`. Ein Entwurf ist für diese Adresse
+  unsichtbar; erst „Publish release“ macht ihn erreichbar. Eine Vorabversion zählt für GitHub nie als „latest“.
+- **Solange das Repository privat ist**, antwortet die Adresse mit 404. Das ist gewollt und harmlos: die Prüfung beim Start schweigt,
+  **Check for Updates…** sagt „No update information could be fetched.“ (Grund steht in der Konsole des Fensters). Es gibt nichts umzuschalten;
+  mit dem ersten veröffentlichten Release läuft der Updater von selbst.
+- **Release-Konfiguration:** `app/src-tauri/tauri.release.conf.json` schaltet nur `bundle.createUpdaterArtifacts` ein (die `.sig`-Dateien und
+  Updater-Bündel) und wird mit `--config src-tauri/tauri.release.conf.json` an `tauri build` gegeben; lokale und CI-Builds brauchen den
+  privaten Schlüssel deshalb nicht. Der Platzhalter-Schutz in `release.yml` (Schritt „Check the signing secrets and the updater public key“)
+  liest `tauri.conf.json`; ein Test (`app/src/logic/updates.test.ts`) hält Endpunkt, Schlüssel und diesen Schutz zusammen.
+- `TAURI_SIGNING_PRIVATE_KEY` signiert die Updater-Dateien (`.sig`), `tauri-action` lädt `latest.json` hoch (`uploadUpdaterJson`), und der Job
+  „Checksums and completeness“ prüft sie: Version, und für `darwin-aarch64`, `darwin-x86_64` (beide vom Universal-Bau), `windows-x86_64` und
+  `linux-x86_64` je eine URL und eine Signatur.
+- **Oberfläche:** **Check for Updates…** im Menü „Siderea Show“ (Mac) und im About-Dialog (alle Systeme), dort auch das Häkchen **Check for updates
+  automatically** (Standard an, in `localStorage`); die automatische Prüfung läuft fünf Sekunden nach dem Start, höchstens einmal am Tag.
+  Eine neuere Version öffnet `UpdateDialog.vue` (Install and Restart, Later, Skip This Version). Hilfeseite: `app/src/docs/pages/updates.md`.
+- **Wer sich selbst ersetzen kann:** macOS-App, Windows-Installer (NSIS) und Linux-AppImage. Das `.deb` und das portable Windows-ZIP nicht
+  (`update_install_supported` in `app/src-tauri/src/update_commands.rs`); der Dialog nennt dann die Release-Seite.
+- **Noch nicht in der echten Pipeline erprobt:** ein Probe-Release testet den ganzen Weg. GitHub zählt eine Vorabversion nie als „latest“,
+  `releases/latest/download/latest.json` findet sie also nicht. Den rc-Release nach dem Veröffentlichen von Hand zum neuesten machen
+  (`gh release edit v0.1.0-rc.1 --latest`), dann eine ältere Version installieren und die Prüfung auslösen.
 
-**Anschalten, wenn das Repository öffentlich ist (SIDSHOW-19).** Vorlage ist Planets (PLANETS-13), dort nachlesen:
+## Projektseite (GitHub Pages)
 
-1. `app/src-tauri/Cargo.toml`: `tauri-plugin-updater = "2"` unter `[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]`
-   und `tauri-plugin-process = "2"` (Neustart nach dem Update); `app/package.json`: `@tauri-apps/plugin-updater` und
-   `@tauri-apps/plugin-process`. Neue Crates gegen `cargo deny check` prüfen.
-2. `app/src-tauri/src/lib.rs`: `.plugin(tauri_plugin_process::init())` und `.plugin(tauri_plugin_updater::Builder::new().build())`.
-3. `app/src-tauri/capabilities/updater.json` anlegen (Fenster `main`, Plattformen macOS/windows/linux, Rechte `updater:default` und
-   `process:allow-restart`), wie bei Planets.
-4. `plugins.updater` (`endpoints` und `pubkey`) aus `tauri.release.conf.json` nach `app/src-tauri/tauri.conf.json` verschieben, damit
-   auch `pnpm tauri dev` und die CI-Builds die Konfiguration sehen. Ohne echten öffentlichen Schlüssel lehnt jede gebaute App jedes
-   Update ab. Gleichzeitig die Platzhalter-Prüfung in `release.yml` (Schritt „Check the signing secrets and the updater public key“,
-   `grep -q PLACEHOLDER …`) auf `tauri.conf.json` umstellen oder entfernen; sie liest sonst weiter nur die Release-Konfiguration und
-   schützt nichts mehr. Das dann überflüssige `plugins.updater` aus `tauri.release.conf.json` entfernen.
-5. Oberfläche: „Check for Updates…“ im Menü der App und im About-Dialog, Hinweis bei einem neuen Release (Planets: `app/src/updater*.ts`,
-   `app/src-tauri/src/update_commands.rs`). Das `.deb` aktualisiert sich nicht selbst, das AppImage schon.
-6. Mit einem Probe-Release testen: GitHub zählt eine Vorabversion nie als „latest“, `releases/latest/download/latest.json` findet sie
-   also nicht. Den rc-Release nach dem Veröffentlichen von Hand zum neuesten machen (`gh release edit v0.1.0-rc.1 --latest`), dann
-   eine ältere Version installieren und die Prüfung auslösen.
+`site/` baut mit `node site/build.ts` (Node ab 22.18, nach `cd app && pnpm install`) die Landing Page mit den Downloads und die
+Benutzerdokumentation nach `site/dist`. Die Hilfeseiten kommen aus `app/src/docs/pages/` (dieselben Dateien wie in der App, dieselbe
+Markdown-Bibliothek), Farben aus `docs/design/tokens.css`, das Icon aus `docs/design/icon/`. Die Downloadknöpfe füllt `site/assets/site.js`
+beim Laden aus der GitHub-API (`releases/latest`) mit den Namen aus „Was ein Release liefert“; ohne JavaScript führen sie zur Release-Seite.
+
+- `.github/workflows/ci.yml` baut die Seite bei jedem Push (Linux) mit; ein Link auf eine Datei, die es auf der Seite nicht gibt, bricht den Bau ab.
+- `.github/workflows/pages.yml` veröffentlicht bei jedem Push auf `main`, der `site/`, die Hilfeseiten, den Docs-Parser, die Tokens oder das
+  Icon berührt, und auf Knopfdruck (`workflow_dispatch`). Beide Jobs tragen `if: !github.event.repository.private`: solange das Repository
+  privat ist, läuft nichts (und es kostet nichts).
+- Es gibt noch keine Screenshots auf der Seite; die Landing Page kommt ohne aus. Kommen welche, in `site/landing.ts` einbauen.
+
+## Repository öffentlich machen
+
+Was Philipp klickt (der Rest steht auf `main` bereit):
+
+1. **Vorher:** die Git-Historie ist bereinigt (SIDSHOW-19, vom Controller), die Secrets aus „Einmal einrichten“ stehen im Repository oder in der
+   Organisation, und `RELEASES_ENABLED` ist noch **nicht** gesetzt (sonst startet ein Tag gleich den Release-Lauf).
+2. Repository → Settings → General → Danger Zone → **Change visibility → Make public**.
+3. Settings → **Pages** → Source: **GitHub Actions**. Erst jetzt hat `actions/configure-pages` etwas zu konfigurieren.
+4. Actions → **Pages** → **Run workflow** (auf `main`): der Push, der das Repository öffentlich machte, hat die Seite nicht gebaut, weil der Lauf
+   damals noch „privat“ sah. Danach erscheint die Seite unter `https://sidereasuite.github.io/SidereaShow/`; weitere Veröffentlichungen laufen
+   bei jedem passenden Push von allein.
+5. Ab jetzt läuft `ci.yml` bei Push und Pull Request auf macOS, Windows und Linux (die Matrix liest `github.event.repository.private`). Der erste
+   Lauf auf Windows und macOS ist der erste überhaupt (bisher nur per `workflow_dispatch` vorgesehen): schlägt dort etwas fehl, ist es ein
+   Befund, kein Fehler der Umschaltung.
+6. Für den ersten Release: `RELEASES_ENABLED` setzen und den Probe-Tag nach „Veröffentlichen“ (unten) laufen lassen.
 
 ## Veröffentlichen
 
@@ -208,14 +230,13 @@ Ein unsignierter Mac-Bau beweist, dass die Bündel-Konfiguration trägt, ohne Se
 cd app && pnpm tauri build --bundles app    # Ergebnis: target/release/bundle/macos/Siderea Show.app
 ```
 
-Mit Updater-Dateien (so wie der Release-Lauf) braucht der Bau einen gültigen öffentlichen Schlüssel in der Release-Konfiguration; solange
-dort der Platzhalter steht, geht das nur mit einer Kopie der Konfiguration und einem Wegwerf-Schlüsselpaar:
+Mit Updater-Dateien (so wie der Release-Lauf) braucht der Bau einen privaten Schlüssel; für einen Probebau genügt ein Wegwerf-Paar (Tauri
+prüft beim Bau nicht, ob es zum öffentlichen Schlüssel in `tauri.conf.json` passt; eine so gebaute App würde das Update dagegen ablehnen):
 
 ```bash
 cd app && pnpm tauri signer generate -w /tmp/wegwerf.key -p wegwerf --ci
-# Kopie von tauri.release.conf.json mit dem Inhalt von /tmp/wegwerf.key.pub als pubkey, z. B. /tmp/release-test.conf.json
 TAURI_SIGNING_PRIVATE_KEY="$(cat /tmp/wegwerf.key)" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=wegwerf \
-  pnpm tauri build --bundles app --config /tmp/release-test.conf.json    # liefert .app.tar.gz und .app.tar.gz.sig
+  pnpm tauri build --bundles app --config src-tauri/tauri.release.conf.json    # liefert .app.tar.gz und .app.tar.gz.sig
 ```
 
 Von Hand signieren und notarisieren (falls ein Lauf scheitert): `codesign --force --deep --options runtime --timestamp --sign

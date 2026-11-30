@@ -184,11 +184,15 @@ Verbindlich beschrieben in `docs/design.md`, Tokens in `docs/design/tokens.css`,
 - **Changelog** `app/CHANGELOG.md` zweisprachig wie Planets.
 - **Deploy-Hook** nach Commit (`.githooks/post-commit` → `scripts/deploy-debug.sh`) wie Planets.
 
-**Solange das Repo privat ist:**
+**Solange das Repo privat ist** (SIDSHOW-19; was mit dem Öffentlichmachen zu klicken ist: `docs/release.md`):
 
-- **Updater** ist vorbereitet (Plugin, Schlüsselpaar, `latest.json` im Release), aber **aus** — eine installierte App kann aus einem privaten
-  Repo nichts herunterladen. Wird beim Umschalten auf öffentlich eingeschaltet.
-- **GitHub Pages** (Projektseite) braucht bei der Free-Organisation ein öffentliches Repo; `pages.yml` kommt mit dem Umschalten.
+- **Updater** ist gebaut und eingeschaltet (Plugin, Capability, Endpunkt und öffentlicher Schlüssel in `tauri.conf.json`, „Check for Updates…“,
+  Update-Dialog). Die Release-Adresse antwortet bei einem privaten Repo mit 404: die Prüfung beim Start schweigt, die von Hand sagt, dass keine
+  Update-Information geholt werden konnte. Mit dem ersten veröffentlichten Release läuft er von selbst.
+- **GitHub Pages** (Projektseite aus `site/`, `pages.yml`) braucht bei der Free-Organisation ein öffentliches Repo; beide Jobs laufen nur, wenn
+  `github.event.repository.private` falsch ist. Der Bau der Seite wird in `ci.yml` trotzdem bei jedem Push geprüft.
+- **CI:** Push und Pull Request laufen auf Linux; auf macOS und Windows (Minuten teuer) erst, wenn das Repo öffentlich ist (die Matrix liest
+  `github.event.repository.private`). `workflow_dispatch` fährt immer alle drei.
 - **Secrets** für Signatur/Notarisierung (`APPLE_*`, `TAURI_SIGNING_*`) müssen im neuen Repo bzw. in der Organisation `SidereaSuite` neu
   hinterlegt werden; der Updater-Schlüssel ist ein **neuer**, nicht der von Planets.
 
@@ -226,7 +230,7 @@ Bildvergleich und Export stehen nicht mehr hier: sie sind gebaut (Ziele 10 und 1
 | Debayer | ja, bilinear nach `BAYERPAT`, Roh umschaltbar |
 | Öffnen mit | nur „Öffnen mit“, nicht Standard-App |
 | Lizenz | GPL-3.0-or-later |
-| Repo | `SidereaSuite/SidereaShow`, privat, später öffentlich |
+| Repo | `SidereaSuite/SidereaShow`, privat, später öffentlich (Updater, Projektseite und volle CI-Matrix liegen bereit, SIDSHOW-19) |
 | Plan | Design-Doku + Mockup im Repo, Umsetzung als Tickets in Jira SIDSHOW |
 
 **TARS' Festlegungen** (ohne Rückfrage, bitte beim Lesen prüfen): Auto-STF als Standard mit den üblichen Parametern; Linear als Standard für

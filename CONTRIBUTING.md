@@ -11,7 +11,7 @@ edit, calibrate or save images are out of scope; the design spec in `docs/superp
 ## Setup
 
 Prerequisites: Rust through [rustup](https://rustup.rs) (the version is pinned in `rust-toolchain.toml` and installed on the first
-`cargo` call). The app shell (Node 24, pnpm and the Tauri system libraries) is needed once `app/` exists.
+`cargo` call). The app shell in `app/` also needs Node 24, pnpm and, on Linux, the Tauri system libraries.
 
 ```bash
 git clone https://github.com/SidereaSuite/SidereaShow.git
@@ -32,7 +32,7 @@ actionlint                                # GitHub workflows
 `cargo deny` comes from [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) (`cargo install cargo-deny --locked`),
 `actionlint` from [actionlint](https://github.com/rhysd/actionlint).
 
-Once the app exists (`app/`), `cd app && pnpm install && pnpm tauri dev` runs it with hot reload, `pnpm build` builds the frontend,
+In `app/`, `pnpm install && pnpm tauri dev` runs the app with hot reload, `pnpm build` builds the frontend,
 `pnpm test` runs its tests and `pnpm check:licenses` checks the npm licences.
 
 ## Before you open a pull request

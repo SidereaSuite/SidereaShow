@@ -35,6 +35,7 @@ cd app && pnpm install && pnpm tauri dev     # App mit Hot-Reload (Vite-Port 143
 cd app && pnpm build                         # Frontend bauen (vue-tsc + vite)
 cd app && pnpm test                          # Frontend-Tests (vitest)
 cd app && pnpm check:licenses                # npm-Lizenzen gegen die GPL-Liste
+node site/build.ts                           # Projektseite bauen (nach pnpm install in app/); CI prüft das bei jedem Push
 actionlint                                   # Workflows prüfen
 ```
 
@@ -53,8 +54,9 @@ crates/io/      show-io: Leser FITS (+ .fz), XISF, TIFF/PNG/JPEG; einheitliches 
 crates/session/ show-session: offene Datei, Ordnerliste, Vorabladen, Cache, Vorschaubilder, Einstellungen — GUI-frei
 app/            Tauri-App: app/src = Vue-Frontend, app/src-tauri = dünne Rust-Shell mit Commands
 docs/           Design-Spec, Oberflächen-Design, Formate, Stretch, release.md (Secrets, Ablauf, Updater)
+site/           Projektseite (Landing Page + Hilfeseiten aus app/src/docs/pages/), `node site/build.ts` → site/dist
 scripts/        deploy-debug.sh, changelog-section.sh, make-icons.sh (aus Planets)
-.github/        ci.yml, release.yml (pages.yml erst, wenn das Repo öffentlich ist)
+.github/        ci.yml, release.yml, pages.yml (Pages und die volle CI-Matrix laufen erst, wenn das Repo öffentlich ist)
 re-local/       Lokal, nicht in Git: Beispieldateien (FITS/XISF verschiedener Kameras und Programme)
 .claude/        Lokal, nicht in Git: claude-kit (Hooks, Skills, Design)
 ```
@@ -69,7 +71,7 @@ In Planets wird nichts geändert. Siderea Stack (`DESIGN.md` im Schwesterreposit
 ## Repo und Release
 
 - GitHub: `github.com/SidereaSuite/SidereaShow`, **privat**, wird später öffentlich. Planets zieht später ebenfalls nach `SidereaSuite`.
-- Solange privat: Updater vorbereitet, aber aus (eine App kann aus einem privaten Repo nichts laden); keine GitHub Pages.
+- Updater ist eingebaut (`tauri.conf.json`, `capabilities/updater.json`); solange das Repo privat ist, antwortet die Release-Adresse mit 404 und die Prüfung schweigt (von Hand: „No update information could be fetched“). Projektseite: `site/` (`node site/build.ts`), `pages.yml` und die volle CI-Matrix laufen erst bei öffentlichem Repo (`github.event.repository.private`). Was Philipp beim Öffentlichmachen klickt: `docs/release.md`.
 - Release per Tag `v<version>` → `release.yml` baut, signiert (macOS) und legt einen Draft an. Pushen und Taggen nur nach Philipps OK.
 - Secrets (`APPLE_*`, `TAURI_SIGNING_*`) müssen im Repo bzw. in der Organisation neu hinterlegt werden.
 
