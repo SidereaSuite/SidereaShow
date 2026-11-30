@@ -43,6 +43,8 @@ export interface ViewStateDto {
   /** Planes of the image on screen: 1, or 3 for colour and for a debayered frame. */
   channels: number;
   debayer: DebayerDto;
+  /** Planes of the second image of a comparison with this view state (3 once debayered); null without a comparison. */
+  compareChannels: number | null;
   /** Black and white point of the stretch on the display range, one per channel; 0 and 1 without Auto. */
   black: [number, number, number];
   white: [number, number, number];

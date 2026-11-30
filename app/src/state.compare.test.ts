@@ -27,14 +27,15 @@ const api = vi.hoisted(() => ({
   pixelAtB: vi.fn(async () => null),
   compareOpen: vi.fn(),
   compareClose: vi.fn(async () => undefined),
+  setDebayer: vi.fn(),
 }));
 vi.mock("./api", () => api);
 
 import { escapeTarget, paneSize, viewCentre } from "./logic/compare";
 import { BAR_MS } from "./logic/presentation";
 import { fitView } from "./logic/viewport";
-import { closeTileMenu, hoverAt, holdBlink, openTileMenu, leaveCompare, markSecondDrawn, presentation, runCommand, setBlinkInterval, setCompareImage, setFullSize, state } from "./state";
-import type { DocumentDto } from "./types";
+import { closeTileMenu, hoverAt, holdBlink, openTileMenu, leaveCompare, markSecondDrawn, presentation, runCommand, setBlinkInterval, setCompareImage, setDebayer, setFullSize, state } from "./state";
+import type { DocumentDto, ViewStateDto } from "./types";
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 12; i += 1) await Promise.resolve();
@@ -66,6 +67,43 @@ afterEach(async () => {
   state.helpOpen = false;
   state.aboutOpen = false;
   state.notice = null;
+});
+
+describe("the colour of the second image", () => {
+  const view = (enabled: boolean, compareChannels: number | null): ViewStateDto => ({
+    imageId: 1,
+    auto: true,
+    linked: true,
+    channel: "rgb",
+    channels: enabled ? 3 : 1,
+    debayer: { available: true, enabled, pattern: "RGGB", fromHeader: true, failed: false },
+    compareChannels,
+    black: [0, 0, 0],
+    white: [1, 1, 1],
+  });
+
+  it("follows Debayer in the status bar: the answer of the change says how many planes the second image has now", async () => {
+    runCommand("toggleCompare");
+    await flush();
+    state.doc = { ...(state.doc as DocumentDto), view: view(true, 3) };
+    if (state.compare.b) state.compare.b.image.channels = 3;
+    api.setDebayer.mockResolvedValue(view(false, 1));
+    await setDebayer(false);
+    expect(state.compare.b?.image.channels).toBe(1);
+    api.setDebayer.mockResolvedValue(view(true, 3));
+    await setDebayer(true);
+    expect(state.compare.b?.image.channels).toBe(3);
+  });
+
+  it("keeps what the second image said when the answer has no comparison in it", async () => {
+    runCommand("toggleCompare");
+    await flush();
+    state.doc = { ...(state.doc as DocumentDto), view: view(true, null) };
+    if (state.compare.b) state.compare.b.image.channels = 3;
+    api.setDebayer.mockResolvedValue(view(false, null));
+    await setDebayer(false);
+    expect(state.compare.b?.image.channels).toBe(3);
+  });
 });
 
 describe("entering and leaving the comparison", () => {

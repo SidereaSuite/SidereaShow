@@ -94,10 +94,12 @@ impl ViewState {
     }
 
     /// The state the second image of a comparison is shown with: the same choices as the image on screen. The choice made on an
-    /// already stretched image belongs to that image; it carries over only to another stretched one (as it does when browsing).
-    fn for_compare(&self, second: &Loaded) -> ViewState {
+    /// already stretched image belongs to that image; it carries over only to another stretched one (as it does when browsing). A picked
+    /// Bayer pattern is for one image only: it applies to the second image only when that is the same document.
+    fn for_compare(&self, second: &Loaded, same_document: bool) -> ViewState {
         ViewState {
             auto_here: self.auto_here.filter(|_| second.stretched()),
+            pattern: self.pattern.filter(|_| same_document),
             ..self.clone()
         }
     }
@@ -651,7 +653,11 @@ impl Session {
         let (loaded, id, state, previous) = {
             let inner = self.lock();
             let compare = inner.compare.as_ref()?;
-            let state = inner.state.for_compare(&compare.loaded);
+            let same_document = inner
+                .shown
+                .as_ref()
+                .is_some_and(|shown| shown.loaded.same_document(&compare.loaded));
+            let state = inner.state.for_compare(&compare.loaded, same_document);
             if let Some((made_for, shown)) = &compare.shown
                 && *made_for == state
             {
@@ -676,6 +682,31 @@ impl Session {
             compare.shown = Some((state, Arc::clone(&shown)));
         }
         Some(shown)
+    }
+
+    /// The file of the second image of a comparison, `None` without one. Cheap: nothing is made (the export asks, to never write over it).
+    pub fn compare_path(&self) -> Option<std::path::PathBuf> {
+        let inner = self.lock();
+        Some(inner.compare.as_ref()?.loaded.document().path.clone())
+    }
+
+    /// Planes the second image has (3 once debayered) with the view state of this moment, `None` without a comparison. Cheap: it does
+    /// not make the image, it works out what [`Session::compare_snapshot`] would show (a colour image that does not fit in memory
+    /// is not foreseen here; the window then shows the mosaic and counts it as colour until the next change).
+    pub fn compare_channels(&self) -> Option<usize> {
+        let inner = self.lock();
+        let compare = inner.compare.as_ref()?;
+        let same_document = inner
+            .shown
+            .as_ref()
+            .is_some_and(|shown| shown.loaded.same_document(&compare.loaded));
+        let state = inner.state.for_compare(&compare.loaded, same_document);
+        let image = compare.loaded.image();
+        Some(if state.debayer_pattern(image).is_some() {
+            3
+        } else {
+            image.planes.len()
+        })
     }
 
     pub fn render(&self, req: &ViewRequest) -> Result<Vec<u8>, SessionError> {
@@ -884,6 +915,53 @@ mod tests {
             vec![5240.0]
         );
         assert_eq!(session.pixel_at(0.5, 0.5).unwrap().raw, vec![9240.0]);
+    }
+
+    #[test]
+    fn the_planes_of_the_second_image_follow_debayer_without_making_it() {
+        let dir = TempDir::new();
+        let session = Session::new();
+        assert_eq!(session.compare_channels(), None);
+        session.open(&mono_file(&dir, "a.fits")).unwrap();
+        session
+            .set_compare(open(&bayer_file(&dir, "b.fits", &[RGGB])), || true)
+            .unwrap();
+        assert_eq!(session.compare_channels(), Some(3));
+        session.set_debayer(false, None).unwrap().unwrap();
+        assert_eq!(session.compare_channels(), Some(1));
+        session.set_debayer(true, None).unwrap().unwrap();
+        assert_eq!(session.compare_channels(), Some(3));
+        // What it says is what the image then has.
+        assert_eq!(session.compare_snapshot().unwrap().image().planes.len(), 3);
+        session.clear_compare_if(|| true);
+        assert_eq!(session.compare_channels(), None);
+    }
+
+    /// A header-less colour frame gets the pattern its user picked; a mono frame beside it must not be debayered with it.
+    #[test]
+    fn a_pattern_picked_for_the_first_image_is_not_applied_to_the_second() {
+        let dir = TempDir::new();
+        let session = Session::new();
+        session
+            .open(&bayer_file(&dir, "a.fits", &[UNKNOWN_PATTERN]))
+            .unwrap();
+        session
+            .set_debayer(true, Some(BayerPattern::Rggb))
+            .unwrap()
+            .unwrap();
+        assert_eq!(session.snapshot().unwrap().image().planes.len(), 3);
+        session
+            .set_compare(open(&mono_file(&dir, "b.fits")), || true)
+            .unwrap();
+        let second = session.compare_snapshot().unwrap();
+        assert_eq!(
+            second.image().planes.len(),
+            1,
+            "B was debayered with A's pattern"
+        );
+        assert!(!second.view_info().debayer.enabled);
+        // The first image keeps its picked pattern.
+        assert_eq!(session.snapshot().unwrap().image().planes.len(), 3);
     }
 
     #[test]

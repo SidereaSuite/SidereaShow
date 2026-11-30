@@ -844,6 +844,8 @@ function applyView(view: ViewStateDto): void {
   if (!state.doc) return;
   state.doc.view = view;
   state.doc.image.channels = view.channels;
+  // Debayer changes the second image too: the status bar tells its colour from here.
+  if (state.compare.b && view.compareChannels !== null) state.compare.b.image.channels = view.compareChannels;
   state.viewGeneration += 1;
 }
 

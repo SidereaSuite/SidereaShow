@@ -507,7 +507,9 @@ fn no_second_image() -> CommandError {
 /// How the image on screen is shown, or `null` without an image.
 #[tauri::command]
 async fn get_view_state(state: Shared<'_>) -> CommandResult<Option<ViewStateDto>> {
-    Ok(state.snapshot().map(|shown| view_dto(&shown.view_info())))
+    Ok(state
+        .snapshot()
+        .map(|shown| view_dto(&shown.view_info(), state.session.compare_channels())))
 }
 
 /// The histogram of the image on screen for the plot: `input` (the values of the file) or `display` (after the stretch). The core
@@ -556,7 +558,10 @@ async fn change_view(
             }
         }));
         match result? {
-            Some(shown) => Ok(view_dto(&shown.view_info())),
+            Some(shown) => Ok(view_dto(
+                &shown.view_info(),
+                state.session.compare_channels(),
+            )),
             None => Err(superseded()),
         }
     })

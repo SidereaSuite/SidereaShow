@@ -9,6 +9,7 @@ const view = (patch: Partial<ViewStateDto> = {}): ViewStateDto => ({
   channel: "rgb",
   channels: 3,
   debayer: { available: true, enabled: true, pattern: "RGGB", fromHeader: true, failed: false },
+  compareChannels: null,
   black: [0, 0, 0],
   white: [1, 1, 1],
   ...patch,

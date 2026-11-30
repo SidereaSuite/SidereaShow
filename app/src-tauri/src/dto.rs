@@ -120,6 +120,9 @@ pub struct ViewStateDto {
     /// Planes of the image on screen: 1 (mono) or 3 (colour, also a debayered frame).
     pub channels: usize,
     pub debayer: DebayerDto,
+    /// Planes of the second image of a comparison with this view state (3 once debayered), `null` without a comparison: the status
+    /// bar tells the colour of the image under the pointer, and a change of Debayer changes the second image too.
+    pub compare_channels: Option<usize>,
     /// Black and white point of the stretch on the display range (0..1), one per channel. 0 and 1 when Auto is off.
     pub black: [f32; 3],
     pub white: [f32; 3],
@@ -275,7 +278,7 @@ pub fn parse_histogram_kind(name: &str) -> Result<HistogramKind, String> {
     }
 }
 
-pub fn view_dto(view: &ViewInfo) -> ViewStateDto {
+pub fn view_dto(view: &ViewInfo, compare_channels: Option<usize>) -> ViewStateDto {
     ViewStateDto {
         image_id: view.image_id,
         auto: view.auto,
@@ -289,6 +292,7 @@ pub fn view_dto(view: &ViewInfo) -> ViewStateDto {
             from_header: view.debayer.from_header,
             failed: view.debayer.failed,
         },
+        compare_channels,
         black: view.black,
         white: view.white,
     }
@@ -354,7 +358,7 @@ pub fn document_dto(shown: &Shown) -> DocumentDto {
         plane: summary.plane,
         plane_count,
         image: image_dto(&summary),
-        view: view_dto(&shown.view_info()),
+        view: view_dto(&shown.view_info(), None),
     }
 }
 
@@ -548,10 +552,10 @@ mod tests {
             black: [0.25, 0.5, 0.5],
             white: [1.0; 3],
         };
-        let json = serde_json::to_string(&view_dto(&view)).unwrap();
+        let json = serde_json::to_string(&view_dto(&view, Some(3))).unwrap();
         assert_eq!(
             json,
-            r#"{"imageId":7,"auto":true,"linked":false,"channel":"green","channels":3,"debayer":{"available":true,"enabled":true,"pattern":"GBRG","fromHeader":true,"failed":false},"black":[0.25,0.5,0.5],"white":[1.0,1.0,1.0]}"#
+            r#"{"imageId":7,"auto":true,"linked":false,"channel":"green","channels":3,"debayer":{"available":true,"enabled":true,"pattern":"GBRG","fromHeader":true,"failed":false},"compareChannels":3,"black":[0.25,0.5,0.5],"white":[1.0,1.0,1.0]}"#
         );
     }
 

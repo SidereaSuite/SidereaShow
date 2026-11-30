@@ -33,7 +33,7 @@ const documentOf = (index: number): DocumentDto =>
     plane: 0,
     planeCount: 1,
     image: { width: 10, height: 10, channels: 1, bitsPerSample: 16, floatingPoint: false, cfa: null, nonlinear: false },
-    view: { imageId: index, auto: true, linked: true, channel: "rgb", channels: 1, debayer: { available: false, enabled: false, pattern: null, fromHeader: false, failed: false }, black: [0, 0, 0], white: [1, 1, 1] },
+    view: { imageId: index, auto: true, linked: true, channel: "rgb", channels: 1, debayer: { available: false, enabled: false, pattern: null, fromHeader: false, failed: false }, compareChannels: null, black: [0, 0, 0], white: [1, 1, 1] },
   }) as DocumentDto;
 
 const ready = (width = 2, height = 2) => ({ state: "ready" as const, width, height, rgba: new Uint8ClampedArray(width * height * 4) });
