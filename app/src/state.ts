@@ -333,6 +333,7 @@ function showDocument(doc: DocumentDto, keepView: boolean): void {
   const before = state.doc;
   state.doc = doc;
   state.error = null;
+  selectParked = null;
   state.hover = null;
   state.imageGeneration += 1;
   state.viewGeneration += 1;
@@ -388,6 +389,8 @@ export async function openFile(path: string): Promise<void> {
     // A folder without an image is not a broken file: the image on screen stays, the folder position did not move.
     if (message === NO_IMAGE_IN_FOLDER && state.doc) {
       showNotice(message);
+      keptByOpen = token;
+      resumeSelection();
       return;
     }
     showFailure(message, baseName(path));
@@ -805,6 +808,17 @@ export async function openDialog(): Promise<void> {
 /** At most one `select_hdu` is on its way; the plane a later slider step asked for waits here (only the latest counts). */
 let selectBusy = false;
 let selectPending: { hdu: number; plane: number } | null = null;
+/** The plane a slider step waited for when an open began; given back if that open ends with the image kept (see `resumeSelection`). */
+let selectParked: { path: string; hdu: number; plane: number } | null = null;
+/** The token of the last open that ended in a folder without an image: the image stayed, so a plane of it is still wanted. */
+let keptByOpen: number | null = null;
+
+/** Sends the waiting plane again when the open that took it away ended without replacing the image. */
+function resumeSelection(): void {
+  const parked = selectParked;
+  selectParked = null;
+  if (parked && state.doc?.path === parked.path) void selectImage(parked.hdu, parked.plane);
+}
 
 /**
  * Another image HDU or another plane of a cube. Dragging the plane slider asks for every plane it passes, and each one is a full decode,
@@ -812,6 +826,7 @@ let selectPending: { hdu: number; plane: number } | null = null;
  */
 export async function selectImage(hdu: number, plane: number): Promise<void> {
   if (!state.doc) return;
+  selectParked = null;
   if (selectBusy) {
     selectPending = { hdu, plane };
     return;
@@ -823,8 +838,12 @@ export async function selectImage(hdu: number, plane: number): Promise<void> {
     while (target) {
       const token = await loadSelection(target.hdu, target.plane);
       // Another file came on screen meanwhile, or another open or step has begun (it took a newer token): a plane of the old file is not
-      // wanted any more, and sent now it would make the backend drop that newer request.
-      target = state.doc?.path === path && loads.isCurrent(token) ? selectPending : null;
+      // wanted any more, and sent now it would make the backend drop that newer request. An open that ended with the image kept (a
+      // folder without an image) is no such reason; one that is still on its way may yet end like that, so the plane waits aside.
+      const onScreen = state.doc?.path === path;
+      const overtaken = !loads.isCurrent(token) && !(keptByOpen !== null && loads.isCurrent(keptByOpen));
+      target = onScreen && !overtaken ? selectPending : null;
+      if (onScreen && overtaken && selectPending) selectParked = { path, ...selectPending };
       selectPending = null;
     }
   } finally {

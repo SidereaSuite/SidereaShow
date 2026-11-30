@@ -452,6 +452,60 @@ describe("dropping a folder without an image", () => {
     expect(state.error?.message).toBe(SENTENCE);
   });
 
+  describe("in the middle of a plane slider drag", () => {
+    const planeDoc = (plane: number): DocumentDto => ({ ...documentOf(4), plane, planeCount: 20 });
+    const planesAsked = () => vi.mocked(api.selectHdu).mock.calls.map((call) => call[1]);
+
+    it("still asks for the plane that was waiting when the folder is refused before the plane in flight is answered", async () => {
+      let first: (doc: DocumentDto) => void = () => undefined;
+      vi.mocked(api.selectHdu)
+        .mockImplementationOnce(() => new Promise<DocumentDto>((resolve) => (first = resolve)))
+        .mockResolvedValueOnce(planeDoc(6));
+      vi.mocked(api.openPath).mockRejectedValue(SENTENCE);
+      void selectImage(0, 2);
+      void selectImage(0, 6);
+      await openFile("/n/empty-folder");
+      first(planeDoc(2));
+      await flush();
+      expect(planesAsked()).toEqual([2, 6]);
+      expect(state.doc?.plane).toBe(6);
+      expect(state.notice).toBe(SENTENCE);
+      expect(state.loading).toBe(false);
+    });
+
+    it("still asks for the plane that was waiting when the folder is refused after the plane in flight is answered", async () => {
+      let first: (doc: DocumentDto) => void = () => undefined;
+      let refuse: (message: string) => void = () => undefined;
+      vi.mocked(api.selectHdu)
+        .mockImplementationOnce(() => new Promise<DocumentDto>((resolve) => (first = resolve)))
+        .mockResolvedValueOnce(planeDoc(6));
+      vi.mocked(api.openPath).mockImplementation(() => new Promise<DocumentDto>((_, reject) => (refuse = reject)));
+      void selectImage(0, 2);
+      void selectImage(0, 6);
+      const opening = openFile("/n/empty-folder");
+      first(planeDoc(2));
+      await flush();
+      expect(planesAsked()).toEqual([2]);
+      refuse(SENTENCE);
+      await opening;
+      await flush();
+      expect(planesAsked()).toEqual([2, 6]);
+      expect(state.doc?.plane).toBe(6);
+    });
+
+    it("does not ask for it when the open that took it away shows another file", async () => {
+      let first: (doc: DocumentDto) => void = () => undefined;
+      vi.mocked(api.selectHdu).mockImplementationOnce(() => new Promise<DocumentDto>((resolve) => (first = resolve)));
+      vi.mocked(api.openPath).mockResolvedValue(documentOf(7));
+      void selectImage(0, 2);
+      void selectImage(0, 6);
+      await openFile("/n/f_7.fits");
+      first(planeDoc(2));
+      await flush();
+      expect(planesAsked()).toEqual([2]);
+    });
+  });
+
   it("names the folder in the error of the image area also when its path ends in a separator", async () => {
     state.doc = null;
     vi.mocked(api.openPath).mockRejectedValue(SENTENCE);
