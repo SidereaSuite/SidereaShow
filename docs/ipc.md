@@ -193,7 +193,7 @@ das Fenster fragt nach jedem eingesetzten Bild (Datei, HDU, Ebene) neu. `HeaderD
 - `path`, `hdu`: Datei und HDU, zu der der Header gehört (`{ index, name }`: `PRIMARY`, `EXTNAME`, bei XISF die Bild-Id). Das Backend antwortet für das Bild, das es gerade hält; das Fenster verwirft eine Antwort, deren `path` und `hdu.index` nicht zum angezeigten Bild passen (das neuere Bild fragt selbst).
 - `cards`: `{ key, value, kind, comment, source }`. `value` ist immer Text: FITS-Schreibweise für Zahlen (`300.0`, `1e-7`), `T`/`F` für Wahrheitswerte,
   Text ohne Anführungszeichen. `kind`: `text`, `int`, `float`, `bool`, `empty`. `source`: `fits`, `fitsCompression` (Z-Karten kachelkomprimierter Bilder),
-  `xisfProperty`, `exif`, `file`. `COMMENT` und `HISTORY` kommen als einzelne Zeilen, das Fenster faltet sie.
+  `xisfProperty`, `exif`, `file`. `COMMENT` und `HISTORY` kommen als einzelne Zeilen, das Fenster faltet sie. Eine Extension mit `INHERIT = T` bekommt hinter ihren eigenen Karten die des Primär-Headers (`header::inherited_cards`: ohne Struktur- und Skalierungskarten, ohne COMMENT/HISTORY und ohne Schlüssel, die sie selbst hat; ihr `comment` endet auf „inherited from the primary header“), und die berechneten Werte nutzen sie mit.
 - `derived`: `{ key, value, kind, formula, sources }` aus `show_io::derive` (`crates/io/src/derived.rs`, rein und einzeln getestet). Ein Wert fehlt, wenn
   eine Eingabe fehlt; es wird nie geraten. Reihenfolge und Formeln:
 

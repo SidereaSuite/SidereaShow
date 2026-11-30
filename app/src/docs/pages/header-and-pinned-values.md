@@ -42,4 +42,4 @@ Right-click a row, or press the **Menu** key (or **Shift+F10**) on a focused row
 
 ## All cards
 
-Below the derived values all cards of the file are listed in file order. `COMMENT` and `HISTORY` lines are folded into one row each. XISF files and compressed FITS files add groups for their own properties, folded away until you open them.
+Below the derived values all cards of the file are listed in file order. An extension of a FITS file that says `INHERIT = T` also has the keywords of the primary header (many mosaic cameras and pipelines keep `OBJECT`, `EXPTIME` or `DATE-OBS` only there): they follow its own cards, their comment says they are inherited, and they can be pinned and used for the derived values. Keywords the extension has itself win, and the structural and scaling cards of the primary header are not inherited. `COMMENT` and `HISTORY` lines are folded into one row each. XISF files and compressed FITS files add groups for their own properties, folded away until you open them.

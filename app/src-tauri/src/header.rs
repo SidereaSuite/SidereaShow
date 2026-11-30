@@ -49,21 +49,70 @@ pub struct HeaderDto {
     pub derived: Vec<DerivedDto>,
 }
 
-/// The header of one image HDU: every card in file order, and what `show_io::derive` works out from them.
-pub fn header_dto(path: &Path, hdu: &Hdu) -> HeaderDto {
+/// The header of one image HDU: every card in file order, and what `show_io::derive` works out from them. An extension that says
+/// `INHERIT = T` also has the keywords of the `primary` HDU (multi-extension files of mosaic cameras and some pipelines keep `OBJECT`,
+/// `EXPTIME` or `DATE-OBS` only there): they follow its own cards, with the comment saying where they come from, and the derived
+/// values use them too.
+pub fn header_dto(path: &Path, hdu: &Hdu, primary: Option<&Hdu>) -> HeaderDto {
     let (width, height) = hdu.info.as_ref().map_or((0, 0), |i| (i.width, i.height));
+    let mut cards = hdu.header.clone();
+    cards.extend(inherited_cards(hdu, primary));
     HeaderDto {
         path: path.to_string_lossy().into_owned(),
         hdu: HeaderHduDto {
             index: hdu.index,
             name: hdu.name.clone(),
         },
-        cards: hdu.header.iter().map(card_dto).collect(),
-        derived: derive(&hdu.header, width, height)
+        cards: cards.iter().map(card_dto).collect(),
+        derived: derive(&cards, width, height)
             .into_iter()
             .map(derived_dto)
             .collect(),
     }
+}
+
+/// Keywords that describe one HDU's own data or structure: never inherited.
+const OWN_KEYWORDS: [&str; 14] = [
+    "SIMPLE", "XTENSION", "BITPIX", "NAXIS", "EXTEND", "END", "GROUPS", "PCOUNT", "GCOUNT",
+    "BSCALE", "BZERO", "BLANK", "INHERIT", "THEAP",
+];
+
+/// The cards of the primary HDU that `hdu` inherits (`INHERIT = T`): the ones whose key `hdu` does not have itself, without the
+/// structural and scaling cards, the commentary cards and the compression cards.
+fn inherited_cards(hdu: &Hdu, primary: Option<&Hdu>) -> Vec<HeaderCard> {
+    let inherits = hdu
+        .header
+        .iter()
+        .any(|c| c.key.eq_ignore_ascii_case("INHERIT") && c.value == Value::Bool(true));
+    let Some(primary) = primary.filter(|p| inherits && hdu.index > 0 && p.index == 0) else {
+        return Vec::new();
+    };
+    let own = |key: &str| {
+        OWN_KEYWORDS.iter().any(|k| key.eq_ignore_ascii_case(k))
+            || (key.len() > 5
+                && key[..5].eq_ignore_ascii_case("NAXIS")
+                && key[5..].bytes().all(|b| b.is_ascii_digit()))
+    };
+    primary
+        .header
+        .iter()
+        .filter(|c| {
+            c.source == CardSource::Fits
+                && !own(&c.key)
+                && !matches!(c.key.as_str(), "COMMENT" | "HISTORY" | "")
+                && !hdu
+                    .header
+                    .iter()
+                    .any(|h| h.key.eq_ignore_ascii_case(&c.key))
+        })
+        .map(|c| HeaderCard {
+            comment: Some(match &c.comment {
+                Some(comment) => format!("{comment} (inherited from the primary header)"),
+                None => "inherited from the primary header".to_owned(),
+            }),
+            ..c.clone()
+        })
+        .collect()
 }
 
 fn card_dto(card: &HeaderCard) -> CardDto {
@@ -130,6 +179,11 @@ mod tests {
             comment: comment.map(str::to_owned),
             source,
         }
+    }
+
+    /// A header of an HDU that has no primary HDU to inherit from.
+    fn header_dto(path: &Path, hdu: &Hdu) -> HeaderDto {
+        super::header_dto(path, hdu, None)
     }
 
     fn hdu(header: Vec<HeaderCard>) -> Hdu {
@@ -271,5 +325,97 @@ mod tests {
             serde_json::to_string(&dto).unwrap(),
             r#"{"path":"/data/m31.fits","hdu":{"index":0,"name":"PRIMARY"},"cards":[{"key":"OBJECT","value":"M 31","kind":"text","comment":null,"source":"xisfProperty"}],"derived":[]}"#
         );
+    }
+
+    fn extension(header: Vec<HeaderCard>) -> Hdu {
+        Hdu {
+            index: 1,
+            name: "SCI".to_owned(),
+            ..hdu(header)
+        }
+    }
+
+    fn fits(key: &str, value: Value) -> HeaderCard {
+        card(key, value, None, CardSource::Fits)
+    }
+
+    fn primary_of_a_mosaic() -> Hdu {
+        hdu(vec![
+            fits("SIMPLE", Value::Bool(true)),
+            fits("NAXIS", Value::Int(0)),
+            fits("OBJECT", Value::Text("M 31".into())),
+            card(
+                "EXPTIME",
+                Value::Float(300.0),
+                Some("[s]"),
+                CardSource::Fits,
+            ),
+            fits("XPIXSZ", Value::Float(3.76)),
+            fits("FOCALLEN", Value::Float(550.0)),
+            fits("BZERO", Value::Int(32768)),
+            fits("COMMENT", Value::Text("made by a pipeline".into())),
+        ])
+    }
+
+    #[test]
+    fn an_extension_that_inherits_has_the_keywords_of_the_primary_header_and_says_so() {
+        let primary = primary_of_a_mosaic();
+        let sci = extension(vec![
+            fits("XTENSION", Value::Text("IMAGE".into())),
+            fits("NAXIS1", Value::Int(6248)),
+            fits("EXPTIME", Value::Float(60.0)),
+            fits("INHERIT", Value::Bool(true)),
+        ]);
+        let dto = super::header_dto(Path::new("/data/m.fits"), &sci, Some(&primary));
+        let keys: Vec<_> = dto.cards.iter().map(|c| c.key.as_str()).collect();
+        // Its own cards first, then what it inherits: not what it has itself, nothing structural, no scaling, no commentary.
+        assert_eq!(
+            keys,
+            [
+                "XTENSION", "NAXIS1", "EXPTIME", "INHERIT", "OBJECT", "XPIXSZ", "FOCALLEN"
+            ]
+        );
+        let exptime = dto.cards.iter().find(|c| c.key == "EXPTIME").unwrap();
+        assert_eq!(exptime.value, "60.0", "the extension's own value wins");
+        let object = dto.cards.iter().find(|c| c.key == "OBJECT").unwrap();
+        assert_eq!(
+            object.comment.as_deref(),
+            Some("inherited from the primary header")
+        );
+        // The derived values use the inherited pixel size and focal length.
+        assert_eq!(dto.derived[0].key, "Pixel scale");
+        assert_eq!(dto.derived[0].value, "1.41\u{2033}/px");
+    }
+
+    #[test]
+    fn an_inherited_comment_keeps_the_original_one() {
+        let primary = hdu(vec![card(
+            "XPIXSZ",
+            Value::Float(3.76),
+            Some("[um]"),
+            CardSource::Fits,
+        )]);
+        let sci = extension(vec![fits("INHERIT", Value::Bool(true))]);
+        let dto = super::header_dto(Path::new("/data/m.fits"), &sci, Some(&primary));
+        assert_eq!(
+            dto.cards[1].comment.as_deref(),
+            Some("[um] (inherited from the primary header)")
+        );
+    }
+
+    #[test]
+    fn without_inherit_true_or_for_the_primary_itself_nothing_is_added() {
+        let primary = primary_of_a_mosaic();
+        for header in [
+            vec![fits("NAXIS1", Value::Int(1))],
+            vec![fits("INHERIT", Value::Bool(false))],
+        ] {
+            let sci = extension(header.clone());
+            let dto = super::header_dto(Path::new("/data/m.fits"), &sci, Some(&primary));
+            assert_eq!(dto.cards.len(), header.len());
+        }
+        let primary_again = primary_of_a_mosaic();
+        let dto = super::header_dto(Path::new("/data/m.fits"), &primary, Some(&primary_again));
+        assert_eq!(dto.cards.len(), primary.header.len());
     }
 }
