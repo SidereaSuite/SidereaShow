@@ -24,6 +24,10 @@ Die App gehört zur Suite um Siderea Stack und Siderea Planets und sieht auch so
 7. **Vollbild-Präsentation:** eine Taste blendet alles außer dem Bild (und optional der Info-Zeile) aus.
 8. **„Öffnen mit Siderea Show“** auf macOS, Windows und Linux, dazu Drag & Drop aufs Fenster.
 9. **Drei Plattformen** aus einer Codebasis, Builds und Releases über GitHub Actions wie bei Planets.
+10. **Bildvergleich** (gebaut, SIDSHOW-20; Philipp, 2026-11-29: zuerst v2, dann in den Umfang genommen): zwei Bilder nebeneinander mit gekoppeltem Zoom/Pan und gleichem
+    Stretch, per Taste umschaltbar auf **Blinken** an derselben Stelle.
+11. **Export der Ansicht** (gebaut, SIDSHOW-21): das ganze Bild in voller Auflösung mit dem Zustand der Ansicht als PNG oder JPEG speichern oder in die Zwischenablage
+    kopieren, auf Wunsch mit der Info-Zeile. Die geöffnete Datei ist nie ein Ziel, geschrieben wird nur, wohin die Person im Speichern-Dialog zeigt.
 
 ## Nicht-Ziele
 
@@ -31,7 +35,7 @@ Die App gehört zur Suite um Siderea Stack und Siderea Planets und sieht auch so
   Der Stretch ist eine Ansicht, keine Bearbeitung — die Datei bleibt unangetastet.
 - **Kein manueller Stretch** (keine Black/Mid/White-Griffe, kein Asinh/Log, keine Kurven) — dafür gibt es Siderea Stack.
 - **Kein Ersatz für Siril/PixInsight**, kein Plate Solving, keine Photometrie.
-- **v1 ohne:** Bildvergleich, Export der Ansicht als PNG/JPEG, SER-Videos, Kamera-RAW (CR2/NEF/ARW), WCS-Gitter (siehe „Später“).
+- **v1 ohne:** SER-Videos, Kamera-RAW (CR2/NEF/ARW), WCS-Gitter (siehe „Später“). Bildvergleich und Export der Ansicht waren zuerst für v2 vorgesehen und sind gebaut (SIDSHOW-20, SIDSHOW-21, siehe Ziele 10 und 11).
 
 ## Anti-Ziele (wäre ein Fehlschlag, auch wenn es technisch läuft)
 
@@ -199,11 +203,10 @@ Verbindlich beschrieben in `docs/design.md`, Tokens in `docs/design/tokens.css`,
 - Frontend: `vitest` für reine Logik (`app/src/logic/`).
 - Jeder Test muss einmal rot gewesen sein (globale Regel).
 
-## Später (v2 und danach)
+## Später
 
-- **Bildvergleich** (Philipp, 2026-11-29: v2): zwei Bilder nebeneinander mit gekoppeltem Zoom/Pan und gleichem Stretch, per Taste
-  umschaltbar auf **Blinken** an derselben Stelle.
-- Export der aktuellen Ansicht als PNG/JPEG bzw. in die Zwischenablage.
+Bildvergleich und Export stehen nicht mehr hier: sie sind gebaut (Ziele 10 und 11).
+
 - SER-Videos (Frame-Regler), Kamera-RAW, WCS-Koordinaten unter dem Mauszeiger und Gitter, Disk-Cache für Vorschaubilder.
 
 ## Getroffene Entscheidungen
@@ -216,7 +219,8 @@ Verbindlich beschrieben in `docs/design.md`, Tokens in `docs/design/tokens.css`,
 | Design | Carbon-Farben aus Stack, Aufbau und Token-Struktur aus Planets |
 | Layout | Bild zuerst, rechtes Panel einklappbar (Histogramm/Stretch, Header), Filmstreifen unten |
 | Zeigen v1 | Ordner durchblättern, Vollbild-Präsentation |
-| Bildvergleich | v2 (nebeneinander + Blinken) |
+| Bildvergleich | gebaut (nebeneinander, übereinander + Blinken), zuerst v2, dann in den Umfang genommen (SIDSHOW-20) |
+| Export | gebaut (PNG/JPEG, Zwischenablage), zuerst v2, dann in den Umfang genommen (SIDSHOW-21) |
 | Stretch | nur Auto-Stretch an/aus, Histogramm als Anzeige, kein manueller Stretch (Philipp, 2026-11-29) |
 | Header-Infos | komplette Liste mit Suche + angeheftete Favoriten (global) + Info-Zeile im Bild + berechnete Werte |
 | Debayer | ja, bilinear nach `BAYERPAT`, Roh umschaltbar |

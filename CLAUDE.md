@@ -9,12 +9,12 @@ Siderea Stack und Siderea Planets und übernimmt deren Technik (Planets) und Far
 
 ## Status
 
-**Umsetzung läuft** (Stand 2026-11-29): Rechenkern, Leser (FITS), Session-Grundgerüst und das App-Fenster (SIDSHOW-11) stehen. Verbindlich sind:
+**Version 0.1.0 ist gebaut, vor dem ersten Release** (Stand 2026-11-30): Rechenkern, alle Leser (FITS inkl. `.fz`, XISF, TIFF/PNG/JPEG), Session mit Ordner, Cache, Vorabladen und Vorschaubildern, das App-Fenster mit Stretch- und Header-Panel, Filmstreifen, Vollbild, „Öffnen mit“, Hilfe, Bildvergleich und Export der Ansicht stehen; die Release-Pipeline ist vorbereitet, aber noch nicht gelaufen. Verbindlich sind:
 
 - `docs/superpowers/specs/2026-11-29-siderea-show-design.md` — Absicht, Ziele, Nicht-Ziele, Architektur, getroffene Entscheidungen
 - `docs/design.md` — Oberfläche; Tokens in `docs/design/tokens.css`; Mockup `docs/design/mockup.html` (im Browser öffnen)
 
-Die Umsetzung läuft über Tickets in Jira **SIDSHOW**.
+Weitere Arbeit läuft über Tickets in Jira **SIDSHOW**.
 
 ## Tech Stack
 
@@ -24,7 +24,7 @@ Die Umsetzung läuft über Tickets in Jira **SIDSHOW**.
 - Leser in reinem Rust (kein cfitsio): FITS inkl. kachelkomprimiert (`.fz`), XISF, TIFF/PNG/JPEG (`image`-Crate)
 - Parallelität über `rayon`, Fehler über `thiserror`
 
-## Dev-Commands (sobald der Code steht)
+## Dev-Commands
 
 ```
 cargo test --workspace                       # Rechenkern, Leser, Session
@@ -45,7 +45,7 @@ Nicht `target/debug/…` direkt starten: der Debug-Build erwartet den Vite-Serve
 `docs/design/tokens.css`. Icon neu bauen: `scripts/make-icons.sh` (Quelle `docs/design/icon/icon.svg`). Nach einem Commit auf `main` startet
 `.githooks/post-commit` (einmal `git config core.hooksPath .githooks`) `scripts/deploy-debug.sh`; `DEPLOY_DEBUG=0` schaltet es ab.
 
-## Verzeichnisstruktur (geplant)
+## Verzeichnisstruktur
 
 ```
 crates/core/    show-core: Bildtyp, Statistik, Histogramm, Stretch (Auto-STF, Linear, Asinh, Log), Debayer, Ausschnitt rendern — GUI-frei
