@@ -697,8 +697,8 @@ impl Session {
     }
 
     /// Planes the second image has (3 once debayered) with the view state of this moment, `None` without a comparison. Cheap: it does
-    /// not make the image, it works out what [`Session::compare_snapshot`] would show (a colour image over the sample limit is foreseen; one that
-    /// does not fit in memory is not: the window then shows the mosaic and counts it as colour until the next change).
+    /// not make the image, it works out what [`Session::compare_snapshot`] would show (a colour image over the sample limit is
+    /// foreseen; one that does not fit in memory is not: the window then shows the mosaic and counts it as colour until the next change).
     pub fn compare_channels(&self) -> Option<usize> {
         let inner = self.lock();
         let compare = inner.compare.as_ref()?;
@@ -955,7 +955,7 @@ mod tests {
         assert_eq!(session.compare_channels(), None);
     }
 
-    /// A header-less colour frame gets the pattern its user picked; a mono frame beside it must not be debayered with it.
+    /// A second image whose colour image is over the sample limit shows its mosaic, and says one plane, not three.
     #[test]
     fn the_planes_of_a_second_image_too_large_for_colour_stay_one() {
         let dir = TempDir::new();
@@ -968,6 +968,7 @@ mod tests {
         assert_eq!(session.compare_snapshot().unwrap().image().planes.len(), 1);
     }
 
+    /// A header-less colour frame gets the pattern its user picked; a mono frame beside it must not be debayered with it.
     #[test]
     fn a_pattern_picked_for_the_first_image_is_not_applied_to_the_second() {
         let dir = TempDir::new();

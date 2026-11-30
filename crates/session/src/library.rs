@@ -347,8 +347,10 @@ impl Library {
 
     /// Another HDU or cube plane of the document `base` is from. Cached like a file, so going back and forth does not decode again,
     /// but as a prefetch is: it never pushes out the image on screen or a cached neighbour (dragging the plane slider decodes many
-    /// planes nobody sees), and it is not cached at all when there is no room next to those. A plane that is not cached is still shown, so the cache and the image on screen can together hold one plane more than the budget; going back to it decodes it again. `cancel` ends the decode at the next
-    /// safe point with [`SessionError::Cancelled`] (a newer request took over); a cancelled select leaves nothing in the cache.
+    /// planes nobody sees), and it is not cached at all when there is no room next to those. A plane that is not cached is still shown,
+    /// so the cache and the image on screen can together hold one plane more than the budget; going back to it decodes it again.
+    /// `cancel` ends the decode at the next safe point with [`SessionError::Cancelled`] (a newer request took over); a cancelled select
+    /// leaves nothing in the cache.
     /// If the file changed on disk since `base` was read, the file is read afresh first: the offsets of the old document must not
     /// be applied to new bytes.
     pub fn select(
@@ -1817,8 +1819,8 @@ mod tests {
     }
 
     /// The whole step of the arrow keys on real 26 MP master flats (Bayer GBRG, 6248 x 4176): the library hands over the prefetched
-    /// image, the session shows it (debayered, stretched) and the window's tile is drawn at 2560 x 1440 (a 1280 x 800 window on a Retina display). Prints the timings; they
-    /// are the numbers in `docs/rendering.md`. Skipped without `SIDEREA_SHOW_SAMPLES`.
+    /// image, the session shows it (debayered, stretched) and the window's tile is drawn at 2560 x 1440 (a 1280 x 800 window on a
+    /// Retina display). Prints the timings; they are the numbers in `docs/rendering.md`. Skipped without `SIDEREA_SHOW_SAMPLES`.
     #[test]
     fn with_real_samples_a_step_with_the_prefetch_takes_under_150_ms_in_colour() {
         let Some(folder) = std::env::var_os("SIDEREA_SHOW_SAMPLES") else {
