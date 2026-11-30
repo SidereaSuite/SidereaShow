@@ -1,5 +1,6 @@
 //! Image model, statistics, stretch and rendering of Siderea Show (GUI-free).
 
+pub mod alloc;
 pub mod debayer;
 pub mod histogram;
 pub mod image;
@@ -7,6 +8,7 @@ pub mod render;
 pub mod stats;
 pub mod stretch;
 
+pub use alloc::{AllocError, MAX_SAMPLES};
 pub use debayer::{debayer, debayer_bilinear};
 pub use histogram::{
     HISTOGRAM_BINS, Histogram, histogram, histogram_display, histogram_display_with, histogram_with,

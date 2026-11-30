@@ -274,11 +274,7 @@ fn too_large_to_open(samples: usize) -> Error {
 
 /// A zero-filled vector of `n` items that reports an allocation failure instead of aborting.
 fn zeroed<T: Clone + Default>(n: usize, samples: usize) -> Result<Vec<T>, Error> {
-    let mut v = Vec::new();
-    v.try_reserve_exact(n)
-        .map_err(|_| too_large_to_open(samples))?;
-    v.resize(n, T::default());
-    Ok(v)
+    show_core::alloc::zeroed(n).map_err(|_| too_large_to_open(samples))
 }
 
 /// Sample types of a decoded buffer; the bytes are in native byte order.

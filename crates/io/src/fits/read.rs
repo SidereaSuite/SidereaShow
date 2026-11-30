@@ -11,6 +11,7 @@ use crate::{
     SampleKind, Value,
 };
 use rayon::prelude::*;
+use show_core::AllocError;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -449,8 +450,12 @@ fn read_plain(
     if total_bytes as u64 > layout.data_len {
         return Err(impossible());
     }
+    check_samples(width, height, wanted.len())?;
 
-    let mut raw = vec![0u8; plane_bytes];
+    // The file length covers the declared data (a sparse file or a network mount can claim any length), so memory is not
+    // guaranteed: a buffer that cannot be allocated is an error, not an abort.
+    let too_large = || too_large(width, height);
+    let mut raw = show_core::alloc::zeroed::<u8>(plane_bytes).map_err(|_| too_large())?;
     let mut planes = Vec::with_capacity(wanted.len());
     for p in wanted {
         // `p < depth`, so the offset stays inside the data checked above.
@@ -462,16 +467,29 @@ fn read_plain(
             )),
             _ => Error::Io(e),
         })?;
-        planes.push(convert(
-            &raw,
-            width,
-            height,
-            flip,
-            layout.bitpix,
-            layout.file_scale,
-        ));
+        planes.push(
+            convert(&raw, width, height, flip, layout.bitpix, layout.file_scale)
+                .map_err(|_| too_large())?,
+        );
     }
     Ok(planes)
+}
+
+fn too_large(width: usize, height: usize) -> Error {
+    Error::Malformed(format!(
+        "The image is too large to open ({width} x {height} pixels)."
+    ))
+}
+
+/// Rejects an image whose planes to read hold more than [`crate::MAX_SAMPLES`] samples, the limit of every reader.
+fn check_samples(width: usize, height: usize, planes: usize) -> Result<(), Error> {
+    match width
+        .checked_mul(height)
+        .and_then(|n| n.checked_mul(planes))
+    {
+        Some(samples) if samples <= crate::MAX_SAMPLES => Ok(()),
+        _ => Err(too_large(width, height)),
+    }
 }
 
 /// Pattern of the first stored row: `BAYERPAT` shifted by `XBAYROFF`/`YBAYROFF`. The XISF reader uses this too.
@@ -505,7 +523,7 @@ fn convert(
     flip: bool,
     bitpix: i64,
     s: (f64, f64),
-) -> Vec<f32> {
+) -> Result<Vec<f32>, AllocError> {
     match bitpix {
         8 => convert_with::<1>(raw, width, height, flip, s, |b| f64::from(b[0])),
         16 => convert_with::<2>(raw, width, height, flip, s, |b| {
@@ -533,10 +551,10 @@ fn convert_with<const N: usize>(
     flip: bool,
     s: (f64, f64),
     decode: impl Fn([u8; N]) -> f64 + Sync,
-) -> Vec<f32> {
-    let mut out = vec![0f32; width * height];
+) -> Result<Vec<f32>, AllocError> {
+    let mut out = show_core::alloc::zeroed::<f32>(width * height)?;
     if width == 0 {
-        return out;
+        return Ok(out);
     }
     out.par_chunks_mut(width).enumerate().for_each(|(r, row)| {
         let file_row = if flip { height - 1 - r } else { r };
@@ -545,5 +563,21 @@ fn convert_with<const N: usize>(
             *o = (s.0 + s.1 * decode(*chunk)) as f32;
         }
     });
-    out
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The boundary of the shared limit: 2^29 samples are read, one more is refused, and an overflowing product does not wrap.
+    #[test]
+    fn the_sample_limit_is_two_to_the_29th_counting_every_plane() {
+        assert!(check_samples(1 << 15, 1 << 14, 1).is_ok());
+        assert!(check_samples(1 << 14, 1 << 14, 2).is_ok());
+        assert!(check_samples((1 << 15) + 1, 1 << 14, 1).is_err());
+        assert!(check_samples(1 << 14, 1 << 14, 3).is_err());
+        assert!(check_samples(usize::MAX, 2, 1).is_err());
+        assert!(check_samples(2, 2, usize::MAX).is_err());
+    }
 }

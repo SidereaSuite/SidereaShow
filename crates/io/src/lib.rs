@@ -9,8 +9,9 @@ mod fits;
 mod raster;
 mod xisf;
 
-/// Most samples (width x height x channels) of one image any reader opens; the decoded planes need 4 bytes each.
-pub(crate) const MAX_SAMPLES: usize = 1 << 29;
+/// Most samples (width x height x channels) of one image any reader opens; the decoded planes need 4 bytes each. One limit for the
+/// whole workspace, defined in `show-core` so that images made from a decoded one (debayer) obey it too.
+pub(crate) use show_core::MAX_SAMPLES;
 
 use std::fs::File;
 use std::io::Read;

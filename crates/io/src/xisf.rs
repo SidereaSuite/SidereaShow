@@ -1074,11 +1074,7 @@ fn too_large_to_open(samples: usize) -> Error {
 
 /// A zero-filled vector of `n` items that reports an allocation failure instead of aborting.
 fn zeroed<T: Clone + Default>(n: usize, samples: usize) -> Result<Vec<T>, Error> {
-    let mut v = Vec::new();
-    v.try_reserve_exact(n)
-        .map_err(|_| too_large_to_open(samples))?;
-    v.resize(n, T::default());
-    Ok(v)
+    show_core::alloc::zeroed(n).map_err(|_| too_large_to_open(samples))
 }
 
 fn corrupt(e: impl std::fmt::Display) -> Error {
@@ -1134,9 +1130,8 @@ fn decompress<R: Read>(
     for &(csize, usize_) in blocks {
         check_ratio(c.codec, csize, usize_)?;
     }
-    let mut out: Vec<u8> = Vec::new();
-    out.try_reserve_exact(total)
-        .map_err(|_| too_large_to_open(samples))?;
+    let mut out: Vec<u8> =
+        show_core::alloc::reserved(total).map_err(|_| too_large_to_open(samples))?;
     if c.subblocks.is_empty() {
         decompress_one(c.codec, &mut reader, compressed, total, &mut out)?;
     } else {

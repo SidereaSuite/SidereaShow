@@ -881,16 +881,12 @@ fn tile_error(t: &TileImage, job: &Job, f: Fail) -> Error {
 
 /// An empty vector with room for exactly `n` items; reports an allocation failure instead of aborting.
 fn reserved<T>(n: usize) -> Result<Vec<T>, Fail> {
-    let mut v = Vec::new();
-    v.try_reserve_exact(n).map_err(|_| Fail::NoMemory)?;
-    Ok(v)
+    show_core::alloc::reserved(n).map_err(|_| Fail::NoMemory)
 }
 
 /// A zero-filled vector of `n` items that reports an allocation failure instead of aborting.
 fn zeroed<T: Clone + Default>(n: usize) -> Result<Vec<T>, Fail> {
-    let mut v = reserved(n)?;
-    v.resize(n, T::default());
-    Ok(v)
+    show_core::alloc::zeroed(n).map_err(|_| Fail::NoMemory)
 }
 
 fn decode_tile(t: &TileImage, job: &Job, scale: (f64, f64)) -> Result<Vec<f32>, Error> {

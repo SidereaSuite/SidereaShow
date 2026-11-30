@@ -929,3 +929,57 @@ fn files_with_an_absurd_number_of_hdus_are_rejected() {
     let msg = malformed(&bytes);
     assert!(msg.contains("10000 HDUs"), "{msg}");
 }
+
+// ---- final fix wave: the sample cap of the other readers also holds for plain FITS ---------------------------------------------
+
+/// A primary HDU of `bitpix` and `dims` whose data is a sparse file of exactly the declared length: the file length covers the header,
+/// so `open` accepts it, as it does a genuine 25000 x 25000 mosaic of 1.25 GB.
+fn sparse_primary(
+    dir: &TempDir,
+    bitpix: i64,
+    dims: &[usize],
+    extra: &[Vec<u8>],
+) -> std::path::PathBuf {
+    let header = primary(bitpix, dims, extra, &[]);
+    let path = dir.write("sparse.fits", &header);
+    let samples: usize = dims.iter().product();
+    let data = samples * (bitpix.unsigned_abs() as usize / 8);
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .expect("reopen");
+    file.set_len((header.len() + data.div_ceil(2880) * 2880) as u64)
+        .expect("extend to a sparse file");
+    path
+}
+
+/// 23171 x 23171 = 536,895,241 samples, just over 2^29 (the limit of every other reader): refused with the same sentence, before the
+/// 2 GiB of planes are reserved.
+#[test]
+fn a_plain_fits_image_over_the_sample_limit_is_refused_when_read() {
+    let dir = TempDir::new();
+    let path = sparse_primary(&dir, 8, &[23_171, 23_171], &[]);
+    let doc = open_doc(&path);
+    match read_image(&doc, 0, None) {
+        Err(Error::Malformed(m)) => {
+            assert!(
+                m.contains("too large to open (23171 x 23171 pixels)"),
+                "{m}"
+            );
+        }
+        Err(other) => panic!("expected Malformed, got {other:?}"),
+        Ok(img) => panic!("read {} x {} pixels over the limit", img.width, img.height),
+    }
+}
+
+/// The limit counts the planes that are read: a colour image of 3 planes of 2^28 samples each is over it, one plane of a cube is not.
+#[test]
+fn the_sample_limit_counts_every_plane_that_is_read() {
+    let dir = TempDir::new();
+    // 3 x 16385 x 16385 = 805 M samples as one RGB image.
+    let path = sparse_primary(&dir, 8, &[16_385, 16_385, 3], &[]);
+    let doc = open_doc(&path);
+    assert!(
+        matches!(read_image(&doc, 0, None), Err(Error::Malformed(m)) if m.contains("too large"))
+    );
+}
