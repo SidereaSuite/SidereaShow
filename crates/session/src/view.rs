@@ -697,8 +697,8 @@ impl Session {
     }
 
     /// Planes the second image has (3 once debayered) with the view state of this moment, `None` without a comparison. Cheap: it does
-    /// not make the image, it works out what [`Session::compare_snapshot`] would show (a colour image that does not fit in memory
-    /// is not foreseen here; the window then shows the mosaic and counts it as colour until the next change).
+    /// not make the image, it works out what [`Session::compare_snapshot`] would show (a colour image over the sample limit is foreseen; one that
+    /// does not fit in memory is not: the window then shows the mosaic and counts it as colour until the next change).
     pub fn compare_channels(&self) -> Option<usize> {
         let inner = self.lock();
         let compare = inner.compare.as_ref()?;
@@ -708,11 +708,16 @@ impl Session {
             .is_some_and(|shown| shown.loaded.same_document(&compare.loaded));
         let state = inner.state.for_compare(&compare.loaded, same_document);
         let image = compare.loaded.image();
-        Some(if state.debayer_pattern(image).is_some() {
-            3
-        } else {
-            image.planes.len()
-        })
+        // Too large for its colour image: B shows its mosaic (an image that does not fit in memory is not foreseen here, see above).
+        Some(
+            if state.debayer_pattern(image).is_some()
+                && show_core::colour_fits(image.width, image.height)
+            {
+                3
+            } else {
+                image.planes.len()
+            },
+        )
     }
 
     /// The visible part of the image on screen as RGBA.
@@ -951,6 +956,18 @@ mod tests {
     }
 
     /// A header-less colour frame gets the pattern its user picked; a mono frame beside it must not be debayered with it.
+    #[test]
+    fn the_planes_of_a_second_image_too_large_for_colour_stay_one() {
+        let dir = TempDir::new();
+        let session = Session::new();
+        session.open(&mono_file(&dir, "a.fits")).unwrap();
+        let big = too_large_for_colour(Loaded::load(&bayer_file(&dir, "b.fits", &[RGGB])).unwrap());
+        session.set_compare(Arc::new(big), || true).unwrap();
+        // Its colour image is refused by the sample limit, so B shows its mosaic: one plane, as `compare_snapshot` makes it.
+        assert_eq!(session.compare_channels(), Some(1));
+        assert_eq!(session.compare_snapshot().unwrap().image().planes.len(), 1);
+    }
+
     #[test]
     fn a_pattern_picked_for_the_first_image_is_not_applied_to_the_second() {
         let dir = TempDir::new();

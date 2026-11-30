@@ -16,6 +16,14 @@ pub enum DebayerError {
     OutOfMemory,
 }
 
+/// Whether the colour image of a mosaic of `width` x `height` is within the sample limit: three planes of the mosaic's size.
+pub fn colour_fits(width: usize, height: usize) -> bool {
+    width
+        .checked_mul(height)
+        .and_then(|n| n.checked_mul(3))
+        .is_some_and(|n| n <= MAX_SAMPLES)
+}
+
 /// Debayers `img` with the pattern stored in `img.cfa`. `None` when the image has no pattern or is not a single-plane mosaic.
 ///
 /// Hidden from the docs: only tests call it, the app goes through the other paths of this crate.
@@ -38,10 +46,7 @@ pub fn debayer(img: &Image) -> Option<Result<Image, DebayerError>> {
 /// are mirrored (index -1 becomes 1), which keeps the parity and so the filter colour of the neighbour.
 pub fn debayer_bilinear(img: &Image, pattern: BayerPattern) -> Result<Image, DebayerError> {
     let (w, h) = (img.width, img.height);
-    if w.checked_mul(h)
-        .and_then(|n| n.checked_mul(3))
-        .is_none_or(|n| n > MAX_SAMPLES)
-    {
+    if !colour_fits(w, h) {
         return Err(DebayerError::TooLarge);
     }
     let Some(mosaic) = img
