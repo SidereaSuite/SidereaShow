@@ -249,7 +249,7 @@ const badgeOf = (i: number): string | null => (!state.compare.on ? null : isSeco
   background: var(--raised);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-l);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow);
 }
 .menu button {
   height: var(--h-field);
