@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.0 — 2026-11-30
+
 ### English
 
 - View FITS (also tile-compressed `.fz`), XISF, TIFF, PNG and JPEG files. Open a file with the Open button, Cmd/Ctrl+O, drag and drop (a file, or a folder: its first image opens) or Open With in the file manager, and look at it with zoom (mouse wheel, pinch, keys; Fit and 100 %), pan and a status bar with size, bit depth, colour and the value under the pointer. A broken file shows a message instead of crashing the app. Siderea Show never changes your files.

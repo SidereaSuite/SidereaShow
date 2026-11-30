@@ -3854,7 +3854,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "show-app"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "arboard",
  "image",
@@ -3874,7 +3874,7 @@ dependencies = [
 
 [[package]]
 name = "show-core"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "rayon",
  "thiserror 2.0.21",
@@ -3882,7 +3882,7 @@ dependencies = [
 
 [[package]]
 name = "show-io"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "image",
@@ -3897,7 +3897,7 @@ dependencies = [
 
 [[package]]
 name = "show-session"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "rayon",
  "serde",
