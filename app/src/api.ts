@@ -45,8 +45,13 @@ export const setSettings = (settings: SettingsDto): Promise<void> => invoke("set
 export const pixelAt = (x: number, y: number): Promise<PixelDto | null> => invoke("pixel_at", { x, y });
 /** The pixel of the second image of a comparison at an image position, `null` outside it. */
 export const pixelAtB = (x: number, y: number): Promise<PixelDto | null> => invoke("pixel_at_b", { x, y });
-/** Puts a file into the second slot of a comparison; superseded by a newer `compareOpen` or `compareClose`. */
-export const compareOpen = (path: string, requestId: number): Promise<CompareDto> => invoke("compare_open", { path, epoch: EPOCH, requestId });
+/**
+ * Puts the file at a position of the folder with the generation `folderGen` into the second slot of a comparison; superseded by a newer
+ * `compareOpen` or `compareClose`, and also when the folder is another one by now. The file goes by position, as with `openIndex`: a
+ * path would have to travel as text, which a file name that is not Unicode does not survive.
+ */
+export const compareOpen = (index: number, folderGen: number, requestId: number): Promise<CompareDto> =>
+  invoke("compare_open", { index, folderGen, epoch: EPOCH, requestId });
 /** Ends the comparison: the slot is emptied and an open that is still on its way is not installed. */
 export const compareClose = (requestId: number): Promise<void> => invoke("compare_close", { epoch: EPOCH, requestId });
 export const getViewState = (): Promise<ViewStateDto | null> => invoke("get_view_state");

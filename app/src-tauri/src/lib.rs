@@ -393,14 +393,24 @@ async fn pixel_at(x: f64, y: f64, state: Shared<'_>) -> CommandResult<Option<Pix
 /// instead of staying behind unseen.
 #[tauri::command]
 async fn compare_open(
-    path: String,
+    index: usize,
+    folder_gen: u64,
     epoch: u64,
     request_id: u64,
     state: Shared<'_>,
 ) -> CommandResult<CompareDto> {
     let state = Arc::clone(state.inner());
     state.compares.register(epoch, request_id);
-    blocking(move || compare_open_in(&state, &PathBuf::from(path), epoch, request_id)).await
+    blocking(move || {
+        // The file goes by its position in the folder list, like `open_index`: the window need not send a path back, which loses a file
+        // name that is not Unicode on its way through the text. A folder that is another one by now opens nothing.
+        let path = state
+            .library
+            .path_in_generation(index, folder_gen)
+            .ok_or_else(superseded)?;
+        compare_open_in(&state, &path, epoch, request_id)
+    })
+    .await
 }
 
 fn compare_open_in(

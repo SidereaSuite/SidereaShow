@@ -281,6 +281,14 @@ impl Library {
         self.load_with(path, browsing, cancel)
     }
 
+    /// The file at `index` of the folder list with the generation `generation`: `None` when the folder is another one by now.
+    pub fn path_in_generation(&self, index: usize, generation: u64) -> Option<PathBuf> {
+        let state = lock(&self.inner.state);
+        (state.generation == generation)
+            .then(|| state.folder.get(index).cloned())
+            .flatten()
+    }
+
     /// The file at `index` of the folder with the generation `generation`, loaded for browsing: `None` when the folder is another
     /// one by now (an index only means something with the generation it was taken from). The path comes back also when the load
     /// fails, because the position moves to a broken file all the same.
@@ -2454,6 +2462,29 @@ mod tests {
         assert!(!library.is_cached(&files[1]));
         // Nothing is remembered about the file: the next open decodes it.
         assert_eq!(width(&library.load(&files[1]).unwrap()), 21);
+    }
+
+    #[test]
+    fn a_file_is_found_by_its_position_only_with_the_generation_it_was_read_with() {
+        let dir = TempDir::new();
+        let files = make_folder(&dir, 3);
+        let library = Library::new(no_prefetch());
+        library.open(&files[0]).unwrap();
+        let generation = generation(&library);
+        assert_eq!(
+            library.path_in_generation(2, generation),
+            Some(files[2].clone())
+        );
+        assert_eq!(
+            library.path_in_generation(3, generation),
+            None,
+            "no such position"
+        );
+        assert_eq!(
+            library.path_in_generation(1, generation + 1),
+            None,
+            "the folder is another one by now"
+        );
     }
 
     #[test]

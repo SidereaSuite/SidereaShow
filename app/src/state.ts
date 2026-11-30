@@ -656,12 +656,15 @@ function refit(): void {
 }
 
 /** Opens a file as the second image. The first image and its view stay; a file that cannot be read shows its error in the place of B. */
-async function loadSecond(entry: { path: string; fileName: string }): Promise<void> {
+async function loadSecond(index: number): Promise<void> {
+  const folder = state.folder;
+  const entry = folder?.files[index];
+  if (!folder || !entry) return;
   const token = secondLoads.next();
   const c = state.compare;
   c.loading = true;
   try {
-    const b = await api.compareOpen(entry.path, token);
+    const b = await api.compareOpen(index, folder.folderGen, token);
     if (!secondLoads.isCurrent(token)) return;
     c.b = b;
     c.error = null;
@@ -670,7 +673,8 @@ async function loadSecond(entry: { path: string; fileName: string }): Promise<vo
     refit();
     syncBlink();
   } catch (error) {
-    const message = api.errorText(error);
+    // "superseded" for a request that is still the newest means the folder is another one by now: the position means nothing.
+    const message = api.errorText(error) === api.SUPERSEDED && secondLoads.isCurrent(token) ? "The folder changed. Choose the second image again." : api.errorText(error);
     if (!secondLoads.isCurrent(token) || message === api.SUPERSEDED) return;
     c.b = null;
     c.drawError = null;
@@ -688,12 +692,12 @@ async function startCompare(layout: Layout, index?: number): Promise<void> {
   const folder = state.folder;
   const target = index ?? secondIndex(folder?.index ?? 0, folder?.files.length ?? 0);
   const entry = target === null ? undefined : folder?.files[target];
-  if (!entry) {
+  if (target === null || !entry) {
     showNotice("Compare needs a second image: this folder has only one file.");
     return;
   }
   useLayout(layout);
-  await loadSecond(entry);
+  await loadSecond(target);
 }
 
 /** The comparison on or off (C, the Compare button, the View menu). */
@@ -767,7 +771,7 @@ export async function setCompareImage(index: number): Promise<void> {
   const entry = state.folder?.files[index];
   // The first image compared with itself shows nothing: the menu does not offer it, and the other ways to choose are ignored too.
   if (!state.doc || !entry || index === state.folder?.index) return;
-  if (state.compare.on) await loadSecond(entry);
+  if (state.compare.on) await loadSecond(index);
   else await startCompare("side", index);
 }
 

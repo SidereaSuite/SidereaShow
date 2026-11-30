@@ -23,8 +23,8 @@ const api = vi.hoisted(() => ({
   errorText: (error: unknown) => (error instanceof Error ? error.message : String(error)),
   getHeader: vi.fn(async () => null),
   setSettings: vi.fn(async () => undefined),
-  pixelAt: vi.fn(async () => null),
-  pixelAtB: vi.fn(async () => null),
+  pixelAt: vi.fn(async (): Promise<unknown> => null),
+  pixelAtB: vi.fn(async (): Promise<unknown> => null),
   compareOpen: vi.fn(),
   compareClose: vi.fn(async () => undefined),
   setDebayer: vi.fn(),
@@ -45,7 +45,7 @@ const files = ["/n/a.fits", "/n/b.fits", "/n/c.fits"].map((path) => ({ path, fil
 
 beforeEach(() => {
   api.compareOpen.mockReset();
-  api.compareOpen.mockImplementation(async (path: string) => second(path));
+  api.compareOpen.mockImplementation(async (index: number) => second(files[index]?.path ?? "/n/missing.fits"));
   api.compareClose.mockClear();
   api.pixelAtB.mockClear();
   api.pixelAt.mockClear();
@@ -129,7 +129,7 @@ describe("entering and leaving the comparison", () => {
     await flush();
     expect(state.compare.on).toBe(true);
     expect(state.compare.layout).toBe("side");
-    expect(api.compareOpen).toHaveBeenCalledWith("/n/b.fits", expect.any(Number));
+    expect(api.compareOpen).toHaveBeenCalledWith(1, 1, expect.any(Number));
     expect(state.compare.b?.fileName).toBe("b.fits");
   });
 
@@ -137,7 +137,7 @@ describe("entering and leaving the comparison", () => {
     state.folder = { index: 2, folderGen: 1, files };
     runCommand("toggleCompare");
     await flush();
-    expect(api.compareOpen).toHaveBeenCalledWith("/n/b.fits", expect.any(Number));
+    expect(api.compareOpen).toHaveBeenCalledWith(1, 1, expect.any(Number));
   });
 
   it("does not start with a folder of one file, and says why", async () => {
@@ -188,7 +188,7 @@ describe("choosing the second image", () => {
   it("Alt+click on a tile starts the comparison with that file", async () => {
     await setCompareImage(2);
     expect(state.compare.on).toBe(true);
-    expect(api.compareOpen).toHaveBeenCalledWith("/n/c.fits", expect.any(Number));
+    expect(api.compareOpen).toHaveBeenCalledWith(2, 1, expect.any(Number));
     expect(state.compare.b?.fileName).toBe("c.fits");
   });
 
@@ -224,10 +224,22 @@ describe("choosing the second image", () => {
     expect(state.compare.b?.fileName).toBe("c.fits");
   });
 
-  it("does not show a superseded answer as an error", async () => {
+  it("does not show the answer of an overtaken request as an error", async () => {
+    let overtaken: (error: Error) => void = () => undefined;
+    api.compareOpen.mockImplementationOnce(() => new Promise((_, reject) => (overtaken = reject)));
+    const first = setCompareImage(1);
+    await setCompareImage(2);
+    overtaken(new Error("superseded"));
+    await first;
+    expect(state.compare.error).toBeNull();
+    expect(state.compare.b?.fileName).toBe("c.fits");
+  });
+
+  it("says so when the folder is another one by now: the position the request went by means nothing", async () => {
     api.compareOpen.mockRejectedValueOnce(new Error("superseded"));
     await setCompareImage(1);
-    expect(state.compare.error).toBeNull();
+    expect(state.compare.error?.message).toBe("The folder changed. Choose the second image again.");
+    expect(state.compare.loading).toBe(false);
   });
 });
 
