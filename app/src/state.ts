@@ -1014,14 +1014,27 @@ export function toggleSection(name: "stretch" | "header"): void {
 /** The help, the About dialog or the dialog of a new version covers the window. */
 export const overlayOpen = (): boolean => state.helpOpen || state.aboutOpen || updates.state.update !== null;
 
+/**
+ * Whether the dialog of a new version is on screen. About always has the window first. A version that the check at the start found
+ * also waits for the help; one that Check for Updates… found shows above it: on Windows and Linux About is opened from the help, which
+ * stays open under it, so waiting would leave the user at the help page with no sign that a version was found.
+ */
+export const updateDialogVisible = (): boolean =>
+  updates.state.update !== null && !state.aboutOpen && (!state.helpOpen || updates.state.offeredManually);
+
+const CHECKING = "Checking for updates…";
+
 /** Check for Updates… of the menu bar: asks at once and says in the status bar what came of it (a new version opens its dialog instead). */
 async function checkForUpdatesFromMenu(): Promise<void> {
+  // A check that already runs (the one at the start, or an earlier click) answers for itself; a second click starts nothing.
+  if (updates.state.checking) return;
   // A slow network must not look like a menu item that did nothing.
-  showNotice("Checking for updates…", 35_000, true);
+  showNotice(CHECKING, 35_000, true);
   await checkForUpdates();
   const note = updates.state.note;
   if (note) showNotice(note.text, 8000, !note.failure);
-  else state.notice = null;
+  // Only its own notice goes: another one that appeared meanwhile (a settings file that could not be written) stays.
+  else if (state.notice === CHECKING) state.notice = null;
 }
 
 /** One command of the menu bar or the keys. */

@@ -7,12 +7,16 @@ const updater = vi.hoisted(() => ({ checkForUpdates: vi.fn<() => Promise<void>>(
 vi.mock("./updater", async () => {
   const { reactive } = await import("vue");
   return {
-    updates: reactive({ state: { update: null as { version: string; notes: string; canInstall: boolean } | null, note: null as { text: string; failure: boolean } | null } }),
+    updates: reactive({ state: { update: null as { version: string; notes: string; canInstall: boolean } | null,
+      note: null as { text: string; failure: boolean } | null,
+      checking: false,
+      offeredManually: false,
+    } }),
     checkForUpdates: updater.checkForUpdates,
   };
 });
 
-import { overlayOpen, runCommand, state } from "./state";
+import { overlayOpen, runCommand, showNotice, state, updateDialogVisible } from "./state";
 import { updates } from "./updater";
 
 beforeEach(() => {
@@ -28,6 +32,8 @@ afterEach(() => {
   state.notice = null;
   updates.state.update = null;
   updates.state.note = null;
+  updates.state.checking = false;
+  updates.state.offeredManually = false;
 });
 
 describe("the dialog of a new version over the window", () => {
@@ -42,6 +48,40 @@ describe("the dialog of a new version over the window", () => {
     state.infoLine = false;
     runCommand("toggleInfoLine");
     expect(state.infoLine).toBe(false);
+  });
+});
+
+describe("when the dialog of a new version shows", () => {
+  it("shows at once for a version that nobody covers", () => {
+    updates.state.update = OFFER;
+    expect(updateDialogVisible()).toBe(true);
+  });
+
+  it("is not there without a new version", () => {
+    expect(updateDialogVisible()).toBe(false);
+  });
+
+  it("waits for About and for the Help when the check at the start found the version", () => {
+    updates.state.update = OFFER;
+    state.aboutOpen = true;
+    expect(updateDialogVisible()).toBe(false);
+    state.aboutOpen = false;
+    state.helpOpen = true;
+    expect(updateDialogVisible()).toBe(false);
+  });
+
+  it("shows above the Help for a version that Check for Updates… found, as About opened from the Help leaves Help under it", () => {
+    updates.state.update = OFFER;
+    updates.state.offeredManually = true;
+    state.helpOpen = true;
+    expect(updateDialogVisible()).toBe(true);
+  });
+
+  it("still waits for an About that is open", () => {
+    updates.state.update = OFFER;
+    updates.state.offeredManually = true;
+    state.aboutOpen = true;
+    expect(updateDialogVisible()).toBe(false);
   });
 });
 
@@ -97,5 +137,23 @@ describe("Check for Updates… of the menu bar", () => {
     updates.state.update = OFFER;
     runCommand("checkForUpdates");
     expect(updater.checkForUpdates).not.toHaveBeenCalled();
+  });
+
+  it("keeps another notice that appears while it waits", async () => {
+    let answer: () => void = () => undefined;
+    updater.checkForUpdates.mockImplementation(() => new Promise<void>((resolve) => (answer = resolve)));
+    runCommand("checkForUpdates");
+    showNotice("The settings could not be saved.");
+    answer();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(state.notice).toBe("The settings could not be saved.");
+  });
+
+  it("does not start a second check or flash a notice for a check that already runs", () => {
+    updates.state.checking = true;
+    runCommand("checkForUpdates");
+    expect(updater.checkForUpdates).not.toHaveBeenCalled();
+    expect(state.notice).toBeNull();
   });
 });

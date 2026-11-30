@@ -20,7 +20,7 @@ When there is a new version, a dialog shows its number and what is new in it (th
 - **Later** closes the dialog. The automatic check offers the same version again the next day.
 - **Skip This Version** closes the dialog and the automatic check does not mention this version again. A newer version is still offered. **Check for Updates…** always shows the newest version, skipped or not.
 
-**Esc** also means Later. A version that **Check for Updates…** finds is shown at once; if you used the button in About, About closes for it. A version that the check at the start finds while Help or About is open is shown when you close them.
+**Esc** also means Later. A version that **Check for Updates…** finds is shown at once, above the Help too; if you used the button in About, About closes for it (on Windows and Linux About is opened from the Help, which stays open behind the dialog). A version that the check at the start finds while Help or About is open is shown when you close them.
 
 The update is checked against a signature before it is installed; a download that was changed on the way is refused.
 

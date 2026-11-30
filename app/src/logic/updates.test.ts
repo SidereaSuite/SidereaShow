@@ -14,6 +14,7 @@ import { SOURCE_URL } from "./about";
 import releaseConfig from "../../src-tauri/tauri.release.conf.json?raw";
 import releaseWorkflow from "../../../.github/workflows/release.yml?raw";
 import tauriConfig from "../../src-tauri/tauri.conf.json?raw";
+import updaterCapability from "../../src-tauri/capabilities/updater.json?raw";
 
 const sign = (n: number): number => Math.sign(n);
 
@@ -173,5 +174,17 @@ describe("the release location", () => {
   it("is where the release workflow looks for the placeholder key", () => {
     expect(releaseWorkflow).toMatch(/grep -q PLACEHOLDER app\/src-tauri\/tauri\.conf\.json/);
     expect(releaseWorkflow).not.toMatch(/grep -q PLACEHOLDER app\/src-tauri\/tauri\.release\.conf\.json/);
+  });
+});
+
+describe("the permissions of the updater", () => {
+  const permissions = (JSON.parse(updaterCapability) as { permissions: string[] }).permissions;
+
+  it("let the window check, download and install, and restart", () => {
+    expect(permissions).toEqual(expect.arrayContaining(["updater:default", "process:allow-restart"]));
+  });
+
+  it("let it release an update it does not use: Update.close() is the core command resources|close, which the ACL refuses without this", () => {
+    expect(permissions).toContain("core:resources:allow-close");
   });
 });

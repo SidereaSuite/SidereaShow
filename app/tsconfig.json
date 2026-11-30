@@ -5,6 +5,8 @@
     "module": "ESNext",
     "lib": ["ES2020", "DOM"],
     "skipLibCheck": true,
+    // Only what a web view has: @types/node (for site/) must not make Node globals visible to the app.
+    "types": [],
 
     /* Bundler mode */
     "moduleResolution": "bundler",

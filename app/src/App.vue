@@ -13,7 +13,7 @@ import { watchExportMenu } from "./exportView";
 import { parseMenuId, repeats } from "./logic/commands";
 import { commandForKey, passesTextField } from "./logic/keys";
 import { isMac } from "./logic/platform";
-import { blinkActive, overlayOpen, presentation, runCommand, state, thumbnailReady, watchFullscreen } from "./state";
+import { blinkActive, overlayOpen, presentation, runCommand, state, thumbnailReady, updateDialogVisible, watchFullscreen } from "./state";
 import type { ThumbnailReadyDto } from "./types";
 
 // The panel is part of the grid: a dragged width goes in as a custom property, the default is the token --side.
@@ -101,8 +101,8 @@ onBeforeUnmount(() => {
     </div>
     <StatusBar v-if="!presentation.view.on" />
   </div>
-  <!-- About opened from the help sits above it: the help is inert then, so Tab cannot leave the About dialog -->
-  <HelpView v-if="state.helpOpen" :inert="state.aboutOpen" />
+  <!-- About opened from the help, and the dialog of a new version that Check for Updates… found, sit above it: the help is inert then, so Tab cannot leave them -->
+  <HelpView v-if="state.helpOpen" :inert="state.aboutOpen || updateDialogVisible()" />
   <AboutDialog v-if="state.aboutOpen" />
   <!-- The dialog of a new version waits until the help and About are closed; it covers the window like they do -->
   <UpdateDialog />

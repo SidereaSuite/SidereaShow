@@ -2,15 +2,15 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { installBlock, RELEASES_URL } from "../logic/updates";
 import { openLink } from "../openLink";
-import { state } from "../state";
+import { updateDialogVisible } from "../state";
 import { updates } from "../updater";
 
 // The dialog of a new version (SIDSHOW-19): what is new, then Install and Restart, Later or Skip This Version. The release notes
 // are shown as plain text; they come from the release page and are never interpreted as HTML.
 const flow = updates.state;
 const update = computed(() => flow.update);
-// The About dialog and the help have the window first: a version found while one is open is shown after it closes.
-const visible = computed(() => update.value !== null && !state.aboutOpen && !state.helpOpen);
+// About and, for the check at the start, the help have the window first: such a version is shown after they close (state.ts).
+const visible = computed(() => updateDialogVisible());
 const block = computed(() => (update.value ? installBlock(update.value.canInstall) : null));
 const progressText = computed(() => {
   if (flow.progress === null) return "Downloading…";

@@ -207,7 +207,7 @@ ihre Seite mit.
   Siderea Show, sonst der Button **About** in der Hilfe. Das Fehlerformular nennt ihn als Fundort der Version. Darunter eine Zeile
   **Updates**: der Button **Check for Updates…** und das Häkchen **Check for updates automatically** (Standard an, im `localStorage`
   gemerkt); die Antwort einer von Hand ausgelösten Prüfung steht darunter (*Siderea Show is up to date.* in `--text`, *No update
-  information could be fetched…* in `--warning`). Findet **Check for Updates…** eine neuere Version, schließt About und der Update-Dialog öffnet sich sofort; eine Version, die die Prüfung beim Start findet, während About offen ist, wartet, bis About geschlossen wird.
+  information could be fetched…* in `--warning`). Findet **Check for Updates…** eine neuere Version, schließt About und der Update-Dialog öffnet sich sofort, auch über der Hilfe (unter Windows und Linux öffnet sich About aus der Hilfe, die darunter offen bleibt); eine Version, die die Prüfung beim Start findet, während About offen ist, wartet, bis About geschlossen wird.
 
 ### Update-Dialog (SIDSHOW-19)
 
@@ -225,6 +225,6 @@ Prüfung beim Start, die nichts findet oder scheitert (solange das Repository pr
   (`--accent-soft`, 3-px-Streifen links in `--accent`) mit der Adresse der Release-Seite. *Installiert gerade*: alle Schaltflächen gesperrt,
   darüber „Downloading… ‹n› %“ mit 6-px-Balken in `--accent` auf `--raised`, bei unbekannter Größe „Downloading…“. *Fehler*: dieselbe
   Hinweiszeile mit dem Text, die Schaltflächen sind wieder frei.
-- Reihenfolge: Findet die Prüfung beim Start eine Version, während die Hilfe oder About offen ist, erscheint der Update-Dialog erst nach dem Schließen; von **Check for Updates…** gefunden, erscheint er sofort (About schließt für ihn, `offeredManually` im Controller). **Check for Updates…** (Menü, About-Button) läuft auch bei offener Hilfe oder offenem About; solange der Update-Dialog offen ist, nicht. Solange er offen ist (auch verdeckt),
+- Reihenfolge: Findet die Prüfung beim Start eine Version, während die Hilfe oder About offen ist, erscheint der Update-Dialog erst nach dem Schließen; von **Check for Updates…** gefunden, erscheint er sofort, über der Hilfe (About schließt für ihn; `offeredManually` im Controller, `updateDialogVisible()` in `state.ts`; die Hilfe ist dann `inert`). **Check for Updates…** (Menü, About-Button) läuft auch bei offener Hilfe oder offenem About; solange der Update-Dialog offen ist, nicht. Solange er offen ist (auch verdeckt),
   erreichen weder Tastenkürzel noch Menüleiste das Fenster dahinter (`overlayOpen()` in `state.ts`).
 - Eingänge: **Check for Updates…** im Menü Siderea Show (Mac) und im About-Dialog (alle Systeme).

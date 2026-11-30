@@ -32,7 +32,9 @@ fn install_supported(release: bool, linux: bool, appimage: bool, portable: bool)
 /// lies inside that mount. The two variables alone are not enough: they are handed on to every program started from an AppImage, so
 /// a `.deb` installation started from one would think it is that AppImage and the updater would replace the other program.
 fn inside_appimage(appimage: Option<&OsStr>, appdir: Option<&Path>, exe: &Path) -> bool {
-    appimage.is_some() && appdir.is_some_and(|dir| exe.starts_with(dir))
+    // Both sides resolved: the mount may lie under a symlink (APPDIR keeps it, the executable path comes resolved from the system).
+    let resolved = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    appimage.is_some() && appdir.is_some_and(|dir| resolved(exe).starts_with(resolved(dir)))
 }
 
 /// Whether the running EXE is a portable one: the NSIS installer puts `uninstall.exe` next to the program, the ZIP does not.
@@ -92,6 +94,28 @@ mod tests {
             mount,
             Path::new("/tmp/.mount_Sidereab12/usr/bin/show-app")
         ));
+    }
+
+    // The runtime mounts under $TMPDIR: when that path holds a symlink APPDIR keeps it, while the system reports the executable resolved.
+    #[cfg(unix)]
+    #[test]
+    fn an_appdir_that_reaches_the_mount_through_a_symlink_is_still_the_appimage() {
+        let base = std::env::temp_dir().join(format!("show-appdir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let mount = base.join("real").join(".mount_Sidereab12");
+        fs::create_dir_all(mount.join("usr/bin")).unwrap();
+        let exe = mount.join("usr/bin/show-app");
+        fs::write(&exe, b"").unwrap();
+        std::os::unix::fs::symlink(base.join("real"), base.join("link")).unwrap();
+        let appdir = base.join("link").join(".mount_Sidereab12");
+        let image = Some(OsStr::new("/home/me/Siderea-Show.AppImage"));
+        // The executable as /proc/self/exe reports it: resolved. APPDIR as the runtime exported it: through the symlink.
+        assert!(inside_appimage(
+            image,
+            Some(appdir.as_path()),
+            &exe.canonicalize().unwrap()
+        ));
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
