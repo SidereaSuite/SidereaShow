@@ -6,6 +6,7 @@ vi.mock("./api", () => ({
   errorText: (error: unknown) => (typeof error === "string" ? error : String(error)),
   openPath: vi.fn(),
   openIndex: vi.fn(),
+  selectHdu: vi.fn(),
   folder: vi.fn(),
   requestThumbnails: vi.fn(),
   thumbnail: vi.fn(),
@@ -16,7 +17,7 @@ vi.mock("./api", () => ({
 }));
 
 import * as api from "./api";
-import { loadSettings, resetThumbnails, runCommand, state, toggleFilmstrip } from "./state";
+import { loadSettings, resetThumbnails, runCommand, selectImage, state, toggleFilmstrip } from "./state";
 import type { DocumentDto, FolderDto } from "./types";
 
 const files = (count: number) => Array.from({ length: count }, (_, i) => ({ path: `/n/f_${i}.fits`, fileName: `f_${i}.fits` }));
@@ -362,5 +363,59 @@ describe("the filmstrip switch and the notice", () => {
     await flush();
     expect(state.notice).toBe("The settings could not be saved: disk full.");
     expect(state.drawError).toBeNull();
+  });
+});
+
+describe("dragging the cube-plane slider", () => {
+  const planeDoc = (plane: number): DocumentDto => ({ ...documentOf(4), plane, planeCount: 20 });
+
+  it("sends one request at a time: the first plane and the latest one, nothing between", async () => {
+    let first: (doc: DocumentDto) => void = () => undefined;
+    vi.mocked(api.selectHdu)
+      .mockImplementationOnce(() => new Promise<DocumentDto>((resolve) => (first = resolve)))
+      .mockResolvedValueOnce(planeDoc(9));
+    void selectImage(0, 1);
+    void selectImage(0, 4);
+    void selectImage(0, 7);
+    void selectImage(0, 9);
+    // The backend hears of the first plane only while it is busy with it.
+    expect(vi.mocked(api.selectHdu).mock.calls.map((call) => call[1])).toEqual([1]);
+    first(planeDoc(1));
+    await flush();
+    expect(vi.mocked(api.selectHdu).mock.calls.map((call) => call[1])).toEqual([1, 9]);
+    expect(state.doc?.plane).toBe(9);
+    expect(state.loading).toBe(false);
+  });
+
+  it("asks for nothing more when the last plane is the one that was asked for first", async () => {
+    vi.mocked(api.selectHdu).mockResolvedValue(planeDoc(3));
+    await selectImage(0, 3);
+    await selectImage(0, 3);
+    expect(api.selectHdu).toHaveBeenCalledTimes(2);
+    expect(state.loading).toBe(false);
+  });
+
+  it("drops the waiting plane when another file came on screen meanwhile", async () => {
+    let first: (doc: DocumentDto) => void = () => undefined;
+    vi.mocked(api.selectHdu).mockImplementationOnce(() => new Promise<DocumentDto>((resolve) => (first = resolve)));
+    void selectImage(0, 2);
+    void selectImage(0, 6);
+    // The answer that arrives is the one of a file that was opened meanwhile.
+    first({ ...documentOf(5), plane: 2 });
+    await flush();
+    expect(vi.mocked(api.selectHdu).mock.calls.map((call) => call[1])).toEqual([2]);
+  });
+
+  it("goes on after a plane that failed", async () => {
+    let first: (error: string) => void = () => undefined;
+    vi.mocked(api.selectHdu)
+      .mockImplementationOnce(() => new Promise<DocumentDto>((_, reject) => (first = reject)))
+      .mockResolvedValueOnce(planeDoc(5));
+    void selectImage(0, 2);
+    void selectImage(0, 5);
+    first("The plane could not be read.");
+    await flush();
+    expect(state.doc?.plane).toBe(5);
+    expect(state.loading).toBe(false);
   });
 });

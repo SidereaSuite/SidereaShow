@@ -792,8 +792,38 @@ export async function openDialog(): Promise<void> {
   if (picked) await openFile(picked);
 }
 
-/** Another image HDU or another plane of a cube. Dragging the plane slider starts many of these; only the newest is shown. */
+/** At most one `select_hdu` is on its way; the plane a later slider step asked for waits here (only the latest counts). */
+let selectBusy = false;
+let selectPending: { hdu: number; plane: number } | null = null;
+
+/**
+ * Another image HDU or another plane of a cube. Dragging the plane slider asks for every plane it passes, and each one is a full decode,
+ * so while one request is on its way only the latest wish is kept and sent when the answer is there (as `openIndex` does for a held key).
+ */
 export async function selectImage(hdu: number, plane: number): Promise<void> {
+  if (!state.doc) return;
+  if (selectBusy) {
+    selectPending = { hdu, plane };
+    return;
+  }
+  selectBusy = true;
+  const path = state.doc.path;
+  try {
+    let target: { hdu: number; plane: number } | null = { hdu, plane };
+    while (target) {
+      await loadSelection(target.hdu, target.plane);
+      // Another file came on screen meanwhile: a plane of the old one is not wanted any more.
+      target = state.doc?.path === path ? selectPending : null;
+      selectPending = null;
+    }
+  } finally {
+    selectBusy = false;
+    selectPending = null;
+  }
+}
+
+/** One `select_hdu`. */
+async function loadSelection(hdu: number, plane: number): Promise<void> {
   if (!state.doc) return;
   const token = loads.next();
   state.loading = true;

@@ -281,7 +281,8 @@ async fn select_hdu(
             return Err(superseded());
         }
         let base = state.snapshot().ok_or(SessionError::NotOpen)?;
-        let loaded = state.library.select(base.loaded(), hdu, plane);
+        let overtaken = || state.loads.is_superseded(epoch, request_id);
+        let loaded = state.library.select(base.loaded(), hdu, plane, &overtaken);
         install(&state, epoch, request_id, loaded, |_| {})
     })
     .await

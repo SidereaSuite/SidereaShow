@@ -131,7 +131,17 @@ impl Loaded {
 
     /// The same document with another HDU or cube plane decoded.
     pub fn select(&self, hdu: usize, plane: usize) -> Result<Loaded, SessionError> {
-        Self::decode(Arc::clone(&self.doc), hdu, plane, &|| false)
+        self.select_cancellable(hdu, plane, &|| false)
+    }
+
+    /// [`Loaded::select`] that gives up with [`SessionError::Cancelled`] when `cancel` says yes (see [`Loaded::load_cancellable`]).
+    pub fn select_cancellable(
+        &self,
+        hdu: usize,
+        plane: usize,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Loaded, SessionError> {
+        Self::decode(Arc::clone(&self.doc), hdu, plane, cancel)
     }
 
     fn decode(

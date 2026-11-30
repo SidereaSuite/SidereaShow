@@ -336,7 +336,10 @@ impl Library {
         Ok(loaded)
     }
 
-    /// Another HDU or cube plane of the document `base` is from. Cached like a file, so going back and forth does not decode again.
+    /// Another HDU or cube plane of the document `base` is from. Cached like a file, so going back and forth does not decode again,
+    /// but as a prefetch is: it never pushes out the image on screen or a cached neighbour (dragging the plane slider decodes many
+    /// planes nobody sees), and it is not cached at all when there is no room next to those. `cancel` ends the decode at the next
+    /// safe point with [`SessionError::Cancelled`] (a newer request took over); a cancelled select leaves nothing in the cache.
     /// If the file changed on disk since `base` was read, the file is read afresh first: the offsets of the old document must not
     /// be applied to new bytes.
     pub fn select(
@@ -344,6 +347,7 @@ impl Library {
         base: &Arc<Loaded>,
         hdu: usize,
         plane: usize,
+        cancel: &dyn Fn() -> bool,
     ) -> Result<Arc<Loaded>, SessionError> {
         let inner = &self.inner;
         let path = base.document().path.clone();
@@ -374,11 +378,24 @@ impl Library {
             None => {
                 let _explicit = Explicit::start(&inner.explicit);
                 inner.decodes.fetch_add(1, Ordering::SeqCst);
-                let loaded = Arc::new(base.select(hdu, plane)?.with_stamp(stamp.clone()));
-                let shown = lock(&inner.state).shown.clone();
+                let loaded = Arc::new(
+                    base.select_cancellable(hdu, plane, cancel)?
+                        .with_stamp(stamp.clone()),
+                );
+                if cancel() {
+                    return Err(SessionError::Cancelled);
+                }
+                let (shown, targets) = {
+                    let state = lock(&inner.state);
+                    (state.shown.clone(), state.targets.clone())
+                };
                 let key = CacheKey::of(&path, &loaded, &stamp);
-                let (_, victims) =
-                    lock(&inner.cache).insert(key, Arc::clone(&loaded), shown.as_ref(), true);
+                let (_, victims) = lock(&inner.cache).insert_prefetch(
+                    key,
+                    Arc::clone(&loaded),
+                    shown.as_ref(),
+                    &targets,
+                );
                 drop(victims);
                 loaded
             }
@@ -1311,10 +1328,10 @@ mod tests {
         let library = Library::new(no_prefetch());
         let base = library.open(&path).unwrap();
         let before = library.decode_count();
-        let plane1 = library.select(&base, 1, 1).unwrap();
+        let plane1 = library.select(&base, 1, 1, &|| false).unwrap();
         assert_eq!(plane1.image().planes[0][0], 1100.0);
         assert_eq!(library.decode_count(), before + 1);
-        let again = library.select(&base, 1, 1).unwrap();
+        let again = library.select(&base, 1, 1, &|| false).unwrap();
         assert_eq!(
             library.decode_count(),
             before + 1,
@@ -1322,7 +1339,7 @@ mod tests {
         );
         assert!(Arc::ptr_eq(&plane1, &again));
         // The plain open is the same image as HDU 1, plane 0.
-        let plane0 = library.select(&base, 1, 0).unwrap();
+        let plane0 = library.select(&base, 1, 0, &|| false).unwrap();
         assert!(Arc::ptr_eq(&plane0, &base));
     }
 
@@ -1859,7 +1876,7 @@ mod tests {
         let library = Library::new(no_prefetch());
         let base = library.open(&path).unwrap();
         for plane in 0..6 {
-            let shown = library.select(&base, 1, plane).unwrap();
+            let shown = library.select(&base, 1, plane, &|| false).unwrap();
             assert_eq!(first_sample(&shown), 100.0 + 1000.0 * plane as f32);
             assert!(
                 library.cache_usage().0 <= 3,
@@ -1867,6 +1884,46 @@ mod tests {
                 library.cache_usage().0
             );
         }
+    }
+
+    /// Dragging the plane slider: every plane decoded for a moment must not push the prefetched neighbours out of the cache.
+    #[test]
+    fn decoding_planes_of_a_cube_does_not_push_the_cached_neighbours_out() {
+        let dir = TempDir::new();
+        let before = dir.write("a.fits", &u16_fits(20, 10, |_, _| 100));
+        let cube = dir.write("b_cube.fits", &cube_fits(6, 100));
+        let after = dir.write("c.fits", &u16_fits(22, 10, |_, _| 100));
+        let library = Library::new(config());
+        let base = library.open(&cube).unwrap();
+        assert!(library.wait_prefetch_idle(WAIT));
+        assert!(library.is_cached(&before) && library.is_cached(&after));
+        for plane in 1..6 {
+            let shown = library.select(&base, 1, plane, &|| false).unwrap();
+            assert_eq!(first_sample(&shown), 100.0 + 1000.0 * plane as f32);
+            assert!(
+                library.is_cached(&before) && library.is_cached(&after),
+                "plane {plane} pushed a neighbour out"
+            );
+        }
+    }
+
+    /// A newer request (the slider moved on) ends the decode of a plane at the next safe point and leaves nothing behind.
+    #[test]
+    fn a_plane_that_was_overtaken_gives_up_and_is_not_cached() {
+        let dir = TempDir::new();
+        let path = dir.write("cube.fits", &cube_fits(6, 100));
+        let library = Library::new(no_prefetch());
+        let base = library.open(&path).unwrap();
+        let (decodes, cached) = (library.decode_count(), library.cache_usage().0);
+        assert!(matches!(
+            library.select(&base, 1, 2, &|| true),
+            Err(SessionError::Cancelled)
+        ));
+        assert_eq!(library.cache_usage().0, cached, "the plane was cached");
+        // Nothing is remembered: asking again decodes it.
+        let again = library.select(&base, 1, 2, &|| false).unwrap();
+        assert_eq!(first_sample(&again), 2100.0);
+        assert_eq!(library.decode_count(), decodes + 2);
     }
 
     #[test]
@@ -1980,7 +2037,7 @@ mod tests {
         let library = Library::new(no_prefetch());
         let base = library.open(&path).unwrap();
         std::fs::write(&path, cube_fits(5, 500)).unwrap();
-        let plane = library.select(&base, 1, 3).unwrap();
+        let plane = library.select(&base, 1, 3, &|| false).unwrap();
         assert_eq!(first_sample(&plane), 3500.0);
         // The plain open of the changed file is the new file too, not something made from the old document.
         let plain = library.open(&path).unwrap();
