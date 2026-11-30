@@ -11,6 +11,7 @@ mod menu;
 mod opening;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use dto::{
@@ -85,6 +86,8 @@ struct AppState {
     /// The system clipboard, kept for the life of the app: on Linux the copied image is served by this object, and it is gone from the
     /// clipboard when the object is dropped (SIDSHOW-21).
     clipboard: Mutex<Option<arboard::Clipboard>>,
+    /// Page loads so far: each one gets the next number as its epoch (see `register_page`).
+    pages: AtomicU64,
 }
 
 impl AppState {
@@ -103,7 +106,14 @@ impl AppState {
             renders_b: Latest::default(),
             compares: Latest::default(),
             clipboard: Mutex::new(None),
+            pages: AtomicU64::new(0),
         }
+    }
+
+    /// The epoch of a new page load: 1, 2, 3, ... Unlike the clock it never goes back, so a page that is loaded later always counts as
+    /// newer (see `latest.rs`).
+    fn next_page(&self) -> u64 {
+        self.pages.fetch_add(1, Ordering::SeqCst) + 1
     }
 
     fn snapshot(&self) -> Option<Arc<Shown>> {
@@ -191,6 +201,12 @@ fn install(
             }
         }),
     }
+}
+
+/// The epoch of this page load, for the epoch every request carries; each call (each load of the page) answers a larger number.
+#[tauri::command]
+fn register_page(state: Shared<'_>) -> u64 {
+    state.next_page()
 }
 
 /// Opens a file and shows its first image. The previous image stays open when this fails or is superseded.
@@ -753,6 +769,7 @@ pub fn run() {
             compare_close,
             render_view_b,
             pixel_at_b,
+            register_page,
             get_view_state,
             get_histogram,
             get_header,
@@ -867,6 +884,18 @@ mod tests {
     fn open_in(state: &AppState, path: &Path, id: u64) -> CommandResult<DocumentDto> {
         state.loads.register(EPOCH, id);
         open_path_in(state, path.to_path_buf(), EPOCH, id)
+    }
+
+    #[test]
+    fn every_page_load_gets_a_larger_epoch_than_the_one_before() {
+        let state = state();
+        let epochs: Vec<u64> = (0..4).map(|_| state.next_page()).collect();
+        assert_eq!(epochs, vec![1, 2, 3, 4]);
+        // A request of the page that was replaced is superseded by one of the new page, whatever the clock says.
+        state.loads.register(epochs[2], 900);
+        state.loads.register(epochs[3], 1);
+        assert!(state.loads.is_superseded(epochs[2], 900));
+        assert!(!state.loads.is_superseded(epochs[3], 1));
     }
 
     #[test]

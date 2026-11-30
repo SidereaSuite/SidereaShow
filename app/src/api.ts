@@ -9,9 +9,20 @@ export const SUPERSEDED = "superseded";
 
 /**
  * Unique per page load. Every request carries it next to its counter, so the backend can tell the counter of a reloaded page (which
- * starts at 1 again) from the old page's requests, which it then drops (src-tauri/src/latest.rs).
+ * starts at 1 again) from the old page's requests, which it then drops (src-tauri/src/latest.rs). The backend hands it out
+ * (`registerPage`), a counter that only goes up; the clock would break the order when it is set back between two page loads. Until
+ * then (and outside Tauri, where there is no backend) it is the time of the load.
  */
-export const EPOCH = Date.now();
+export let EPOCH = Date.now();
+
+/** Takes the epoch of this page load from the backend; call it before the first request. */
+export async function registerPage(): Promise<void> {
+  try {
+    EPOCH = await invoke<number>("register_page");
+  } catch {
+    // Not running inside Tauri: nothing else answers the requests either.
+  }
+}
 
 /** The message of a rejected command as text. */
 export const errorText = (error: unknown): string => (typeof error === "string" ? error : error instanceof Error ? error.message : String(error));
