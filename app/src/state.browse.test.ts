@@ -18,6 +18,7 @@ vi.mock("./api", () => ({
 
 import * as api from "./api";
 import { loadSettings, openFile, resetThumbnails, runCommand, selectImage, state, toggleFilmstrip } from "./state";
+import { NO_IMAGE_IN_FOLDER as SENTENCE } from "./logic/folderDrop";
 import type { DocumentDto, FolderDto } from "./types";
 
 const files = (count: number) => Array.from({ length: count }, (_, i) => ({ path: `/n/f_${i}.fits`, fileName: `f_${i}.fits` }));
@@ -434,7 +435,6 @@ describe("dragging the cube-plane slider", () => {
 });
 
 describe("dropping a folder without an image", () => {
-  const SENTENCE = "This folder has no image Siderea Show can open.";
 
   it("says so in the status bar and keeps the image that is on screen", async () => {
     vi.mocked(api.openPath).mockRejectedValue(SENTENCE);

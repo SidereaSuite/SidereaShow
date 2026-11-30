@@ -59,7 +59,8 @@ pub(crate) type CommandResult<T> = Result<T, CommandError>;
 const SUPERSEDED: &str = "superseded";
 
 /// What `open_path` rejects with for a folder without an image; the window tells it from a broken file by this text
-/// (`app/src/logic/folderDrop.ts`).
+/// (`app/src/logic/folderDrop.ts`; the test `the_sentence_for_a_folder_without_an_image_is_the_one_the_window_looks_for` fails when
+/// the two differ).
 const NO_IMAGE_IN_FOLDER: &str = "This folder has no image Siderea Show can open.";
 
 /// Everything the commands share.
@@ -934,6 +935,21 @@ mod tests {
         assert!(!folder.paths.contains(&beside));
     }
 
+    /// The window tells a folder without an image from a broken file by this sentence (`app/src/logic/folderDrop.ts`); if either
+    /// side is reworded alone, the window silently falls back to replacing the image with an error.
+    #[test]
+    fn the_sentence_for_a_folder_without_an_image_is_the_one_the_window_looks_for() {
+        let source = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../src/logic/folderDrop.ts"
+        ))
+        .unwrap();
+        assert!(
+            source.contains(&format!("NO_IMAGE_IN_FOLDER = \"{NO_IMAGE_IN_FOLDER}\";")),
+            "app/src/logic/folderDrop.ts does not hold {NO_IMAGE_IN_FOLDER:?}"
+        );
+    }
+
     #[test]
     fn a_dropped_folder_without_an_image_fails_and_leaves_the_window_as_it_was() {
         let dir = Dir::new("drop-empty");
@@ -945,10 +961,7 @@ mod tests {
         let state = state();
         open_in(&state, &b, 1).unwrap();
         let before = state.library.folder();
-        assert_eq!(
-            message(open_in(&state, &empty, 2)),
-            "This folder has no image Siderea Show can open."
-        );
+        assert_eq!(message(open_in(&state, &empty, 2)), NO_IMAGE_IN_FOLDER);
         let after = state.library.folder();
         assert_eq!(after, before, "the folder position moved");
         assert_eq!(after.paths, vec![a, b.clone()]);
