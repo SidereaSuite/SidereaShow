@@ -715,10 +715,7 @@ pub fn run() {
             app,
             opening::paths_from_args(args.into_iter().skip(1), Some(&cwd)),
         );
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-        }
+        opening::show_window(app);
     }));
     let app = builder
         .manage(opening::OpenedFiles::default())
@@ -776,6 +773,7 @@ pub fn run() {
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Opened { urls } = &event {
             opening::queue(handle, opening::paths_from_urls(urls));
+            opening::show_window(handle);
         }
         #[cfg(not(target_os = "macos"))]
         let _ = (handle, event);

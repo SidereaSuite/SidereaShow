@@ -36,6 +36,15 @@ pub fn queue(app: &AppHandle, paths: Vec<String>) {
     let _ = app.emit("files-opened", ());
 }
 
+/// Brings the window back from the Dock or the task bar and to the front: an open request from outside is for this window, also when
+/// it is minimised (Launch Services activates the app but leaves a minimised window where it is).
+pub fn show_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 /// The files among the arguments of a start, without the program name: a path as it is, a `file://` address as a path, a relative
 /// path made absolute against `cwd` (the folder the start was made in). Options (`-x`, `--x`, the `-psn_…` of old macOS launches)
 /// are skipped until a lone `--`, after which every argument is a file (so `-dark.fits` can be opened from a terminal). Everything
