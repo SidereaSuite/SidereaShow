@@ -32,6 +32,9 @@ pub fn histogram_with(image: &Image, norm: &Normaliser) -> Histogram {
 
 /// Histogram of the values after the stretch (what the display shows); luminance is the mean of the stretched
 /// channels.
+///
+/// Hidden from the docs: only tests call it, the app goes through the other paths of this crate.
+#[doc(hidden)]
 pub fn histogram_display(image: &Image, params: &StretchParams) -> Histogram {
     histogram_display_with(image, &Normaliser::new(image), params)
 }

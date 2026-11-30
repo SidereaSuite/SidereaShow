@@ -265,6 +265,7 @@ impl Library {
 
     /// Like [`Library::load`], for browsing: a file already found broken (its content, not a failure to read it) and unchanged since
     /// answers at once with its error (`SessionError::Remembered`) instead of being read again.
+    #[cfg(test)]
     pub fn load_browsing(&self, path: &Path) -> Result<Arc<Loaded>, SessionError> {
         self.load_cancellable(path, true, &|| false)
     }
@@ -516,6 +517,7 @@ impl Library {
 
     /// Opens the file at `index` of the folder list, answering at once for a file already known to be broken. The position moves
     /// there also when the file is broken.
+    #[cfg(test)]
     pub fn open_index(&self, index: usize) -> Result<(PathBuf, Arc<Loaded>), SessionError> {
         let path = self.path_at(index).ok_or_else(|| {
             SessionError::Read(show_io::Error::Malformed(
@@ -597,12 +599,14 @@ impl Library {
     }
 
     /// The file after the current one; `None` at the end (no wrap-around).
+    #[cfg(test)]
     pub fn next(&self) -> Option<PathBuf> {
         let state = lock(&self.inner.state);
         state.folder.get(state.index + 1).cloned()
     }
 
     /// The file before the current one; `None` at the start (no wrap-around).
+    #[cfg(test)]
     pub fn prev(&self) -> Option<PathBuf> {
         let state = lock(&self.inner.state);
         state
@@ -633,6 +637,7 @@ impl Library {
     }
 
     /// The thumbnail of the file at `index` of the folder with the generation `generation`, once it is made.
+    #[cfg(test)]
     pub fn thumbnail(&self, index: usize, generation: u64) -> Option<Arc<Thumb>> {
         match self.thumbnail_status(index, generation) {
             ThumbStatus::Ready(thumb) => Some(thumb),
@@ -676,6 +681,7 @@ impl Library {
     }
 
     /// The remembered error of a file whose content is bad and which has not changed since.
+    #[cfg(test)]
     pub fn remembered_error(&self, path: &Path) -> Option<String> {
         let stamp = FileStamp::of(path).ok()?;
         lock(&self.inner.errors).get(path, &stamp)

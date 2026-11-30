@@ -17,6 +17,9 @@ pub enum DebayerError {
 }
 
 /// Debayers `img` with the pattern stored in `img.cfa`. `None` when the image has no pattern or is not a single-plane mosaic.
+///
+/// Hidden from the docs: only tests call it, the app goes through the other paths of this crate.
+#[doc(hidden)]
 pub fn debayer(img: &Image) -> Option<Result<Image, DebayerError>> {
     let pattern = img.cfa?;
     (img.planes.len() == 1).then(|| debayer_bilinear(img, pattern))

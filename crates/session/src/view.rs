@@ -585,12 +585,18 @@ impl Session {
     }
 
     /// Opens a file and shows its first image (the app goes through the library instead).
+    ///
+    /// Hidden from the docs: only tests call it, the app goes through the other paths of this crate.
+    #[doc(hidden)]
     pub fn open(&self, path: &Path) -> Result<(), SessionError> {
         self.show(Arc::new(Loaded::load(path)?), || true);
         Ok(())
     }
 
     /// Switches to another HDU or cube plane of the open document.
+    ///
+    /// Hidden from the docs: only tests call it, the app goes through the other paths of this crate.
+    #[doc(hidden)]
     pub fn select(&self, hdu: usize, plane: usize) -> Result<(), SessionError> {
         let base = self.snapshot().ok_or(SessionError::NotOpen)?;
         self.show(Arc::new(base.loaded.select(hdu, plane)?), || true);
@@ -709,11 +715,18 @@ impl Session {
         })
     }
 
+    /// The visible part of the image on screen as RGBA.
+    ///
+    /// Hidden from the docs: only tests call it, the app goes through the other paths of this crate.
+    #[doc(hidden)]
     pub fn render(&self, req: &ViewRequest) -> Result<Vec<u8>, SessionError> {
         self.snapshot().ok_or(SessionError::NotOpen)?.render(req)
     }
 
     /// Values of the pixel containing the image point `(x, y)`, `None` outside the image or without an image.
+    ///
+    /// Hidden from the docs: only tests call it, the app goes through the other paths of this crate.
+    #[doc(hidden)]
     pub fn pixel_at(&self, x: f64, y: f64) -> Option<PixelValue> {
         self.snapshot()?.pixel_at(x, y)
     }

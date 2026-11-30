@@ -255,6 +255,9 @@ pub fn build_luts(pyramid: &Pyramid, params: &StretchParams) -> Vec<StretchLut> 
 /// Renders the requested view to `out_w · out_h · 4` bytes of RGBA, row-major, top row first. Pixels outside the
 /// image are transparent (alpha 0); everything else is opaque. Builds the stretch tables once per call; to reuse
 /// them across calls use [`build_luts`] and [`render_rgba_with`].
+///
+/// Hidden from the docs: only tests call it, the app goes through the other paths of this crate.
+#[doc(hidden)]
 pub fn render_rgba(
     pyramid: &Pyramid,
     req: &ViewRequest,
@@ -484,6 +487,9 @@ pub fn render_rgba_with(
 
 /// Slow for float images (scans every pixel for the display range): use [`Pyramid::pixel_at`] for mouse moves.
 /// Values of the pixel containing the image point `(x, y)` (level-0 coordinates), or `None` outside the image.
+///
+/// Hidden from the docs: only tests call it, the app goes through the other paths of this crate.
+#[doc(hidden)]
 pub fn pixel_at(image: &Image, x: f64, y: f64) -> Option<PixelValue> {
     pixel_at_with(image, &Normaliser::new(image), x, y)
 }
