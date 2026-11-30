@@ -135,6 +135,8 @@ pub struct DebayerDto {
     /// `RGGB`, `BGGR`, `GRBG`, `GBRG` from the header or picked, otherwise `null`.
     pub pattern: Option<&'static str>,
     pub from_header: bool,
+    /// Debayer is on, but the colour image of this frame is too large or does not fit in memory: the mosaic is shown.
+    pub failed: bool,
 }
 
 /// A histogram for the plot: the 4096 bins of the core summed to [`PLOT_BINS`], which is about as many as the panel has pixels.
@@ -285,6 +287,7 @@ pub fn view_dto(view: &ViewInfo) -> ViewStateDto {
             enabled: view.debayer.enabled,
             pattern: view.debayer.pattern.map(cfa_name),
             from_header: view.debayer.from_header,
+            failed: view.debayer.failed,
         },
         black: view.black,
         white: view.white,
@@ -540,6 +543,7 @@ mod tests {
                 enabled: true,
                 pattern: Some(BayerPattern::Gbrg),
                 from_header: true,
+                failed: false,
             },
             black: [0.25, 0.5, 0.5],
             white: [1.0; 3],
@@ -547,7 +551,7 @@ mod tests {
         let json = serde_json::to_string(&view_dto(&view)).unwrap();
         assert_eq!(
             json,
-            r#"{"imageId":7,"auto":true,"linked":false,"channel":"green","channels":3,"debayer":{"available":true,"enabled":true,"pattern":"GBRG","fromHeader":true},"black":[0.25,0.5,0.5],"white":[1.0,1.0,1.0]}"#
+            r#"{"imageId":7,"auto":true,"linked":false,"channel":"green","channels":3,"debayer":{"available":true,"enabled":true,"pattern":"GBRG","fromHeader":true,"failed":false},"black":[0.25,0.5,0.5],"white":[1.0,1.0,1.0]}"#
         );
     }
 

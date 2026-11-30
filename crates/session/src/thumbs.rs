@@ -406,7 +406,7 @@ fn render_image(image: &Image, edge: u32) -> Result<Thumb, SessionError> {
     };
     let (out_w, out_h) = preview_size(grid_w, grid_h, edge);
     let small = reduce(image, bayer, &norm, (out_w, out_h));
-    let pyramid = Pyramid::new(Arc::new(small));
+    let pyramid = Pyramid::new(Arc::new(small))?;
     let rgba = render_rgba_with(
         &pyramid,
         &ViewRequest {

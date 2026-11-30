@@ -28,9 +28,7 @@ pub use thumbs::{Thumb, ThumbStatus};
 pub use view::{DebayerInfo, HistogramKind, Session, Shown, ViewInfo, ViewState};
 
 use cache::FileStamp;
-use show_core::{
-    BayerPattern, Image, RenderError, SampleKind, StretchMode, debayer_bilinear, default_params,
-};
+use show_core::{BayerPattern, Image, RenderError, SampleKind, StretchMode, default_params};
 use show_io::{Document, HduKind};
 use view::Source;
 
@@ -153,7 +151,7 @@ impl Loaded {
         if cancel() {
             return Err(SessionError::Cancelled);
         }
-        let source = Source::new(image);
+        let source = Source::new(image)?;
         let stretched =
             default_params(source.pyramid().image(), source.stats()).mode != StretchMode::AutoStf;
         let bayer_hint = source.pyramid().image().cfa.is_some()
@@ -176,15 +174,16 @@ impl Loaded {
 
     /// Makes the debayered image now, so that showing this image later costs no debayer (the prefetch calls this for the neighbours
     /// while the user looks at another file). Only a single-plane image with a pattern in the file can be prepared: a pattern the user
-    /// picks belongs to one image on screen and is never carried over to another file. The image counts in [`Loaded::bytes`].
+    /// picks belongs to one image on screen and is never carried over to another file. The image counts in [`Loaded::bytes`]. A frame
+    /// whose colour image is too large or does not fit in memory stays a mosaic, which is better than none.
     #[must_use]
     pub fn with_debayer(mut self) -> Loaded {
         let image = self.image();
         if self.derived.is_none()
             && image.planes.len() == 1
             && let Some(pattern) = image.cfa
+            && let Some(source) = Source::coloured(image, pattern)
         {
-            let source = Source::new(debayer_bilinear(image, pattern));
             self.derived = Some(Derived {
                 pattern,
                 source: Arc::new(source),

@@ -10,9 +10,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use show_core::{
-    BayerPattern, ChannelStats, ChannelView, Histogram, Image, PixelValue, Pyramid, StretchLut,
-    StretchParams, ViewRequest, auto_stf, build_luts, debayer_bilinear, histogram_display_with,
-    histogram_with, render_rgba_with, stats::channel_stats_with,
+    BayerPattern, ChannelStats, ChannelView, Histogram, Image, PixelValue, Pyramid, RenderError,
+    StretchLut, StretchParams, ViewRequest, auto_stf, build_luts, debayer_bilinear,
+    histogram_display_with, histogram_with, render_rgba_with, stats::channel_stats_with,
 };
 
 use crate::{ImageSummary, Loaded, SessionError};
@@ -26,14 +26,22 @@ pub(crate) struct Source {
 }
 
 impl Source {
-    pub(crate) fn new(image: Image) -> Source {
-        let pyramid = Arc::new(Pyramid::new(Arc::new(image)));
+    /// Fails with a readable message when the coarser levels of the pyramid cannot be allocated.
+    pub(crate) fn new(image: Image) -> Result<Source, RenderError> {
+        let pyramid = Arc::new(Pyramid::new(Arc::new(image))?);
         let stats = channel_stats_with(pyramid.image(), pyramid.normaliser());
-        Source {
+        Ok(Source {
             pyramid,
             stats,
             input_histogram: OnceLock::new(),
-        }
+        })
+    }
+
+    /// The colour image of the mosaic `image`, `None` when it is too large or does not fit in memory: the window shows the mosaic then.
+    pub(crate) fn coloured(image: &Image, pattern: BayerPattern) -> Option<Source> {
+        debayer_bilinear(image, pattern)
+            .ok()
+            .and_then(|colour| Source::new(colour).ok())
     }
 
     pub(crate) fn pyramid(&self) -> &Pyramid {
@@ -147,6 +155,8 @@ pub struct DebayerInfo {
     /// The pattern in use or picked, from the header or from the user.
     pub pattern: Option<BayerPattern>,
     pub from_header: bool,
+    /// Debayer is on, but the colour image of this frame is too large or does not fit in memory, so the mosaic is shown.
+    pub failed: bool,
 }
 
 /// Everything the window shows about the view of the current image.
@@ -174,6 +184,8 @@ pub struct Shown {
     source: Arc<Source>,
     /// The pattern `source` was debayered with, `None` when it is the file's own image.
     debayered: Option<BayerPattern>,
+    /// The pattern the colour image could not be made for (too large or no memory): `source` is the mosaic.
+    colour_failed: Option<BayerPattern>,
     auto: bool,
     linked: bool,
     channel: ChannelView,
@@ -203,13 +215,25 @@ impl Shown {
     ) -> Shown {
         let previous = previous.filter(|p| Arc::ptr_eq(&p.loaded, loaded));
         let pattern = state.debayer_pattern(loaded.image());
+        let mut colour_failed = None;
         let source = match (pattern, previous) {
             (None, _) => Arc::clone(loaded.source()),
             (Some(p), Some(prev)) if prev.debayered == Some(p) => Arc::clone(&prev.source),
+            // The colour image did not fit before: show the mosaic again without another attempt.
+            (Some(p), Some(prev)) if prev.colour_failed == Some(p) => {
+                colour_failed = Some(p);
+                Arc::clone(loaded.source())
+            }
             // Made ahead of time by the prefetch, or now.
             (Some(p), _) => match loaded.debayered(p) {
                 Some(ready) => Arc::clone(ready),
-                None => Arc::new(Source::new(debayer_bilinear(loaded.image(), p))),
+                None => match Source::coloured(loaded.image(), p) {
+                    Some(made) => Arc::new(made),
+                    None => {
+                        colour_failed = Some(p);
+                        Arc::clone(loaded.source())
+                    }
+                },
             },
         };
         let auto = state.auto_for(loaded);
@@ -234,7 +258,8 @@ impl Shown {
             id: previous.map_or(0, |p| p.id),
             loaded: Arc::clone(loaded),
             source,
-            debayered: pattern,
+            debayered: pattern.filter(|_| colour_failed.is_none()),
+            colour_failed,
             auto,
             linked: state.linked,
             channel,
@@ -310,6 +335,7 @@ impl Shown {
                 enabled: self.debayered.is_some(),
                 pattern,
                 from_header: base.cfa.is_some(),
+                failed: self.colour_failed.is_some(),
             },
             black: self.stretch.black,
             white: self.stretch.white,
@@ -893,6 +919,53 @@ mod tests {
         assert!(!Arc::ptr_eq(&session.snapshot().unwrap().source, ready));
         session.set_debayer(true, None).unwrap().unwrap();
         assert!(Arc::ptr_eq(&session.snapshot().unwrap().source, ready));
+    }
+
+    /// `base` with a claimed size of 2^30 samples (and a plane that is far smaller): the colour image would hold three times the
+    /// sample limit, so it is refused before anything is allocated.
+    fn too_large_for_colour(base: Loaded) -> Loaded {
+        let mut image = base.image().clone();
+        (image.width, image.height) = (1 << 15, 1 << 15);
+        Loaded {
+            source: Arc::new(Source::new(image).unwrap()),
+            ..base
+        }
+    }
+
+    #[test]
+    fn a_mosaic_too_large_for_its_colour_image_is_shown_as_the_mosaic_and_says_so() {
+        let dir = TempDir::new();
+        let loaded = Arc::new(too_large_for_colour(
+            Loaded::load(&bayer_file(&dir, "a.fits", &[RGGB])).unwrap(),
+        ));
+        let session = Session::new();
+        session.show(Arc::clone(&loaded), || true).unwrap();
+        let shown = session.snapshot().unwrap();
+        let info = shown.view_info();
+        assert_eq!(shown.image().planes.len(), 1, "the mosaic is shown");
+        assert!(!info.debayer.enabled);
+        assert!(info.debayer.failed);
+        assert!(
+            info.debayer.available,
+            "the switch stays, the frame is a Bayer frame"
+        );
+        // A change that does not touch the colour keeps the answer (Auto toggled: no second attempt, still the mosaic).
+        session.set_auto(false).unwrap().unwrap();
+        let again = session.snapshot().unwrap();
+        assert!(again.view_info().debayer.failed);
+        assert_eq!(again.image().planes.len(), 1);
+        // Switching Debayer off is an ordinary choice, not a failure.
+        session.set_debayer(false, None).unwrap().unwrap();
+        assert!(!session.snapshot().unwrap().view_info().debayer.failed);
+    }
+
+    #[test]
+    fn the_prefetch_leaves_a_mosaic_too_large_for_colour_as_it_is() {
+        let dir = TempDir::new();
+        let loaded =
+            too_large_for_colour(Loaded::load(&bayer_file(&dir, "a.fits", &[RGGB])).unwrap())
+                .with_debayer();
+        assert!(!loaded.has_debayered());
     }
 
     #[test]

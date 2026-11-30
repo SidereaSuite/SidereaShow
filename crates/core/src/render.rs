@@ -73,13 +73,8 @@ pub enum RenderError {
 ///
 /// An allocation that fails is an error the window shows, not an abort of the app (the export asks for a buffer of the size of the
 /// image, up to 256 MB).
-fn zeroed(len: usize) -> Result<Vec<u8>, RenderError> {
-    let mut buffer = Vec::new();
-    buffer
-        .try_reserve_exact(len)
-        .map_err(|_| RenderError::OutOfMemory)?;
-    buffer.resize(len, 0);
-    Ok(buffer)
+fn zeroed<T: Clone + Default>(len: usize) -> Result<Vec<T>, RenderError> {
+    crate::alloc::zeroed(len).map_err(|_| RenderError::OutOfMemory)
 }
 
 /// One coarser level: width and height rounded up, planes of box means.
@@ -126,13 +121,15 @@ fn block_mean(values: [Option<f32>; 4]) -> f32 {
     if n == 0 { f32::NAN } else { sum / n as f32 }
 }
 
-/// Halves every plane by a 2×2 box mean, rows in parallel.
-fn halve(planes: &[Vec<f32>], width: usize, height: usize) -> Level {
+/// Halves every plane by a 2×2 box mean, rows in parallel. The planes of the level are allocated fallibly: a pyramid that does not
+/// fit in memory is an error the window shows, not an abort of the app.
+fn halve(planes: &[Vec<f32>], width: usize, height: usize) -> Result<Level, RenderError> {
     let (nw, nh) = (width.div_ceil(2), height.div_ceil(2));
+    let len = nw.checked_mul(nh).ok_or(RenderError::OutOfMemory)?;
     let planes = planes
         .iter()
         .map(|src| {
-            let mut dst = vec![0.0_f32; nw * nh];
+            let mut dst = zeroed::<f32>(len)?;
             dst.par_chunks_mut(nw).enumerate().for_each(|(j, row)| {
                 let top = &src[2 * j * width..(2 * j + 1) * width];
                 let bottom =
@@ -148,19 +145,20 @@ fn halve(planes: &[Vec<f32>], width: usize, height: usize) -> Level {
                     ]);
                 }
             });
-            dst
+            Ok(dst)
         })
-        .collect();
-    Level {
+        .collect::<Result<Vec<_>, RenderError>>()?;
+    Ok(Level {
         width: nw,
         height: nh,
         planes,
-    }
+    })
 }
 
 impl Pyramid {
-    /// Builds the coarser levels in parallel. Level 0 is `image` itself.
-    pub fn new(image: Arc<Image>) -> Pyramid {
+    /// Builds the coarser levels in parallel. Level 0 is `image` itself. Fails with [`RenderError::OutOfMemory`] when a level cannot
+    /// be allocated.
+    pub fn new(image: Arc<Image>) -> Result<Pyramid, RenderError> {
         let norm = Normaliser::new(&image);
         let n = image.width.checked_mul(image.height);
         let valid = n.is_some_and(|n| {
@@ -172,18 +170,18 @@ impl Pyramid {
         if valid {
             for _ in 1..level_sizes(image.width, image.height).len() {
                 let next = match coarse.last() {
-                    Some(l) => halve(&l.planes, l.width, l.height),
-                    None => halve(&image.planes, image.width, image.height),
+                    Some(l) => halve(&l.planes, l.width, l.height)?,
+                    None => halve(&image.planes, image.width, image.height)?,
                 };
                 coarse.push(next);
             }
         }
-        Pyramid {
+        Ok(Pyramid {
             base: image,
             coarse,
             norm,
             valid,
-        }
+        })
     }
 
     /// Level 0, shared with the caller.
@@ -515,14 +513,37 @@ pub fn pixel_at_with(image: &Image, norm: &Normaliser, x: f64, y: f64) -> Option
 
 #[cfg(test)]
 mod tests {
+    /// A level whose size cannot be allocated is an error, not an abort (the sizes are claimed, the planes are tiny).
+    #[test]
+    fn a_pyramid_level_that_cannot_be_allocated_is_an_error_not_an_abort() {
+        let src = vec![vec![0.0_f32; 4]];
+        assert!(matches!(
+            halve(&src, usize::MAX / 4, usize::MAX / 4),
+            Err(RenderError::OutOfMemory)
+        ));
+        assert!(matches!(
+            halve(&src, usize::MAX / 2, 4),
+            Err(RenderError::OutOfMemory)
+        ));
+        let level = halve(&src, 2, 2).expect("a 2x2 image halves");
+        assert_eq!((level.width, level.height), (1, 1));
+    }
+
     #[test]
     fn a_buffer_that_cannot_be_allocated_is_an_error_not_an_abort() {
-        assert_eq!(super::zeroed(usize::MAX / 2), Err(RenderError::OutOfMemory));
-        assert_eq!(super::zeroed(16).unwrap(), vec![0_u8; 16]);
+        assert_eq!(
+            super::zeroed::<u8>(usize::MAX / 2),
+            Err(RenderError::OutOfMemory)
+        );
+        assert_eq!(super::zeroed::<u8>(16).unwrap(), vec![0_u8; 16]);
     }
 
     use super::*;
     use crate::image::{RawScale, SampleKind};
+
+    fn pyramid(image: Arc<Image>) -> Pyramid {
+        Pyramid::new(image).expect("the pyramid fits in memory")
+    }
 
     fn raw(kind: SampleKind) -> RawScale {
         RawScale {
@@ -571,7 +592,7 @@ mod tests {
 
     #[test]
     fn scale_one_reproduces_the_image() {
-        let p = Pyramid::new(grid4());
+        let p = pyramid(grid4());
         let out = render(&p, &req(0.0, 0.0, 1.0, 4, 4, ChannelView::Rgb));
         assert_eq!(out.len(), 4 * 4 * 4);
         let want: Vec<u8> = (0..16).map(|i| (i * 16) as u8).collect();
@@ -583,7 +604,7 @@ mod tests {
 
     #[test]
     fn scale_two_replicates_every_pixel_two_by_two() {
-        let p = Pyramid::new(grid4());
+        let p = pyramid(grid4());
         let out = greys(&render(&p, &req(0.0, 0.0, 2.0, 8, 8, ChannelView::Rgb)));
         for j in 0..8 {
             for i in 0..8 {
@@ -597,7 +618,7 @@ mod tests {
     /// scale 2 moves the picture by 3 output pixels.
     #[test]
     fn origin_and_scale_map_output_pixels_to_image_points() {
-        let p = Pyramid::new(grid4());
+        let p = pyramid(grid4());
         // x0 = 1.5, y0 = 1.0, scale 2: output (0, 0) samples (1.75, 1.25) -> pixel (1, 1) = 80.
         let out = greys(&render(&p, &req(1.5, 1.0, 2.0, 4, 2, ChannelView::Rgb)));
         // Row 0 samples y = 1.25 and 1.75 -> image row 1; columns sample x = 1.75, 2.25, 2.75, 3.25 -> 1, 2, 2, 3.
@@ -609,14 +630,14 @@ mod tests {
     /// 0.5 shows the mean of every 2x2 block: (0 + 16 + 64 + 80) / 4 = 40, then 72, 168, 200.
     #[test]
     fn scale_half_averages_two_by_two_blocks() {
-        let p = Pyramid::new(grid4());
+        let p = pyramid(grid4());
         let out = greys(&render(&p, &req(0.0, 0.0, 0.5, 2, 2, ChannelView::Rgb)));
         assert_eq!(out, vec![40, 72, 168, 200]);
     }
 
     #[test]
     fn pixels_outside_the_image_are_transparent() {
-        let p = Pyramid::new(grid4());
+        let p = pyramid(grid4());
         // x0 = -2, y0 = -1: output columns 0, 1 are left of the image, row 0 is above it, columns 6, 7 are right.
         let out = render(&p, &req(-2.0, -1.0, 1.0, 8, 6, ChannelView::Rgb));
         for j in 0..6 {
@@ -635,7 +656,7 @@ mod tests {
 
     #[test]
     fn a_view_entirely_outside_is_fully_transparent() {
-        let p = Pyramid::new(grid4());
+        let p = pyramid(grid4());
         for scale in [1.0, 0.5, 3.0] {
             let out = render(&p, &req(100.0, 100.0, scale, 5, 5, ChannelView::Rgb));
             assert!(out.iter().all(|&b| b == 0), "scale {scale}");
@@ -645,7 +666,7 @@ mod tests {
     /// The edge of the image stays opaque at scale < 1 and the first pixel outside is transparent.
     #[test]
     fn the_border_at_reduced_scale_is_opaque_inside_and_transparent_outside() {
-        let p = Pyramid::new(grid4());
+        let p = pyramid(grid4());
         let out = render(&p, &req(-2.0, 0.0, 0.5, 5, 1, ChannelView::Rgb));
         // Output centres sample x = -1, 1, 3, 5, 7: only 1 and 3 lie inside [0, 4).
         let alpha: Vec<u8> = out.as_chunks::<4>().0.iter().map(|px| px[3]).collect();
@@ -681,7 +702,7 @@ mod tests {
         assert_eq!(level_sizes(256, 100), vec![(256, 100)]);
         assert_eq!(level_sizes(6248, 4176).len(), 6);
         assert_eq!(level_sizes(6248, 4176)[5], (196, 131));
-        let p = Pyramid::new(Arc::new(image(
+        let p = pyramid(Arc::new(image(
             SampleKind::F32,
             1001,
             513,
@@ -698,7 +719,7 @@ mod tests {
     fn pyramid_levels_are_box_means_with_partial_edge_blocks() {
         let (w, h) = (301, 3);
         let plane: Vec<f32> = (0..w * h).map(|i| (i / w) as f32 * 100.0).collect();
-        let p = Pyramid::new(Arc::new(image(SampleKind::F32, w, h, vec![plane])));
+        let p = pyramid(Arc::new(image(SampleKind::F32, w, h, vec![plane])));
         assert_eq!(p.level_size(1), Some((151, 2)));
         // Output centre (1.5, 2.5), footprint rows 1.5..3 (clipped to the image): level pixel row 0 (mean(0, 100) = 50)
         // overlaps 0.5, row 1 (the single row 200) overlaps 1 -> (0.5 * 50 + 1 * 200) / 1.5 = 150 of the display range
@@ -731,7 +752,7 @@ mod tests {
             1500,
             vec![vec![0.5; 3_000_000]; 3],
         ));
-        let p = Pyramid::new(Arc::clone(&img));
+        let p = pyramid(Arc::clone(&img));
         assert!(Arc::ptr_eq(p.image(), &img), "level 0 must not be copied");
         assert_eq!(Arc::strong_count(&img), 2);
         assert_eq!(p.base_bytes(), 3 * 3_000_000 * 4);
@@ -758,7 +779,7 @@ mod tests {
 
     #[test]
     fn channel_views_of_a_colour_image() {
-        let p = Pyramid::new(rgb_pair());
+        let p = pyramid(rgb_pair());
         let px = |view| {
             let out = render(&p, &req(0.0, 0.0, 1.0, 2, 1, view));
             [out[0..4].to_vec(), out[4..8].to_vec()]
@@ -788,7 +809,7 @@ mod tests {
 
     #[test]
     fn every_view_of_a_mono_image_shows_the_single_channel() {
-        let p = Pyramid::new(grid4());
+        let p = pyramid(grid4());
         let rgb = render(&p, &req(0.0, 0.0, 1.0, 4, 4, ChannelView::Rgb));
         for view in [
             ChannelView::Red,
@@ -804,7 +825,7 @@ mod tests {
     #[test]
     fn a_single_channel_view_uses_the_stretch_of_that_channel() {
         let img = Arc::new(image(SampleKind::U8, 1, 1, vec![vec![100.0]; 3]));
-        let p = Pyramid::new(img);
+        let p = pyramid(img);
         let mut params = StretchParams::linear();
         params.linked = false;
         params.black = [0.0, 0.5, 0.0];
@@ -822,7 +843,7 @@ mod tests {
             1,
             vec![vec![f32::NAN, 100.0, 200.0]],
         ));
-        let p = Pyramid::new(img);
+        let p = pyramid(img);
         let mut params = StretchParams::linear();
         // Black point 100 / 255, white point 200 / 255: 100 -> 0, 200 -> 255.
         params.black = [100.0 / 255.0; 3];
@@ -842,14 +863,14 @@ mod tests {
             1,
             vec![vec![0.0, 24000.0, 48000.0]],
         ));
-        let p = Pyramid::new(img);
+        let p = pyramid(img);
         let out = greys(&render(&p, &req(0.0, 0.0, 1.0, 3, 1, ChannelView::Rgb)));
         assert_eq!(out, vec![0, 128, 255]);
     }
 
     #[test]
     fn invalid_requests_are_rejected() {
-        let p = Pyramid::new(grid4());
+        let p = pyramid(grid4());
         let ok = req(0.0, 0.0, 1.0, 4, 4, ChannelView::Rgb);
         let run = |r: ViewRequest| render_rgba(&p, &r, &StretchParams::linear());
         for scale in [0.0, -1.0, f64::NAN, f64::INFINITY] {
@@ -885,7 +906,7 @@ mod tests {
 
     #[test]
     fn a_missing_lut_and_an_inconsistent_image_are_errors() {
-        let p = Pyramid::new(rgb_pair());
+        let p = pyramid(rgb_pair());
         let r = req(0.0, 0.0, 1.0, 2, 1, ChannelView::Rgb);
         let lut = StretchLut::new(&StretchParams::linear(), 0);
         assert_eq!(
@@ -893,7 +914,7 @@ mod tests {
             Err(RenderError::MissingLut)
         );
         assert!(render_rgba_with(&p, &r, &[lut.clone(), lut.clone(), lut]).is_ok());
-        let broken = Pyramid::new(Arc::new(image(SampleKind::U8, 4, 4, vec![vec![0.0; 5]])));
+        let broken = pyramid(Arc::new(image(SampleKind::U8, 4, 4, vec![vec![0.0; 5]])));
         assert_eq!(
             render_rgba(
                 &broken,
@@ -902,7 +923,7 @@ mod tests {
             ),
             Err(RenderError::InvalidImage)
         );
-        let none = Pyramid::new(Arc::new(image(SampleKind::U8, 4, 4, vec![])));
+        let none = pyramid(Arc::new(image(SampleKind::U8, 4, 4, vec![])));
         assert_eq!(none.level_count(), 1);
         assert!(
             render_rgba(
@@ -947,7 +968,7 @@ mod tests {
 
     #[test]
     fn pixel_at_of_a_colour_image_lists_every_channel() {
-        let p = Pyramid::new(rgb_pair());
+        let p = pyramid(rgb_pair());
         let v = p.pixel_at(1.5, 0.5).unwrap();
         assert_eq!((v.x, v.y), (1, 0));
         assert_eq!(v.raw, vec![30.0, 60.0, 90.0]);
@@ -963,7 +984,7 @@ mod tests {
     #[test]
     fn pixel_at_agrees_with_the_rendered_pixel() {
         let img = grid4();
-        let p = Pyramid::new(Arc::clone(&img));
+        let p = pyramid(Arc::clone(&img));
         let (x0, y0, scale) = (0.75, 0.5, 3.0);
         let out = greys(&render(&p, &req(x0, y0, scale, 9, 8, ChannelView::Rgb)));
         for j in 0..8 {
@@ -987,7 +1008,7 @@ mod tests {
                 }
             })
             .collect();
-        Pyramid::new(Arc::new(image(SampleKind::U8, w, h, vec![plane])))
+        pyramid(Arc::new(image(SampleKind::U8, w, h, vec![plane])))
     }
 
     /// Between 50 % and 100 % the output pixel covers 1 to 2 source pixels. An area-weighted box over that footprint
@@ -1035,7 +1056,7 @@ mod tests {
     /// Origin (0.5, 0): centre (1.5, 1), footprint x 0.5..2.5 (weights 1/4, 1/2, 1/4), y 0..2 -> 32, 48, 64 columns.
     #[test]
     fn a_fractional_origin_below_full_scale_weights_by_area() {
-        let p = Pyramid::new(grid4());
+        let p = pyramid(grid4());
         let one = |x0, y0| greys(&render(&p, &req(x0, y0, 0.5, 1, 1, ChannelView::Rgb)))[0];
         assert_eq!(one(1.0, 0.0), 56);
         assert_eq!(one(0.5, 0.0), 48);
@@ -1067,7 +1088,7 @@ mod tests {
                 vec![150.0; 240_000],
             ],
         ));
-        let p = Pyramid::new(img);
+        let p = pyramid(img);
         assert!(p.level_count() > 1);
         for scale in [0.7, 0.3] {
             let out = render(&p, &req(10.0, 10.0, scale, 20, 10, ChannelView::Rgb));
@@ -1084,7 +1105,7 @@ mod tests {
     fn the_last_column_of_an_odd_image_is_rendered_at_reduced_scale() {
         let (w, h) = (301, 3);
         let plane: Vec<f32> = (0..w * h).map(|i| (i % w) as f32).collect();
-        let p = Pyramid::new(Arc::new(image(SampleKind::F32, w, h, vec![plane])));
+        let p = pyramid(Arc::new(image(SampleKind::F32, w, h, vec![plane])));
         let out = render(&p, &req(1.0, 0.0, 0.5, 152, 1, ChannelView::Rgb));
         let px = out.as_chunks::<4>().0;
         assert_eq!((px[149][0], px[149][3]), (254, 255));
@@ -1100,14 +1121,14 @@ mod tests {
             1,
             vec![vec![90.0], vec![f32::NAN], vec![30.0]],
         ));
-        let p = Pyramid::new(img);
+        let p = pyramid(img);
         let out = render(&p, &req(0.0, 0.0, 1.0, 1, 1, ChannelView::Luminance));
         assert_eq!(out, vec![40, 40, 40, 255]);
     }
 
     #[test]
     fn absurdly_long_edges_are_rejected_before_any_allocation() {
-        let p = Pyramid::new(grid4());
+        let p = pyramid(grid4());
         let long = |w, h| {
             render_rgba(
                 &p,
@@ -1147,7 +1168,7 @@ mod tests {
         let image = Arc::new(image(SampleKind::U16, w, h, vec![plane]));
 
         let t0 = Instant::now();
-        let pyramid = Pyramid::new(Arc::clone(&image));
+        let pyramid = pyramid(Arc::clone(&image));
         let t_pyramid = t0.elapsed();
         let t1 = Instant::now();
         let stats = channel_stats(&image);

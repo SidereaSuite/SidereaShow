@@ -78,7 +78,7 @@ fn first_picture(path: &Path) -> Result<Timings, String> {
     let image = Arc::new(show_io::read_image(&doc, 0, None).map_err(|e| e.to_string())?);
     let read = t1.elapsed();
     let t2 = Instant::now();
-    let pyramid = Pyramid::new(Arc::clone(&image));
+    let pyramid = Pyramid::new(Arc::clone(&image)).map_err(|e| e.to_string())?;
     let pyramid_time = t2.elapsed();
     let t3 = Instant::now();
     let stats = channel_stats(&image);

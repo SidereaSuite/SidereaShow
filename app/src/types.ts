@@ -29,6 +29,8 @@ export interface DebayerDto {
   /** From the header or picked; null when there is none. */
   pattern: PatternName | null;
   fromHeader: boolean;
+  /** Debayer is on, but the colour image of this frame is too large or does not fit in memory: the mosaic is shown. */
+  failed: boolean;
 }
 
 /** How the image is shown: the state of Auto, Linked, the channel view and Debayer. */

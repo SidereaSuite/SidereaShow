@@ -38,6 +38,8 @@ A raw frame from a colour camera is a mosaic: every pixel has only one colour. W
 
 If the file is marked as a Bayer frame but the header has no readable pattern, the row shows a pattern menu (RGGB, BGGR, GRBG, GBRG) next to the switch: pick the one of your camera. A frame with no mark at all shows no Debayer row; on a Mac, **View > Debayer Pattern** lets you pick the pattern, and the row then appears with the same menu. Siderea Show does not look at the image to guess the pattern. If a picked pattern looks wrong, try another one.
 
+The colour image is three times the size of the mosaic. A frame with more than 179 megapixels, or one that does not fit in memory, stays a mosaic: the row then says so, and **Colour** has no effect on that frame.
+
 ## Histogram
 
 The **Stretch** section of the panel plots a histogram: how many pixels have each value, on a logarithmic height. Colour images show the three channels as red, green and blue lines and the luminance as a grey area.

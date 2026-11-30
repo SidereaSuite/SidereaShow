@@ -8,7 +8,7 @@ const view = (patch: Partial<ViewStateDto> = {}): ViewStateDto => ({
   linked: true,
   channel: "rgb",
   channels: 3,
-  debayer: { available: true, enabled: true, pattern: "RGGB", fromHeader: true },
+  debayer: { available: true, enabled: true, pattern: "RGGB", fromHeader: true, failed: false },
   black: [0, 0, 0],
   white: [1, 1, 1],
   ...patch,
@@ -41,7 +41,7 @@ const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0
 
 describe("optimisticDebayer", () => {
   it("switches on only when there is a pattern, and a pick sets it", () => {
-    const v = view({ debayer: { available: true, enabled: false, pattern: null, fromHeader: false } });
+    const v = view({ debayer: { available: true, enabled: false, pattern: null, fromHeader: false, failed: false } });
     optimisticDebayer(v, true);
     expect(v.debayer.enabled).toBe(false);
     optimisticDebayer(v, true, "GRBG");

@@ -9,7 +9,7 @@ pub mod stats;
 pub mod stretch;
 
 pub use alloc::{AllocError, MAX_SAMPLES};
-pub use debayer::{debayer, debayer_bilinear};
+pub use debayer::{DebayerError, debayer, debayer_bilinear};
 pub use histogram::{
     HISTOGRAM_BINS, Histogram, histogram, histogram_display, histogram_display_with, histogram_with,
 };

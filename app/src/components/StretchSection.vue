@@ -88,6 +88,7 @@ function onPattern(event: Event): void {
         <option v-for="pattern in patterns" :key="pattern" :value="pattern">{{ pattern }}</option>
       </select>
     </div>
+    <p v-if="view?.debayer.failed" class="warn" role="status">This frame is too large to show in colour on this computer, so the raw mosaic is shown.</p>
   </div>
 </template>
 
@@ -123,5 +124,10 @@ function onPattern(event: Event): void {
 }
 .pattern {
   color: var(--muted);
+}
+.warn {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
 }
 </style>

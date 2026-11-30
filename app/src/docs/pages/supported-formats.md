@@ -48,6 +48,6 @@ Monolithic XISF files are read: the header and the data in one file. **Distribut
 
 ## Limits
 
-- An image can have at most **2^29 samples** (about 537 million: width × height × channels). That is about 537 megapixels of mono or 179 megapixels of RGB. Larger files are refused with a message, not opened.
+- An image can have at most **2^29 samples** (about 537 million: width × height × channels). That is about 537 megapixels of mono or 179 megapixels of RGB. Larger files are refused with a message, not opened. This holds for every format, plain FITS included.
 - A JPEG file can be at most 1 GiB.
 - A file that is cut off, damaged or only partly copied shows an error instead of a half image.
