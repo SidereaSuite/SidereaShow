@@ -1755,7 +1755,7 @@ mod tests {
         let listed_in = start.elapsed();
         assert_eq!(listing.len(), 301);
         assert!(
-            listed_in < Duration::from_millis(500),
+            listed_in < Duration::from_millis(50),
             "listing took {listed_in:?}"
         );
         assert_eq!(
