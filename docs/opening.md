@@ -154,5 +154,20 @@ Alle drei: eine FITS-Datei (z. B. 16-bit mit `BZERO`), eine `.fz`, eine XISF-Dat
 4. `./Siderea-Show.AppImage datei.fits` im Terminal öffnet die Datei; ein zweiter Aufruf mit anderer Datei wechselt das Bild im
    laufenden Fenster.
 
-Stand der Handproben: **macOS lokal geprüft** (Info.plist des Bundles; die App wurde nicht ins System
-installiert und nicht bei Launch Services angemeldet), **Windows und Linux nicht** (siehe oben).
+Stand der Handproben:
+
+**macOS, 2026-12-02** (Release-Bundle 1.0.0 aus `pnpm tauri build --bundles app`, nach `~/Applications` kopiert, mit `lsregister -f` angemeldet, danach wieder abgemeldet und gelöscht; Standardprogramm für `.fits` war vorher und nachher PixInsight):
+
+| Schritt | Ergebnis |
+|---|---|
+| Anmeldung bei Launch Services | ✅ Beide Ansprüche (FITS: `.fit .fits .fts .fz`, XISF: `.xisf`) mit Rolle Viewer und Rang Alternate, Standardprogramm unverändert |
+| 1. Eintrag in der „Öffnen mit“-Liste des Finders | ⚠️ **nicht bestätigt**: `NSWorkspace.urlsForApplications(toOpen:)` und `LSCopyApplicationURLsForURL` nennen für eine `.fits`-Datei weder Show noch PixInsight, nur Terminal und TextMate — die Abfrage taugt hier nicht als Beleg. Im Finder von Hand ansehen. |
+| 2. Kaltstart mit einer Datei (`open -a`) | ✅ Ein Fenster, Titel zeigt die Datei |
+| 3. Laufende App, andere Datei | ✅ Dasselbe Fenster wechselt zur neuen Datei, kein zweites Fenster |
+| 4. Mehrere Dateien auf einmal (Kaltstart und laufende App) | ✅ Die erste Datei erscheint, ein Fenster; das Blättern mit ←/→ wurde nicht geprüft |
+| 5. Auf das Dock-Symbol ziehen | nicht geprüft |
+| `.xisf`, `.fz`, `.txt` | nicht geprüft (keine Beispieldateien in `re-local/samples`) |
+
+`open -a` löst dasselbe `RunEvent::Opened` aus wie „Öffnen mit“, ersetzt aber nicht die Sichtprüfung im Finder.
+
+**Windows und Linux: nicht geprüft** (siehe oben).
