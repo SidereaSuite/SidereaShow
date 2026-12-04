@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { cardText, dropIndex, layoutHeader, valueText, type Entry } from "../logic/header";
 import { clipboardFailed, movePin, shiftPin, state, togglePin } from "../state";
 import HeaderRow from "./HeaderRow.vue";
+import Icon from "./Icon.vue";
 
 // The body of the Header section (docs/design.md, "Abschnitt Header"): a filter field and the groups Pinned, Derived, all cards of the
 // HDU in file order, then XISF properties and FITS compression cards folded away. The pinned keys are global and give the info line on
@@ -225,7 +226,7 @@ const menuCard = computed(() => menu.value?.entry.card ?? null);
 <template>
   <div class="header">
     <div class="find">
-      <input v-model="query" class="search" type="text" placeholder="Filter keywords" aria-label="Filter keywords" spellcheck="false" autocomplete="off" @keydown.esc="query = ''" />
+      <input v-model="query" class="field search" type="text" placeholder="Filter keywords" aria-label="Filter keywords" spellcheck="false" autocomplete="off" @keydown.esc="query = ''" />
     </div>
 
     <p v-if="!state.doc" class="note">No image</p>
@@ -287,7 +288,7 @@ const menuCard = computed(() => menu.value?.entry.card ?? null);
             />
             <div v-else role="listitem">
               <button class="fold" data-row :aria-expanded="isOpen(item.key)" @click="fold(item.key)">
-                <span class="chev" aria-hidden="true">{{ isOpen(item.key) ? "▾" : "▸" }}</span>
+                <Icon class="chev" :name="isOpen(item.key) ? 'chevronDown' : 'chevronRight'" />
                 <span class="k mono">{{ item.key }}</span>
                 <span class="count">{{ item.total }} {{ item.total === 1 ? "line" : "lines" }}</span>
               </button>
@@ -302,7 +303,7 @@ const menuCard = computed(() => menu.value?.entry.card ?? null);
       <template v-for="group in [{ id: 'xisf', title: 'XISF properties', entries: layout.xisf }, { id: 'compression', title: 'FITS compression', entries: layout.compression }]" :key="group.id">
         <template v-if="group.entries.length">
           <button class="grp fold-grp" data-row :aria-expanded="isOpen(group.id)" @click="fold(group.id)">
-            <span class="chev" aria-hidden="true">{{ isOpen(group.id) ? "▾" : "▸" }}</span>
+            <Icon class="chev" :name="isOpen(group.id) ? 'chevronDown' : 'chevronRight'" />
             {{ group.title }} · {{ group.entries.length }}
           </button>
           <div v-if="isOpen(group.id)" role="list" :aria-label="group.title">
@@ -334,32 +335,24 @@ const menuCard = computed(() => menu.value?.entry.card ?? null);
 .header {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--s-4);
 }
 /* The field stays at the top of the panel while a long header scrolls. */
 .find {
   position: sticky;
   top: 0;
   z-index: 1;
-  margin: -12px -12px 0;
-  padding: 12px 12px 4px;
+  margin: calc(-1 * var(--s-12)) calc(-1 * var(--s-12)) 0;
+  padding: var(--s-12) var(--s-12) var(--s-4);
   background: var(--panel);
 }
 .search {
   width: 100%;
-  height: var(--h-field);
-  padding: 0 8px;
-  background: var(--field);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r);
   user-select: text;
   -webkit-user-select: text;
 }
-.search::placeholder {
-  color: var(--muted);
-}
 .note {
-  margin: 8px 0 0;
+  margin: var(--s-8) 0 0;
   color: var(--muted);
 }
 .list {
@@ -368,62 +361,60 @@ const menuCard = computed(() => menu.value?.entry.card ?? null);
 }
 /* Group titles: lines only between the groups. */
 .grp {
-  margin: 8px 0 0;
-  padding: 10px 4px 4px;
+  margin: var(--s-8) 0 0;
+  padding: var(--s-8) var(--s-4) var(--s-4);
   border: 0;
-  border-top: 1px solid var(--line);
+  border-top: var(--hairline) solid var(--line);
   background: none;
   color: var(--muted);
   font-size: var(--fs-s);
   text-align: left;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .grp:first-child {
   margin-top: 0;
-  padding-top: 4px;
+  padding-top: var(--s-4);
   border-top: 0;
 }
 .fold-grp {
   display: flex;
   align-items: center;
-  gap: 6px;
-  cursor: pointer;
+  gap: var(--s-6);
+  cursor: default;
 }
 .chev {
-  width: 12px;
   color: var(--muted);
 }
 /* COMMENT and HISTORY: one row that unfolds into the lines. */
 .fold {
   display: grid;
-  grid-template-columns: 18px 96px minmax(0, 1fr);
+  grid-template-columns: var(--s-16) 96px minmax(0, 1fr);
   align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 4px;
+  gap: var(--s-6);
+  height: var(--h-row);
+  padding: 0 var(--s-4);
   border: 0;
   border-radius: var(--r);
   background: none;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
 }
 .fold:hover {
   background: var(--raised);
 }
 .fold .chev {
-  text-align: center;
+  justify-self: center;
 }
 .fold .count {
   color: var(--muted);
   font-size: var(--fs-s);
 }
 .lines {
-  padding: 2px 4px 6px 28px;
+  /* Indented to the keys: the padding of a row, its first column and the gap after it. */
+  padding: var(--s-2) var(--s-4) var(--s-6) calc(var(--s-4) + var(--s-16) + var(--s-6));
 }
 .line {
   margin: 0;
-  padding: 1px 0;
+  padding: var(--s-2) 0;
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
@@ -436,34 +427,5 @@ const menuCard = computed(() => menu.value?.entry.card ?? null);
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-.menu {
-  position: fixed;
-  z-index: 10;
-  display: flex;
-  flex-direction: column;
-  min-width: 160px;
-  padding: 4px;
-  background: var(--raised);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-l);
-  box-shadow: var(--shadow);
-}
-.menu button {
-  height: var(--h-field);
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--r);
-  background: none;
-  text-align: left;
-  cursor: pointer;
-}
-.menu button:hover:not(:disabled),
-.menu button:focus-visible {
-  background: var(--accent-soft);
-}
-.menu button:disabled {
-  color: var(--off);
-  cursor: default;
 }
 </style>

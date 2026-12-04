@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { canOpenTileMenu, scrollToShow, tabStop, tileLeft, trackWidth, visibleRange } from "../logic/filmstrip";
 import FilmTile from "./FilmTile.vue";
+import Icon from "./Icon.vue";
 import { closeTileMenu, openFolderFile, openTileMenu, presentation, requestThumbnailRange, setCompareImage, state, toggleFilmstrip } from "../state";
 
 // Hidden, not removed, in the presentation, so the scroll position and the tiles are still there afterwards.
@@ -195,10 +196,7 @@ const badgeOf = (i: number): string | null => (!state.compare.on ? null : isSeco
     <div class="side">
       <span class="count mono" aria-label="Position in the folder">{{ position }}</span>
       <button class="fold" :aria-expanded="state.filmstripOpen" :aria-label="state.filmstripOpen ? 'Hide the filmstrip' : 'Show the filmstrip'" :title="state.filmstripOpen ? 'Hide the filmstrip' : 'Show the filmstrip'" @click="toggleFilmstrip()">
-        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path v-if="state.filmstripOpen" d="M2 4.2 6 8l4-3.8" />
-          <path v-else d="M2 7.8 6 4l4 3.8" />
-        </svg>
+        <Icon :name="state.filmstripOpen ? 'chevronDown' : 'chevronUp'" />
       </button>
     </div>
   </nav>
@@ -210,7 +208,7 @@ const badgeOf = (i: number): string | null => (!state.compare.on ? null : isSeco
   align-items: stretch;
   height: var(--filmstrip);
   background: var(--chrome);
-  border-top: 1px solid var(--line);
+  border-top: var(--hairline) solid var(--line);
 }
 .film.folded {
   height: var(--h-row);
@@ -237,44 +235,19 @@ const badgeOf = (i: number): string | null => (!state.compare.on ? null : isSeco
 }
 .slot {
   position: absolute;
-  top: 6px;
-}
-.menu {
-  position: fixed;
-  z-index: 10;
-  display: flex;
-  flex-direction: column;
-  min-width: 160px;
-  padding: 4px;
-  background: var(--raised);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-l);
-  box-shadow: var(--shadow);
-}
-.menu button {
-  height: var(--h-field);
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--r);
-  background: none;
-  text-align: left;
-  cursor: pointer;
-}
-.menu button:hover:not(:disabled),
-.menu button:focus-visible {
-  background: var(--accent-soft);
+  top: var(--s-6);
 }
 .side {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 8px 0 12px;
+  gap: var(--s-4);
+  padding: 0 var(--s-8) 0 var(--s-12);
   color: var(--muted);
   white-space: nowrap;
 }
 .film:not(.folded) .side {
   align-items: flex-start;
-  padding-top: 6px;
+  padding-top: var(--s-6);
 }
 .count {
   font-size: var(--fs-s);
@@ -293,14 +266,14 @@ const badgeOf = (i: number): string | null => (!state.compare.on ? null : isSeco
   border-radius: var(--r);
   background: transparent;
   color: var(--icon);
-  cursor: pointer;
+  cursor: default;
 }
 .fold:hover {
   background: var(--raised);
   color: var(--text);
 }
 .fold:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: var(--focus-w) solid var(--accent);
+  outline-offset: var(--focus-offset);
 }
 </style>

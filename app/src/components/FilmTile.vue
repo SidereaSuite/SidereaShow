@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { clickAction, extensionOf, isCompareKey, middleTruncate } from "../logic/filmstrip";
 import { isMac } from "../logic/platform";
+import Icon from "./Icon.vue";
 import type { ThumbEntry } from "../state";
 
 // One tile of the filmstrip: the thumbnail fitted into 72 x 72, or a placeholder with the file extension until it is made, or an error
@@ -77,11 +78,7 @@ watch(() => props.thumb, draw, { flush: "post" });
       <span v-if="badge" class="badge mono" aria-hidden="true">{{ badge }}</span>
       <canvas v-if="thumb?.state === 'ready'" ref="canvas" class="pic" aria-hidden="true"></canvas>
       <template v-else>
-        <svg v-if="failed" class="mark" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 3 2.5 20h19L12 3Z" />
-          <path d="M12 10v4.5" />
-          <circle cx="12" cy="17.3" r=".6" fill="currentColor" />
-        </svg>
+        <Icon v-if="failed" class="mark" name="warning" />
         <span class="ext" aria-hidden="true">{{ extension }}</span>
       </template>
     </span>
@@ -98,20 +95,20 @@ watch(() => props.thumb, draw, { flush: "post" });
   background: none;
   color: inherit;
   font: inherit;
-  cursor: pointer;
+  cursor: default;
   text-align: center;
 }
-/* Fitted into the tile on the canvas colour; the current file has a 2 px accent frame. */
+/* Fitted into the tile on the canvas colour; the current file has an accent frame as wide as the focus ring. */
 .frame {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: var(--s-2);
   box-sizing: border-box;
   width: 72px;
   height: 72px;
-  border: 2px solid transparent;
+  border: var(--focus-w) solid transparent;
   border-radius: var(--r);
   background: var(--canvas);
   overflow: hidden;
@@ -127,21 +124,21 @@ watch(() => props.thumb, draw, { flush: "post" });
 }
 .badge {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  padding: 0 4px;
+  top: var(--s-2);
+  left: var(--s-2);
+  padding: 0 var(--s-4);
   border-radius: var(--r);
   background: var(--canvas-chrome);
   color: var(--on-canvas);
   font-size: var(--fs-xs);
-  line-height: 14px;
+  line-height: var(--lh);
 }
 .tile:focus-visible {
   outline: none;
 }
 .tile:focus-visible .frame {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: var(--focus-w) solid var(--accent);
+  outline-offset: var(--focus-offset);
 }
 .pic {
   width: 100%;
@@ -154,7 +151,6 @@ watch(() => props.thumb, draw, { flush: "post" });
 }
 .ext {
   font-size: var(--fs-xs);
-  letter-spacing: 0.04em;
   color: var(--muted);
 }
 .mark {
@@ -165,9 +161,9 @@ watch(() => props.thumb, draw, { flush: "post" });
 }
 .name {
   display: block;
-  margin-top: 3px;
+  margin-top: var(--s-2);
   font-size: var(--fs-xs);
-  line-height: 14px;
+  line-height: var(--lh);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;

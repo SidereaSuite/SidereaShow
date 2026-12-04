@@ -19,6 +19,7 @@ On Windows and Linux **Ctrl+0**, **Ctrl+1**, **Ctrl++** and **Ctrl+−** work li
 | **L** | Linked channels on or off (colour images) |
 | **D** | Debayer: colour or raw (raw frames with a Bayer pattern) |
 | **I** | Info line on or off |
+| **R** | Red Light on or off (see [Red Light](red-light)) |
 | **C** | Compare two images on or off (see [Comparing two images](comparing-two-images)) |
 | **B** | Blink between the two images; starts the comparison if it is off |
 | **Space** | Hold the blinking, and let it go on |
@@ -51,6 +52,6 @@ In the Header list:
 | **Alt+↑** and **Alt+↓** | Move a pinned row up or down |
 | **Menu** or **Shift+F10** | Open the copy menu |
 
-On a Mac the menu bar has the same commands as the buttons: **File > Open**, the zoom commands, **Auto Stretch**, **Linked Channels**, **Debayer**, **Toggle Panel**, **Info Line**, **Compare**, **Blink Compare** and **Present** in the **View** menu. **Export as PNG…**, **Export as JPEG…** and **Copy View** are in the **File** menu.
+On a Mac the menu bar has the same commands as the buttons: **File > Open**, the zoom commands, **Auto Stretch**, **Linked Channels**, **Debayer**, **Toggle Panel**, **Info Line**, **Red Light**, **Compare**, **Blink Compare** and **Present** in the **View** menu. **Export as PNG…**, **Export as JPEG…** and **Copy View** are in the **File** menu.
 
 See [Viewing](viewing) for the mouse: wheel to zoom, drag to move, double-click to switch between Fit and 100 %.

@@ -84,14 +84,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
         <div class="bar"><i :style="{ width: `${(flow.progress ?? 0) * 100}%` }" /></div>
       </div>
 
-      <div class="acts">
+      <div class="actions">
         <button type="button" class="btn ghost skip" :disabled="flow.installing" title="Do not offer this version again; a newer one will still be offered" @click="updates.skip()">
           Skip This Version
         </button>
         <button type="button" class="btn" :disabled="flow.installing" title="Ask again at the next check" @click="updates.later()">Later</button>
         <button
           type="button"
-          class="btn next"
+          class="btn primary"
           :disabled="flow.installing || block !== null"
           :title="block ?? 'Download the update, install it and start Siderea Show again'"
           @click="updates.install()"
@@ -104,61 +104,31 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 </template>
 
 <style scoped>
-.scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: grid;
-  place-items: center;
-  background: var(--scrim);
-}
-.dialog {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: min(480px, calc(100vw - 48px));
-  max-height: calc(100vh - 48px);
-  padding: 20px 22px 16px;
-  background: var(--panel);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-l);
-  box-shadow: var(--shadow);
-}
-h2 {
-  margin: 0;
-  font-size: var(--fs-l);
-}
-p {
-  margin: 0;
-}
-.muted {
-  color: var(--muted);
-}
 .cap {
-  margin-top: 4px;
+  margin-top: var(--s-4);
   font-size: var(--fs-s);
   color: var(--muted);
 }
 .notes {
   min-height: 48px;
   max-height: 220px;
-  padding: 8px 10px;
+  padding: var(--s-8);
   overflow-y: auto;
-  line-height: 1.45;
+  line-height: var(--lh-text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
   background: var(--field);
-  border: 1px solid var(--line-strong);
+  border: var(--hairline) solid var(--line-strong);
   border-radius: var(--r);
 }
 .hint {
-  padding: 8px 10px 8px 13px;
+  padding: var(--s-8) var(--s-8) var(--s-8) var(--s-12);
   font-size: var(--fs-s);
-  line-height: 1.4;
+  line-height: var(--lh);
   overflow-wrap: anywhere;
-  background: linear-gradient(to right, var(--accent) 3px, var(--accent-soft) 3px);
+  background: linear-gradient(to right, var(--accent) var(--s-4), var(--accent-soft) var(--s-4));
   border-radius: var(--r);
 }
 a {
@@ -168,44 +138,24 @@ a {
 .prog {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--s-4);
   font-size: var(--fs-s);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 .bar {
-  height: 6px;
+  height: var(--s-6);
   overflow: hidden;
   background: var(--raised);
-  border-radius: 3px;
+  border-radius: var(--r);
 }
 .bar i {
   display: block;
   height: 100%;
   background: var(--accent);
-  border-radius: 3px;
-}
-.acts {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  margin-top: 6px;
+  border-radius: var(--r);
 }
 .skip {
   margin-right: auto;
-}
-/* Install and Restart is the one primary action of the dialog; locked, it loses the fill */
-.next {
-  color: var(--on-accent);
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.next:hover:not(:disabled) {
-  background: var(--accent-h);
-}
-.next:disabled {
-  color: var(--off);
-  background: transparent;
-  border-color: var(--line-strong);
 }
 </style>

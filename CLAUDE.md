@@ -2,7 +2,7 @@
 
 Ein schneller **Viewer** für FITS-, XISF- und andere Astronomie-Bilder in **Rust**: öffnen, gestreckt ansehen, Histogramm und Header
 lesen, einen Ordner durchblättern, im Vollbild zeigen. **Kein Bearbeiten** — die App verändert nie eine Datei. Gehört zur Suite um
-Siderea Stack und Siderea Planets und übernimmt deren Technik (Planets) und Farben (Stack).
+Siderea Stack und Siderea Planets, übernimmt die Technik von Planets und das gemeinsame Design Carbon (`SidereaDesign`).
 
 **Name:** Die App heißt **Siderea Show** (macOS, Windows, Linux). Repo und Ordner `SidereaShow`, Rust-Crates `show-*`, Tickets
 `SIDSHOW-N` in Jira, Bundle-ID `de.kuhlmay.siderea.show`.
@@ -12,7 +12,7 @@ Siderea Stack und Siderea Planets und übernimmt deren Technik (Planets) und Far
 **Version 0.1.0 ist gebaut, vor dem ersten Release** (Stand 2026-11-30): Rechenkern, alle Leser (FITS inkl. `.fz`, XISF, TIFF/PNG/JPEG), Session mit Ordner, Cache, Vorabladen und Vorschaubildern, das App-Fenster mit Stretch- und Header-Panel, Filmstreifen, Vollbild, „Öffnen mit“, Hilfe, Bildvergleich und Export der Ansicht stehen; die Release-Pipeline ist vorbereitet, aber noch nicht gelaufen. Verbindlich sind:
 
 - `docs/superpowers/specs/2026-11-29-siderea-show-design.md` — Absicht, Ziele, Nicht-Ziele, Architektur, getroffene Entscheidungen
-- `docs/design.md` — Oberfläche; Tokens in `docs/design/tokens.css`; Mockup `docs/design/mockup.html` (im Browser öffnen)
+- `docs/design.md` — Oberfläche: Aufbau und Verhalten der App. Farben, Schrift, Abstände und Bausteine sind das gemeinsame Design **Carbon** aus dem Schwesterrepository `SidereaDesign` (`DESIGN.md`, Referenz `reference/index.html`)
 
 Weitere Arbeit läuft über Tickets in Jira **SIDSHOW**.
 
@@ -43,8 +43,8 @@ actionlint                                   # Workflows prüfen
 Nicht `target/debug/…` direkt starten: der Debug-Build erwartet den Vite-Server. Immer `pnpm tauri dev`.
 `@tauri-apps/api` und `@tauri-apps/cli` stehen auf `~2.12`, damit sie zur `tauri`-Crate in `Cargo.lock` passen (sonst meldet `tauri dev`
 „version mismatched Tauri packages“); beim Aktualisieren npm und Crate zusammen anheben. `docs/ipc.md` beschreibt die Commands,
-`docs/gui-toolkit.md` die Messung der Bildübertragung. Design-Tokens werden nicht kopiert: `app/src/styles/tokens.css` importiert
-`docs/design/tokens.css`. Icon neu bauen: `scripts/make-icons.sh` (Quelle `docs/design/icon/icon.svg`). Nach einem Commit auf `main` startet
+`docs/gui-toolkit.md` die Messung der Bildübertragung. `docs/design/tokens.css` ist die eingecheckte Kopie der Carbon-Tokens aus `SidereaDesign`
+(nie von Hand ändern; `cd app && pnpm sync:design` schreibt sie neu und nennt den Commit im Kopf), `app/src/styles/tokens.css` importiert sie. Icon neu bauen: `scripts/make-icons.sh` (Quelle `docs/design/icon/icon.svg`). Nach einem Commit auf `main` startet
 `.githooks/post-commit` (einmal `git config core.hooksPath .githooks`) `scripts/deploy-debug.sh`; `DEPLOY_DEBUG=0` schaltet es ab.
 
 ## Verzeichnisstruktur
@@ -67,7 +67,7 @@ re-local/       Lokal, nicht in Git: Beispieldateien (FITS/XISF verschiedener Ka
 Das Schwesterrepository **Siderea Planets** (`SidereaPlanets`, lokal neben diesem Checkout; der Lesezugriff ist in `.claude/kit/config.yaml`
 freigegeben) ist die technische Vorlage: CI/Release-Workflows, `deny.toml`/`about.toml`, Lizenzskripte, Tauri-Konfiguration je Plattform, Updater, Hilfe-Ansicht aus Markdown,
 Histogramm-Karte, Deploy-Hook. Übernehmen und anpassen, **nicht** Planets' Bundle-ID, Updater-Schlüssel oder Secrets wiederverwenden.
-In Planets wird nichts geändert. Siderea Stack (`DESIGN.md` im Schwesterrepository `SidereaStack`) ist die Quelle der Carbon-Farben.
+In Planets wird nichts geändert. Das Design kommt nicht aus Planets, sondern aus `SidereaDesign` (lokal neben diesem Checkout, privat).
 
 ## Repo und Release
 
@@ -91,6 +91,6 @@ In Planets wird nichts geändert. Siderea Stack (`DESIGN.md` im Schwesterreposit
 - Leser geben bei kaputten Dateien Fehler zurück, nie Panic; Größen aus dem Header werden vor dem Reservieren gegen die Dateigröße geprüft.
 - Rechenkern GUI-frei und per Unit-Test prüfbar; Tests mit im Test erzeugten Dateien, echte Beispiele in `re-local/` (Tests überspringen sich ohne sie).
 - Leistungsziele: 26-MP-FITS in < 1 s sichtbar, Blättern mit Vorabladen < 150 ms.
-- Oberfläche nur mit Tokens aus `docs/design/tokens.css`; Texte der App auf Englisch.
+- Oberfläche nur mit Tokens aus `docs/design/tokens.css` und den Bausteinen aus `app/src/styles/base.css`, Symbole über `app/src/components/Icon.vue`; kein Wert wird ausgeschrieben (`node .claude/skills/carbon-angleichen/scripts/literals.ts --check app/src site` meldet 0, Ausnahmen tragen `carbon-ok` mit Grund). Texte der App auf Englisch.
 - Zu jeder Funktion gehört eine Hilfeseite in der App (`app/src/docs/pages/`), im selben Commit gepflegt.
 - `clippy` ohne Warnungen, `cargo fmt`; kein `unsafe`.

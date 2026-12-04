@@ -59,14 +59,14 @@ onBeforeUnmount(() => {
 .bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 10px;
+  gap: var(--s-8);
+  padding: 0 var(--s-12);
   background: var(--chrome);
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--hairline) solid var(--line);
 }
 h1 {
   margin: 0;
   font-size: var(--fs);
-  font-weight: 600;
+  font-weight: var(--fw-strong);
 }
 </style>

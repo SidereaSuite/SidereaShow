@@ -1,6 +1,6 @@
 // The keys of the window (the native menu of the Mac has the same commands, see commands.ts).
 //
-//   Cmd/Ctrl+O  open     0  fit     1  100 %     + / −  zoom     A  Auto     L  Linked     D  Debayer     P  panel     I  info line
+//   Cmd/Ctrl+O  open     0  fit     1  100 %     + / −  zoom     A  Auto     L  Linked     D  Debayer     P  panel     I  info line     R  Red Light
 //   C  compare two images     B  blink between them (and start the comparison)     Space  hold or resume the blinking
 //   F1 or ?  help     ← / →  previous and next file of the folder     Home / End  first and last file
 //   Ctrl+Shift+C  copy the view to the clipboard (Windows and Linux; on the Mac Cmd+Shift+C is in the File menu)
@@ -52,6 +52,8 @@ export function commandForKey(event: KeyInput, mac: boolean): CommandId | null {
       return "togglePanel";
     case "i":
       return "toggleInfoLine";
+    case "r":
+      return "toggleRedLight";
     case "c":
       return "toggleCompare";
     case "b":

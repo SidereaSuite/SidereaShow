@@ -4,6 +4,7 @@ import { currentInfoText, exportUi, runExport, setIncludeInfoLine } from "../exp
 import { exportMenuItems, exportNote, type ExportMenuItem } from "../logic/export";
 import { isMac } from "../logic/platform";
 import { state } from "../state";
+import Icon from "./Icon.vue";
 
 // The Export button of the toolbar with its menu: save the view as PNG or JPEG, copy it to the clipboard, and the check box that writes
 // the info line into the picture (SIDSHOW-21). The menu works like the copy menu of the Header list: arrow keys, Escape, a click outside closes it.
@@ -91,10 +92,7 @@ onBeforeUnmount(() => {
     :title="`Save the view as an image or copy it (${copyHint} copies)`"
     @click="toggle"
   >
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M8 10V2.5M5 5l3-3 3 3" />
-      <path d="M2.5 9v3.7c0 .5.4.8.8.8h9.4c.4 0 .8-.3.8-.8V9" />
-    </svg>
+    <Icon name="export" />
     Export
   </button>
   <div v-if="open" ref="box" class="menu" role="menu" aria-label="Export" :aria-describedby="note ? 'export-note' : undefined" :style="{ left: `${at.x}px`, top: `${at.y}px`, width: `${MENU_WIDTH}px` }" @keydown="onKeydown" @contextmenu.prevent>
@@ -107,7 +105,7 @@ onBeforeUnmount(() => {
         :title="item.title"
         @click="pick(item)"
       >
-        <span v-if="item.id === 'infoLine'" class="tick" aria-hidden="true">{{ item.checked ? "✓" : "" }}</span>
+        <span v-if="item.id === 'infoLine'" class="tick"><Icon v-if="item.checked" name="check" /></span>
         {{ item.label }}
         <kbd v-if="item.id === 'copy'" class="mono">{{ copyHint }}</kbd>
       </button>
@@ -117,57 +115,15 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.menu {
-  position: fixed;
-  z-index: 10;
-  display: flex;
-  flex-direction: column;
-  padding: 4px;
-  background: var(--raised);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-l);
-  box-shadow: var(--shadow);
-}
-.menu button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: var(--h-field);
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--r);
-  background: none;
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.menu button:hover:not(:disabled),
-.menu button:focus-visible {
-  background: var(--accent-soft);
-}
-.menu button:disabled {
-  color: var(--off);
-  cursor: default;
-}
 .tick {
-  width: 12px;
+  display: inline-flex;
+  width: var(--icon-size);
   color: var(--accent-ink);
 }
-kbd {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: var(--fs-xs);
-}
 .note {
-  margin: 4px 10px 2px;
+  margin: var(--s-4) var(--s-8) var(--s-2);
   color: var(--muted);
   font-size: var(--fs-xs);
   white-space: normal;
-}
-.rule {
-  height: 1px;
-  margin: 4px 2px;
-  background: var(--line-strong);
-  opacity: 0.5;
 }
 </style>

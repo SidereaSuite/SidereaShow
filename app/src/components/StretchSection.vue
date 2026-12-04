@@ -96,7 +96,7 @@ function onPattern(event: Event): void {
 .stretch {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--s-8);
 }
 .empty {
   display: grid;
@@ -109,18 +109,13 @@ function onPattern(event: Event): void {
 .row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-8);
   min-width: 0;
 }
 .lab {
   flex: none;
   width: 68px;
   color: var(--muted);
-}
-.seg button:disabled,
-.btn:disabled {
-  color: var(--off);
-  cursor: default;
 }
 .pattern {
   color: var(--muted);

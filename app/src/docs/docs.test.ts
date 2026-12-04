@@ -148,6 +148,7 @@ describe("the pages of the app", () => {
       "presenting",
       "sharing-a-view",
       "comparing-two-images",
+      "red-light",
       "supported-formats",
       "keyboard-shortcuts",
       "updates",

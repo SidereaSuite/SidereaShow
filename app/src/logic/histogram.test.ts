@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { curvePoints, describeHistogram, logHeight, markPositions, peakCount } from "./histogram";
+import { channelDash, curvePoints, describeHistogram, logHeight, markPositions, peakCount } from "./histogram";
 
 describe("logHeight", () => {
   it("is 0 for an empty bin and 1 for the peak", () => {
@@ -74,5 +74,16 @@ describe("describeHistogram", () => {
   it("says nothing about the points without Auto or for the displayed values", () => {
     expect(describeHistogram("input", false, false, [0], [1], true)).not.toContain("black point");
     expect(describeHistogram("display", false, true, [0.5], [1], true)).toBe("Histogram of the displayed values, log scale, luminance.");
+  });
+});
+
+describe("channelDash", () => {
+  it("draws red solid, green dashed and blue dotted, so the curves differ without colour (Red Light has one hue)", () => {
+    expect(channelDash(0)).toEqual([]);
+    expect(channelDash(1).length).toBeGreaterThanOrEqual(2);
+    expect(channelDash(2).length).toBeGreaterThanOrEqual(2);
+    const [dash = 0] = channelDash(1);
+    const [dot = 0] = channelDash(2);
+    expect(dot).toBeLessThan(dash);
   });
 });

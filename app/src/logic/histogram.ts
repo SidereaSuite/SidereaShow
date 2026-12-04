@@ -56,3 +56,10 @@ export function describeHistogram(kind: HistogramKind, colour: boolean, auto: bo
   const join = (values: number[]): string => values.map(percent).join(" / ");
   return `${text} Auto stretch: black point ${join(b)}, white point ${join(w)} of the display range.`;
 }
+
+/** The line dash of the curve of a channel (0 red solid, 1 green dashed, 2 blue dotted) in CSS pixels: in Red Light the three share one colour. */
+export function channelDash(channel: number): number[] {
+  if (channel === 1) return [4, 3];
+  if (channel === 2) return [1, 2];
+  return [];
+}

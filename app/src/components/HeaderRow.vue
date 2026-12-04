@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Entry } from "../logic/header";
+import Icon from "./Icon.vue";
 
 // One row of the Header section: star, key, value and comment on one line of 24 px. The star shows on hover and focus (and stays
 // when the row is pinned); a click on it pins or unpins. The row itself is a stop of the keyboard (HeaderSection moves between rows).
@@ -35,7 +36,7 @@ function onContextMenu(event: MouseEvent): void {
     :aria-label="`${entry.label}, ${entry.value}${entry.comment ? `, ${entry.comment}` : ''}${pinned ? ', pinned' : ''}`"
     @contextmenu="onContextMenu"
   >
-    <button v-if="entry.pinKey" class="star" tabindex="-1" :aria-pressed="pinned" :aria-label="`${pinned ? 'Unpin' : 'Pin'} ${entry.label}`" @click.stop="emit('toggle')">{{ pinned ? "★" : "☆" }}</button>
+    <button v-if="entry.pinKey" class="star" tabindex="-1" :aria-pressed="pinned" :aria-label="`${pinned ? 'Unpin' : 'Pin'} ${entry.label}`" @click.stop="emit('toggle')"><Icon name="star" /></button>
     <span v-else class="gap" aria-hidden="true"></span>
     <span class="k" :class="{ mono: !entry.derived }">{{ entry.label }}</span>
     <span class="body">
@@ -49,11 +50,11 @@ function onContextMenu(event: MouseEvent): void {
 .row {
   position: relative;
   display: grid;
-  grid-template-columns: 18px 96px minmax(0, 1fr);
+  grid-template-columns: var(--s-16) 96px minmax(0, 1fr);
   align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 4px;
+  gap: var(--s-6);
+  height: var(--h-row);
+  padding: 0 var(--s-4);
   border-radius: var(--r);
 }
 .row:hover {
@@ -66,7 +67,7 @@ function onContextMenu(event: MouseEvent): void {
   cursor: grab;
 }
 .row.dragging {
-  opacity: 0.5;
+  opacity: var(--o-pressed);
 }
 /* The drop mark of a drag in the Pinned group. */
 .row.before::before,
@@ -75,25 +76,26 @@ function onContextMenu(event: MouseEvent): void {
   position: absolute;
   left: 0;
   right: 0;
-  height: 2px;
+  height: var(--focus-w);
   background: var(--accent);
 }
 .row.before::before {
-  top: -1px;
+  top: calc(var(--focus-w) / -2);
 }
 .row.after::after {
-  bottom: -1px;
+  bottom: calc(var(--focus-w) / -2);
 }
 .star {
-  width: 18px;
-  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--s-16);
+  height: var(--s-16);
   padding: 0;
   border: 0;
   background: none;
   color: var(--icon);
-  font-size: 13px;
-  line-height: 1;
-  cursor: pointer;
+  cursor: default;
   visibility: hidden;
 }
 .row:hover .star,
@@ -116,7 +118,7 @@ function onContextMenu(event: MouseEvent): void {
 .body {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--s-8);
   min-width: 0;
 }
 .v {

@@ -15,7 +15,7 @@ vi.mock("./api", () => api);
 const dialog = vi.hoisted(() => ({ save: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 
-import { runExport } from "./exportView";
+import { plateColours, runExport } from "./exportView";
 import { state } from "./state";
 import type { DocumentDto } from "./types";
 
@@ -81,5 +81,41 @@ describe("saving the view", () => {
     api.exportView.mockRejectedValue(new Error("The image changed while the dialog was open. Export again."));
     await runExport("png");
     expect(state.notice).toBe("The image changed while the dialog was open. Export again.");
+  });
+});
+
+describe("the plate of the info line in an exported picture", () => {
+  // The web view is not there: a document whose elements carry a data-theme and a stylesheet that answers per appearance.
+  const TOKENS: Record<string, Record<string, string>> = {
+    dark: { "--canvas-chrome": "dark-chrome", "--canvas-line": "dark-line", "--on-canvas": "dark-text" },
+    light: { "--canvas-chrome": "light-chrome", "--canvas-line": "light-line", "--on-canvas": "light-text" },
+    redlight: { "--canvas-chrome": "red-chrome", "--canvas-line": "red-line", "--on-canvas": "red-text" },
+  };
+  const attached = new Set<{ dataset: { theme?: string } }>();
+
+  const stubDocument = (pageTheme: string): void => {
+    const root = { dataset: { theme: pageTheme } };
+    vi.stubGlobal("document", {
+      documentElement: root,
+      body: { appendChild: (el: { dataset: { theme?: string } }) => attached.add(el) },
+      createElement: () => ({ dataset: {} as { theme?: string }, remove() {}, style: {} }),
+    });
+    vi.stubGlobal("getComputedStyle", (el: { dataset: { theme?: string } }) => ({
+      getPropertyValue: (name: string) => ` ${TOKENS[el.dataset.theme ?? "dark"]?.[name] ?? ""} `,
+    }));
+  };
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    attached.clear();
+  });
+
+  it("has the colours of the dark appearance in the light appearance of the window", () => {
+    stubDocument("light");
+    expect(plateColours()).toEqual({ chrome: "dark-chrome", line: "dark-line", text: "dark-text" });
+  });
+
+  it("has the colours of the dark appearance with Red Light on, so the file looks the same", () => {
+    stubDocument("redlight");
+    expect(plateColours()).toEqual({ chrome: "dark-chrome", line: "dark-line", text: "dark-text" });
   });
 });

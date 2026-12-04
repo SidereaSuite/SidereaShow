@@ -12,7 +12,8 @@
     "test": "vitest run",
     "check:site": "tsc -p ../site/tsconfig.json",
     "check:licenses": "node scripts/check-licenses.mjs",
-    "gen:licenses": "node scripts/gen-licenses.mjs"
+    "gen:licenses": "node scripts/gen-licenses.mjs",
+    "sync:design": "node scripts/sync-design.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "~2.12.0",

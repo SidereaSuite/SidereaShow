@@ -75,7 +75,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         .item(&item("debayerPattern:GRBG", "GRBG", None)?)
         .item(&item("debayerPattern:GBRG", "GBRG", None)?)
         .build()?;
-    // The letter keys of the window (A, L, D, I, P, F, C, B) are not accelerators here: a plain letter in the menu would take the key from the
+    // The letter keys of the window (A, L, D, I, P, R, F, C, B) are not accelerators here: a plain letter in the menu would take the key from the
     // text fields and lists of the window. The items only make the actions findable and clickable.
     let view_menu = SubmenuBuilder::new(handle, "View")
         .item(&item("zoomFit", "Fit", Some("Cmd+0"))?)
@@ -94,6 +94,8 @@ pub fn install(app: &App) -> tauri::Result<()> {
         .separator()
         .item(&item("togglePanel", "Toggle Panel", None)?)
         .item(&item("toggleInfoLine", "Info Line", None)?)
+        // Red Light turns the interface red for the night at the telescope; R does the same in the window.
+        .item(&item("toggleRedLight", "Red Light", None)?)
         .separator()
         // Present hides the chrome and goes into full screen; Enter Full Screen below only does the latter.
         .item(&item("present", "Present", None)?)

@@ -95,7 +95,7 @@ Ein Vorschaubild geht den **billigen Weg** (`crates/session/src/thumbs.rs`): die
 ### `get_settings`, `set_settings`
 
 `SettingsDto` (camelCase, auch so in `settings.json`): `pinned: string[]`, `panelOpen`, `panelWidth` (CSS-Pixel, **0 = Standardbreite**),
-`filmstripOpen`, `infoLine`, `autoStretch`, `theme` (heute wird `theme` gespeichert, aber nicht ausgewertet: das Fenster folgt dem System; eine Wahl im Fenster wäre eine eigene Produktentscheidung). `set_settings` ersetzt alles und schreibt sofort; das Fenster schickt immer das ganze Objekt.
+`filmstripOpen`, `infoLine`, `autoStretch`, `theme` (`"system"` oder `"redlight"`: Red Light an, Taste `R`, Mac: View > Red Light, Knopf in der Werkzeugleiste; `"system"` folgt dem System. Jeder andere Wert, auch `"dark"`/`"light"` älterer Dateien, gilt wie `"system"`; das Fenster wertet das aus, das Backend speichert den Text unverändert). `set_settings` ersetzt alles und schreibt sofort; das Fenster schickt immer das ganze Objekt.
 `autoStretch` (Auto-Stretch an/aus, Standard an) gehört der Ansicht: `set_auto_stretch` schreibt es, `set_settings` übernimmt den Wert aus dem Objekt nicht. Eine alte
 Datei mit `stretchMode` wird gelesen (`autoStf` = an, jeder andere Wert = aus) und beim nächsten Speichern ohne das alte Feld geschrieben.
 Die Datei liegt im App-Config-Ordner (`app_config_dir`, auf dem Mac `~/Library/Application Support/de.kuhlmay.siderea.show/settings.json`),

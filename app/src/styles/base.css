@@ -1,4 +1,5 @@
-/* Base styles of the window. Every colour, size and font comes from the tokens of docs/design/tokens.css (docs/design.md). */
+/* Base styles of the window. Every colour, size and font is a token of the suite's design (styles/tokens.css, docs/design.md);
+   the building blocks follow its reference implementation (SidereaDesign, reference/components.css). */
 *,
 *::before,
 *::after {
@@ -13,7 +14,7 @@ body,
 body {
   background: var(--bg);
   color: var(--text);
-  font: var(--fs) / 1.35 var(--font);
+  font: var(--fw) var(--fs) / var(--lh) var(--font);
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   user-select: none;
@@ -26,37 +27,81 @@ select {
   font: inherit;
   color: inherit;
 }
+/* The design has two weights: what a browser would set bold is semi-bold. */
+h1,
+h2,
+h3,
+th,
+strong,
+b {
+  font-weight: var(--fw-strong);
+}
 .mono {
   font-family: var(--font-mono);
 }
 
-/* Focus ring: 2 px accent with 1 px offset on everything that can be operated (docs/design.md, Zustände und Zugänglichkeit). */
+/* Focus ring: accent, on everything that can be operated (docs/design.md, Zustände und Zugänglichkeit). */
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: var(--focus-w) solid var(--accent);
+  outline-offset: var(--focus-offset);
 }
 
+/* Native controls (the checkbox of the About dialog, range inputs) take the accent instead of the blue of the system; in Red Light
+   the selection of text does too, so no blue light comes from them. */
+input {
+  accent-color: var(--accent);
+}
+[data-theme="redlight"] ::selection {
+  background: var(--accent-soft);
+}
+
+/* Symbols: 16 grid, round caps, the colour of the text around them (components/Icon.vue). */
+.ic {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--icon-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Buttons: secondary is the normal case, `primary` at most once per area, `ghost` for side actions, `on` for a switch that is on. */
 .btn {
   height: var(--h-btn);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  border: 1px solid var(--line-strong);
+  justify-content: center;
+  gap: var(--s-6);
+  padding: 0 var(--s-12);
+  font-weight: var(--fw-strong);
+  border: var(--hairline) solid var(--line-strong);
   background: var(--raised);
   border-radius: var(--r);
-  cursor: pointer;
+  cursor: default;
   white-space: nowrap;
 }
 .btn:hover:not(:disabled) {
   background: var(--raised-h);
 }
+.btn:active:not(:disabled) {
+  opacity: var(--o-pressed);
+}
 .btn:disabled {
-  color: var(--off);
-  cursor: default;
+  opacity: var(--o-disabled);
+}
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.btn.primary:hover:not(:disabled) {
+  background: var(--accent-h);
+  border-color: var(--accent-h);
 }
 .btn.ghost {
   border-color: transparent;
@@ -68,55 +113,151 @@ select:focus-visible,
 .btn.icon {
   width: var(--h-btn);
   padding: 0;
-  justify-content: center;
+  color: var(--icon);
 }
-.btn.on {
+.btn.on,
+.btn.on:hover:not(:disabled) {
   background: var(--accent-soft);
-  border-color: var(--accent-ink);
+  border-color: transparent;
   color: var(--accent-ink);
 }
-.btn svg {
-  flex: none;
-}
 
+/* Segments: two to four states of equal rank in a track; the chosen one lies on the soft accent. */
 .seg {
   display: inline-flex;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r);
-  overflow: hidden;
   height: var(--h-btn);
+  padding: var(--s-2);
+  gap: var(--s-2);
+  background: var(--field);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--r);
 }
 .seg button {
   border: 0;
-  background: var(--raised);
-  padding: 0 10px;
-  cursor: pointer;
+  background: transparent;
+  color: var(--muted);
+  padding: 0 var(--s-12);
+  border-radius: calc(var(--r) - var(--s-2));
+  cursor: default;
 }
-.seg button + button {
-  border-left: 1px solid var(--line);
+.seg button:hover:not(:disabled) {
+  color: var(--text);
 }
-.seg button:hover {
-  background: var(--raised-h);
-}
-.seg button.on {
+.seg button.on,
+.seg button.on:hover:not(:disabled) {
   background: var(--accent-soft);
   color: var(--accent-ink);
+  font-weight: var(--fw-strong);
+}
+.seg button:disabled {
+  opacity: var(--o-disabled);
 }
 
+/* Fields */
+.field,
 .sel {
-  height: var(--h-btn);
+  height: var(--h-field);
+  padding: 0 var(--s-8);
+  min-width: 0;
   background: var(--field);
-  border: 1px solid var(--line-strong);
+  border: var(--hairline) solid var(--line-strong);
   border-radius: var(--r);
-  padding: 0 6px;
-  cursor: pointer;
+}
+.field::placeholder {
+  color: var(--muted);
+}
+
+/* Menus float over the window: raised, with a shadow. The component places them (left, top). */
+.menu {
+  position: fixed;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: var(--w-menu);
+  padding: var(--s-4);
+  background: var(--raised);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--r-l);
+  box-shadow: var(--shadow);
+}
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  height: var(--h-field);
+  padding: 0 var(--s-8);
+  border: 0;
+  border-radius: calc(var(--r) - var(--hairline));
+  background: none;
+  text-align: left;
+  white-space: nowrap;
+  cursor: default;
+}
+.menu button:hover:not(:disabled),
+.menu button:focus-visible {
+  background: var(--accent-soft);
+}
+.menu button:disabled {
+  opacity: var(--o-disabled);
+}
+.menu kbd {
+  margin-left: auto;
+  font: var(--fs-s) var(--font-mono);
+  color: var(--muted);
+}
+/* Muted is too weak on the soft accent: the hint takes the text colour there. */
+.menu button:hover:not(:disabled) kbd,
+.menu button:focus-visible kbd {
+  color: var(--text);
+}
+.menu .rule {
+  height: var(--hairline);
+  margin: var(--s-4) 0;
+  background: var(--line);
+}
+
+/* Dialogs: a panel over the dimmed window; the actions sit at the bottom right, the primary one last. */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background: var(--scrim);
+}
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  width: min(var(--w-dialog), calc(100vw - 2 * var(--s-24)));
+  max-height: calc(100vh - 2 * var(--s-24));
+  padding: var(--s-24) var(--s-24) var(--s-16);
+  background: var(--panel);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--r-l);
+  box-shadow: var(--shadow);
+}
+.dialog h2 {
+  margin: 0;
+  font-size: var(--fs-l);
+}
+.dialog p {
+  margin: 0;
+}
+.dialog .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-8);
+  margin-top: var(--s-16);
+}
+.muted {
+  color: var(--muted);
 }
 
 .sep {
-  width: 1px;
-  height: 20px;
-  background: var(--line-strong);
-  opacity: 0.5;
+  width: var(--hairline);
+  height: var(--s-16);
+  background: var(--line);
 }
 .grow {
   flex: 1;
@@ -125,6 +266,6 @@ select:focus-visible,
 @media (prefers-reduced-motion: no-preference) {
   .btn,
   .seg button {
-    transition: background 0.12s;
+    transition: background var(--dur-fast) var(--ease);
   }
 }

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { curvePoints, describeHistogram, markPositions, peakCount } from "../logic/histogram";
+import { channelDash, curvePoints, describeHistogram, markPositions, peakCount } from "../logic/histogram";
 import type { HistogramDto, ViewStateDto } from "../types";
 
-// The histogram plot of the Stretch section: log Y, luminance as an area (--ch-l at 25 %), R/G/B as 1 px lines, and, for the input
+// The histogram plot of the Stretch section: log Y, luminance as an area (--ch-l at 25 %), R/G/B as 1 px lines (solid, dashed, dotted), and, for the input
 // histogram with Auto on, thin --muted lines where the auto-stretch put black and white. Display only: nothing here can be dragged.
 // The colours are the tokens of the theme, read when drawing.
 
@@ -40,6 +40,7 @@ function draw(): void {
   for (const p of area) ctx.lineTo(p.x, p.y);
   ctx.lineTo(width, HEIGHT - 1);
   ctx.closePath();
+  // carbon-ok: how strongly the luminance curve is filled; part of the drawn plot, as in the reference of the design.
   ctx.globalAlpha = 0.25;
   ctx.fillStyle = token("--ch-l");
   ctx.fill();
@@ -52,8 +53,11 @@ function draw(): void {
       ctx.beginPath();
       curvePoints(data.bins[c] ?? [], peak, width, HEIGHT).forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
       ctx.strokeStyle = token(name);
+      // Red Light paints the three channels in one red: the curves differ by their stroke instead.
+      ctx.setLineDash(channelDash(c));
       ctx.stroke();
     });
+    ctx.setLineDash([]);
   }
 
   if (data.kind === "input" && props.view.auto) {

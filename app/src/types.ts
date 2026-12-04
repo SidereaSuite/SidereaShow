@@ -127,6 +127,7 @@ export interface SettingsDto {
   infoLine: boolean;
   /** Auto-stretch on or off. Owned by the backend: `set_auto_stretch` writes it, `set_settings` leaves it alone. */
   autoStretch: boolean;
+  /** `"system"` or `"redlight"`; any other text behaves as `"system"` (logic/theme.ts). */
   theme: string;
 }
 

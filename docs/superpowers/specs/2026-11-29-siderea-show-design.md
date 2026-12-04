@@ -146,7 +146,7 @@ werden gegen die Dateigröße geprüft, bevor Speicher reserviert wird.
 
 ### Oberfläche
 
-Verbindlich beschrieben in `docs/design.md`, Tokens in `docs/design/tokens.css`, Mockup in `docs/design/mockup.html`. Kurz:
+Verbindlich beschrieben in `docs/design.md`; Werte und Bausteine sind seit SIDSHOW-22 das gemeinsame Design Carbon aus `SidereaDesign` (Kopie der Tokens in `docs/design/tokens.css`). Kurz:
 
 - **Bild zuerst:** Toolbar oben (44 px), Bild in der Mitte, rechts ein einklappbares, in der Breite ziehbares Panel mit
   **Histogramm/Stretch** und **Header**, unten der **Filmstreifen**, ganz unten die **Statusleiste**.

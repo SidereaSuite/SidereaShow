@@ -49,7 +49,7 @@ function onSearchKey(event: KeyboardEvent): void {
 <template>
   <div class="docs">
     <nav class="list" aria-label="Help pages">
-      <input v-model="query" class="search" type="search" placeholder="Search the help" aria-label="Search the help" @keydown="onSearchKey" />
+      <input v-model="query" class="field search" type="search" placeholder="Search the help" aria-label="Search the help" @keydown="onSearchKey" />
       <template v-if="searching">
         <p v-if="results.length === 0" class="none">No page matches.</p>
         <button v-for="p in results" :key="p.slug" type="button" class="entry" :aria-current="p.slug === slug ? 'page' : undefined" @click="open(p.slug)">
@@ -91,58 +91,51 @@ function onSearchKey(event: KeyboardEvent): void {
 .list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 12px;
+  gap: var(--s-2);
+  padding: var(--s-12);
   overflow-y: auto;
   background: var(--panel);
-  border-right: 1px solid var(--line);
+  border-right: var(--hairline) solid var(--line);
 }
 .search {
-  height: var(--h-btn);
-  padding: 0 8px;
-  margin-bottom: 12px;
-  background: var(--field);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r);
+  flex: none;
+  margin-bottom: var(--s-12);
   user-select: text;
   -webkit-user-select: text;
   cursor: text;
 }
-.search::placeholder {
-  color: var(--muted);
-}
 .group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-bottom: 10px;
+  gap: var(--s-2);
+  margin-bottom: var(--s-12);
 }
 .group h2 {
   margin: 0;
-  padding: 4px 8px;
+  padding: var(--s-4) var(--s-8);
   font-size: var(--fs-s);
-  font-weight: 400;
+  font-weight: var(--fw);
   color: var(--muted);
 }
 .entry {
   height: var(--h-row);
-  padding: 0 8px;
+  padding: 0 var(--s-8);
   text-align: left;
   background: none;
   border: 0;
   border-radius: var(--r);
-  cursor: pointer;
+  cursor: default;
 }
 .entry:hover {
   background: var(--raised);
 }
 .entry[aria-current="page"] {
-  font-weight: 600;
+  font-weight: var(--fw-strong);
   color: var(--accent-ink);
   background: var(--accent-soft);
 }
 .none {
-  margin: 4px 8px;
+  margin: var(--s-4) var(--s-8);
   color: var(--muted);
 }
 
@@ -154,10 +147,10 @@ function onSearchKey(event: KeyboardEvent): void {
   width: 100%;
   max-width: var(--measure);
   margin: 0 auto;
-  padding: 36px clamp(16px, 5vw, 48px) 48px;
+  padding: var(--s-32) clamp(var(--s-16), 5vw, var(--s-32)) var(--s-32);
 }
 .crumb {
-  margin: 0 0 14px;
+  margin: 0 0 var(--s-12);
   font-size: var(--fs-s);
   color: var(--muted);
 }
@@ -167,37 +160,37 @@ function onSearchKey(event: KeyboardEvent): void {
   cursor: auto;
 }
 .text :deep(h1) {
-  margin: 0 0 14px;
+  margin: 0 0 var(--s-16);
   font-size: var(--fs-xl);
-  font-weight: 600;
-  line-height: 1.3;
+  font-weight: var(--fw-strong);
+  line-height: var(--lh);
 }
 .text :deep(h1 + p) {
   font-size: var(--fs-l);
-  line-height: 1.45;
+  line-height: var(--lh-text);
   color: var(--muted);
 }
 .text :deep(h2) {
-  margin: 28px 0 14px;
+  margin: var(--s-32) 0 var(--s-12);
   font-size: var(--fs-l);
-  font-weight: 600;
-  line-height: 1.45;
+  font-weight: var(--fw-strong);
+  line-height: var(--lh);
 }
 .text :deep(p),
 .text :deep(li) {
-  font-size: var(--fs);
-  line-height: 1.55;
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
 }
 .text :deep(p) {
-  margin: 0 0 14px;
+  margin: 0 0 var(--s-16);
 }
 .text :deep(ol),
 .text :deep(ul) {
-  margin: 0 0 14px;
-  padding-left: 22px;
+  margin: 0 0 var(--s-16);
+  padding-left: var(--s-24);
 }
 .text :deep(li) {
-  margin-bottom: 8px;
+  margin-bottom: var(--s-8);
 }
 .text :deep(a) {
   color: var(--accent-ink);
@@ -205,32 +198,31 @@ function onSearchKey(event: KeyboardEvent): void {
 }
 .text :deep(table) {
   width: 100%;
-  margin: 0 0 14px;
+  margin: 0 0 var(--s-16);
   border-collapse: separate;
   border-spacing: 0;
   overflow: hidden;
   background: var(--panel);
-  border: 1px solid var(--line-strong);
+  border: var(--hairline) solid var(--line-strong);
   border-radius: var(--r-l);
 }
 .text :deep(th) {
-  height: 32px;
-  padding: 0 12px;
+  height: var(--h-row);
+  padding: 0 var(--s-12);
   font-size: var(--fs-s);
-  font-weight: 600;
+  font-weight: var(--fw-strong);
   text-align: left;
   color: var(--muted);
   background: var(--raised);
 }
 .text :deep(td) {
-  padding: 9px 12px;
-  font-size: var(--fs);
-  line-height: 1.55;
+  padding: var(--s-8) var(--s-12);
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
   vertical-align: top;
-  border-top: 1px solid var(--line-strong);
+  border-top: var(--hairline) solid var(--line-strong);
 }
 .text :deep(code) {
   font-family: var(--font-mono);
-  font-size: var(--fs-s);
 }
 </style>

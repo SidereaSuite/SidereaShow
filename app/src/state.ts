@@ -29,6 +29,8 @@ import {
 import { runExport } from "./exportView";
 import { checkForUpdates, updates } from "./updater";
 import { createPresentation } from "./logic/presentation";
+import { redLightFromSetting, settingFromRedLight } from "./logic/theme";
+import { showRedLight } from "./theme";
 import { clampPanelWidth, panelWidthFromSetting, panelWidthToSetting } from "./logic/panel";
 import { createViewControl, optimisticDebayer } from "./logic/viewChange";
 import { actualSize, clampPan, fitView, imagePixel, zoomAt, type Size, type View } from "./logic/viewport";
@@ -123,6 +125,8 @@ export const state = reactive({
   pinned: [] as string[],
   /** The info line on the image is on. */
   infoLine: false,
+  /** Red Light is on: the interface is red on near-black (settings.json: `theme` is `redlight`); off follows the system. */
+  redLight: false,
   /** Which histogram the Stretch section plots. */
   histogramKind: "input" as "input" | "display",
   /** A problem while drawing (a view the renderer refused), shown in the status bar. */
@@ -945,6 +949,8 @@ export async function loadSettings(): Promise<void> {
   state.pinned = uniquePins(settings.pinned);
   state.infoLine = settings.infoLine;
   state.filmstripOpen = settings.filmstripOpen;
+  state.redLight = redLightFromSetting(settings.theme);
+  showRedLight(state.redLight);
 }
 
 /** Changes settings and writes them. `delayed` waits for a quiet moment first, for changes that come in streams (dragging the width). */
@@ -1002,6 +1008,13 @@ export function clipboardFailed(): void {
 export function toggleInfoLine(): void {
   state.infoLine = !state.infoLine;
   saveSettings({ infoLine: state.infoLine });
+}
+
+/** Red Light on or off; the choice stays for the next start (`theme` of the settings, "system" when off). */
+export function toggleRedLight(): void {
+  state.redLight = !state.redLight;
+  showRedLight(state.redLight);
+  saveSettings({ theme: settingFromRedLight(state.redLight) });
 }
 
 export function toggleSection(name: "stretch" | "header"): void {
@@ -1101,6 +1114,9 @@ export function runCommand(id: CommandId): void {
       break;
     case "toggleInfoLine":
       toggleInfoLine();
+      break;
+    case "toggleRedLight":
+      toggleRedLight();
       break;
     case "exportPng":
       void runExport("png");

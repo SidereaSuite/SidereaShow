@@ -1,3 +1,8 @@
-/* The design tokens are not copied: docs/design/tokens.css is the single source (docs/design.md). Vite inlines this import,
-   so the file in docs/ is what the window uses, in dev and in the build. */
+/* The design tokens of the suite: docs/design/tokens.css is a copy of SidereaDesign's dist/carbon.css, written by
+   `pnpm sync:design` and never edited by hand (docs/design.md). Vite inlines this import, in dev and in the build. */
 @import "../../../docs/design/tokens.css";
+
+/* Tokens only this app has. They are sizes of its layout, not values of the suite's design; everything else comes from above. */
+:root {
+  --filmstrip: 96px; /* height of the filmstrip with its captions */
+}

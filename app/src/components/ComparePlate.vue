@@ -73,14 +73,14 @@ function drop(event: Event): void {
 </template>
 
 <style scoped>
-/* Below the plates with the file names (they sit at 16 px), so a long name never runs under the controls. */
+/* Below the plates with the file names (they sit one step from the edge), so a long name never runs under the controls. */
 .compare {
-  top: 52px;
-  right: 16px;
+  top: calc(var(--s-16) + var(--h-btn) + var(--s-8));
+  right: var(--s-16);
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px;
+  gap: var(--s-6);
+  padding: var(--s-2);
   cursor: default;
 }
 .seg {
@@ -92,12 +92,12 @@ function drop(event: Event): void {
 .plate-btn {
   min-width: var(--h-field);
   height: var(--h-field);
-  padding: 0 8px;
+  padding: 0 var(--s-8);
   border: 0;
   border-radius: var(--r);
   background: transparent;
   color: var(--on-canvas-muted);
-  cursor: pointer;
+  cursor: default;
 }
 .plate-btn:hover {
   background: var(--canvas-line);
@@ -107,7 +107,7 @@ function drop(event: Event): void {
   color: var(--accent-ink);
 }
 .plate-btn.value {
-  min-width: 54px;
+  min-width: var(--w-num);
   font-family: var(--font-mono);
 }
 .interval {
@@ -116,25 +116,24 @@ function drop(event: Event): void {
 /* The popover hangs below the time and is as wide as its slider needs. */
 .popover {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + var(--s-6));
   right: 0;
   z-index: 2;
-  padding: 10px 12px;
+  padding: var(--s-8) var(--s-12);
   background: var(--chrome);
   color: var(--text);
-  border: 1px solid var(--line-strong);
+  border: var(--hairline) solid var(--line-strong);
   border-radius: var(--r-l);
   box-shadow: var(--shadow);
 }
 .row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--s-8);
   white-space: nowrap;
 }
 .row input[type="range"] {
   width: 140px;
-  accent-color: var(--accent);
 }
 .row .value {
   min-width: 4ch;

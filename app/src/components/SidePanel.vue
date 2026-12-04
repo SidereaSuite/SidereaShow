@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { PANEL_MAX, PANEL_MIN } from "../logic/panel";
 import { setPanelWidth, state, toggleSection } from "../state";
 import HeaderSection from "./HeaderSection.vue";
+import Icon from "./Icon.vue";
 import StretchSection from "./StretchSection.vue";
 
 // The right panel: two sections that fold on their own (Stretch, Header) and a left edge that is
@@ -83,7 +84,7 @@ const sections = [
 
     <section v-for="section in sections" :key="section.id" class="section">
       <button class="sec-h" :aria-expanded="state.sections[section.id]" @click="toggleSection(section.id)">
-        <span class="chev" aria-hidden="true">{{ state.sections[section.id] ? "▾" : "▸" }}</span>
+        <Icon class="chev" :name="state.sections[section.id] ? 'chevronDown' : 'chevronRight'" />
         {{ section.title }}
       </button>
       <div v-show="state.sections[section.id]" class="sec-b">
@@ -98,7 +99,7 @@ const sections = [
 .side {
   position: relative;
   background: var(--panel);
-  border-left: 1px solid var(--line);
+  border-left: var(--hairline) solid var(--line);
   overflow-y: auto;
   min-height: 0;
   min-width: 0;
@@ -106,10 +107,10 @@ const sections = [
 /* The drag handle sits on the left edge, over the border line. */
 .edge {
   position: absolute;
-  left: -3px;
+  left: calc(-1 * var(--s-4));
   top: 0;
   bottom: 0;
-  width: 7px;
+  width: var(--s-8);
   z-index: 2;
   cursor: col-resize;
   touch-action: none;
@@ -119,30 +120,28 @@ const sections = [
   background: var(--accent-soft);
 }
 .edge:focus-visible {
-  outline-offset: -2px;
+  outline-offset: calc(-1 * var(--focus-w));
 }
 .sec-h {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s-6);
   width: 100%;
   height: var(--h-row);
-  padding: 0 12px;
+  padding: 0 var(--s-12);
   background: var(--chrome);
   border: 0;
-  border-bottom: 1px solid var(--line);
-  font-weight: 600;
+  border-bottom: var(--hairline) solid var(--line);
+  color: var(--muted);
+  font-size: var(--fs-s);
+  font-weight: var(--fw-strong);
   text-align: left;
-  cursor: pointer;
+  cursor: default;
 }
 .sec-h:hover {
   background: var(--raised);
 }
-.chev {
-  color: var(--muted);
-  width: 12px;
-}
 .sec-b {
-  padding: 12px;
+  padding: var(--s-12);
 }
 </style>

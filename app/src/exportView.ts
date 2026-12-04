@@ -38,7 +38,26 @@ export function setIncludeInfoLine(on: boolean): void {
 /** The text of the info line as the window shows it: the pinned values the file has. */
 export const currentInfoText = (): string => infoText(state.pinned, state.header);
 
-const cssVar = (name: string, fallback: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+/** The value of a design token as the window has it now: the colours are read from the stylesheet, never repeated here. */
+const cssVar = (name: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+/**
+ * The colours of the plate of the info line, from the tokens of the dark appearance: an exported file looks the same in the light
+ * appearance and with Red Light on. The read happens on a hidden probe that carries `data-theme="dark"`, not on <html>.
+ */
+export function plateColours(): { chrome: string; line: string; text: string } {
+  const probe = document.createElement("div");
+  probe.dataset.theme = "dark";
+  probe.hidden = true;
+  document.body.appendChild(probe);
+  try {
+    const style = getComputedStyle(probe);
+    const read = (name: string): string => style.getPropertyValue(name).trim();
+    return { chrome: read("--canvas-chrome"), line: read("--canvas-line"), text: read("--on-canvas") };
+  } finally {
+    probe.remove();
+  }
+}
 
 /**
  * The plate of the info line as a picture, drawn the way the window draws it over the image (translucent chrome, the text colour of the
@@ -48,7 +67,8 @@ function drawInfoLine(text: string, imageWidth: number, imageHeight: number): Ov
   const style = overlayStyle(imageWidth, imageHeight);
   const measuring = document.createElement("canvas").getContext("2d");
   if (!measuring) return null;
-  const font = `${style.fontPx}px ${getComputedStyle(document.body).fontFamily}`;
+  // The plate is in the mono font, as over the image in the window.
+  const font = `${style.fontPx}px ${cssVar("--font-mono")}`;
   measuring.font = font;
   const shown = fitText((t) => measuring.measureText(t).width, text, maxTextWidth(imageWidth, style));
   const textWidth = Math.ceil(measuring.measureText(shown).width);
@@ -61,13 +81,14 @@ function drawInfoLine(text: string, imageWidth: number, imageHeight: number): Ov
   const half = style.border / 2;
   ctx.beginPath();
   ctx.roundRect(half, half, width - style.border, style.plateHeight - style.border, style.radius);
-  ctx.fillStyle = cssVar("--canvas-chrome", "rgba(32,32,32,.82)");
+  const colours = plateColours();
+  ctx.fillStyle = colours.chrome;
   ctx.fill();
   ctx.lineWidth = style.border;
-  ctx.strokeStyle = cssVar("--canvas-line", "#3a3836");
+  ctx.strokeStyle = colours.line;
   ctx.stroke();
   ctx.font = font;
-  ctx.fillStyle = cssVar("--on-canvas", "#e8e3dc");
+  ctx.fillStyle = colours.text;
   ctx.textBaseline = "middle";
   ctx.fillText(shown, style.padX + style.border, style.plateHeight / 2 + style.fontPx * 0.04);
   return { width, height: style.plateHeight, rgba: ctx.getImageData(0, 0, width, canvas.height).data };

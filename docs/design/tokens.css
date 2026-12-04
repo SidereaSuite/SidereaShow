@@ -1,83 +1,186 @@
-/* Siderea Show — design tokens. Single source of truth for colours, type and sizes; rules in docs/design.md.
-   Colours are Siderea Stack's "Carbon" palette, mapped onto the token names of Siderea Planets.
-   Dark is the default. Light applies with <html data-theme="light">. */
-:root{
-  color-scheme:dark;
+/* Siderea Show: copy of dist/carbon.css from SidereaDesign at commit 2ef9352.
+   Do not edit. The values live in tokens/carbon.json of SidereaDesign; `pnpm sync:design` (in app/) writes this file. */
+/* Siderea Carbon — generated from tokens/carbon.json by scripts/build.ts. Do not edit.
+   Themes: dark (default), light, redlight — set with data-theme="…".
+   Densities: desktop (default), touch — set with data-density="…". */
 
-  /* surfaces: warm anthracite, so the image stays the brightest thing in the window */
-  --bg:#202020;          /* window background, gaps (Carbon: window) */
-  --chrome:#262626;      /* toolbar, status bar, filmstrip, panel section headers (Carbon: chrome) */
-  --panel:#242424;       /* right panel (Carbon: panel) */
-  --raised:#333333;      /* buttons, menus, segments (Carbon: raised) */
-  --raised-h:#3c3c3c;    /* hover of raised elements */
-  --field:#1a1a1a;       /* inputs, histogram plot background (Carbon: field) */
-  --line:#161616;        /* separators between regions and groups (Carbon: line) */
-  --line-strong:#85807a; /* outline of fields and secondary buttons, 3:1 or more (Carbon: border) */
-
-  /* text and icons */
-  --text:#e8e3dc;        /* labels and values */
-  --muted:#b0aaa2;       /* sub headings, header comments, status bar */
-  --off:#6e6963;         /* disabled controls */
-  --icon:#b3ada4;        /* icons at rest */
-
-  /* accent: orange, the only accent colour */
-  --accent:#f0963c;      /* selection, the one primary action, slider thumb, active filmstrip item */
-  --accent-h:#f5a95e;    /* hover of accent fills */
-  --on-accent:#1a1105;   /* text on accent fills */
-  --accent-ink:#f0963c;  /* accent used as text or outline on a surface */
-  --accent-soft:rgba(240,150,60,.18); /* selected segment, pinned row, menu hover (Carbon: selection) */
-  --knob:#fbe7cf;        /* slider and histogram handles */
-
-  /* status */
-  --ok:#8fc26a;
-  --danger:#ee7f75;
-  --warning:#f57c3a;
-
-  /* histogram curves: image data, not UI colours */
-  --ch-r:#ff7a6e;
-  --ch-g:#8fc26a;
-  --ch-b:#7aa8f0;
-  --ch-l:#e8e3dc;
-
-  /* image area: stays dark in both themes */
-  --canvas:#141414;                   /* background around the image, the darkest surface */
-  --canvas-chrome:rgba(32,32,32,.82); /* info line, zoom badge, pixel readout on top of the image */
-  --canvas-line:#3a3836;
-  --on-canvas:#e8e3dc;
-  --on-canvas-muted:#b0aaa2;
-  --present-bg:#000;                  /* image area in the full-screen presentation: pure black, in both themes */
-
-  /* type */
-  --font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",sans-serif;
-  --font-mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
-  --fs:13px;             /* base size */
-  --fs-s:12px;           /* sub headings, status bar, header comments */
-  --fs-xs:11px;          /* filmstrip captions, axis labels */
-  --fs-l:18px;           /* headings of dialogs and help sections */
-  --fs-xl:28px;          /* title of a help page */
-  --fs-present:15px;     /* info line in the full-screen presentation */
-
-  /* shape and size */
-  --r:5px;               /* buttons, segments, fields (Carbon: radius) */
-  --r-l:7px;             /* menus, cards, overlays on the image (Carbon: radiusLarge) */
-  --h-btn:28px;
-  --h-field:24px;
-  --h-row:28px;          /* header rows, list rows */
-  --toolbar:44px;
-  --status:28px;
-  --filmstrip:96px;
-  --side:320px;          /* right panel default width; dragged between 260 and 560 */
-  --measure:816px;       /* widest column of running text (help pages) */
-  --scrim:rgba(0,0,0,.5);              /* dims the window behind a dialog */
-  --shadow:0 10px 28px rgba(0,0,0,.45); /* dialogs and menus */
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #202020;
+  --chrome: #262626;
+  --panel: #242424;
+  --raised: #333333;
+  --raised-h: #3c3c3c;
+  --field: #1a1a1a;
+  --line: #161616;
+  --line-strong: #8b8681;
+  --text: #e8e3dc;
+  --muted: #b0aaa2;
+  --off: #6e6963;
+  --icon: #b3ada4;
+  --accent: #f0963c;
+  --accent-h: #f5a95e;
+  --on-accent: #1a1105;
+  --accent-ink: #f0963c;
+  --accent-soft: rgba(240,150,60,.18);
+  --knob: #fbe7cf;
+  --ok: #8fc26a;
+  --danger: #f08b81;
+  --warning: #f57c3a;
+  --ch-r: #ff7a6e;
+  --ch-g: #8fc26a;
+  --ch-b: #7aa8f0;
+  --ch-l: #e8e3dc;
+  --series-2: #7aa8f0;
+  --canvas: #141414;
+  --canvas-chrome: rgba(32,32,32,.82);
+  --canvas-line: #3a3836;
+  --on-canvas: #e8e3dc;
+  --on-canvas-muted: #b0aaa2;
+  --present-bg: #000000;
+  --scrim: rgba(0,0,0,.5);
 }
-:root[data-theme="light"]{
-  color-scheme:light;
-  --bg:#f2efea; --chrome:#e9e5df; --panel:#edeae4; --raised:#ffffff; --raised-h:#f6f3ee; --field:#ffffff;
-  --line:#d6d1c9; --line-strong:#857e75;
-  --text:#2a2622; --muted:#524e48; --off:#a39d94; --icon:#5e5850;
-  --accent:#995615; --accent-h:#874b10; --on-accent:#ffffff; --accent-ink:#995615; --accent-soft:rgba(153,86,21,.16); --knob:#ffffff;
-  --ok:#3e7222; --danger:#92342c; --warning:#a84915;
-  --ch-r:#c8423a; --ch-g:#3e7222; --ch-b:#2f62b8; --ch-l:#2a2622;
-  /* the image area keeps its dark tokens */
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f2efea;
+  --chrome: #e9e5df;
+  --panel: #edeae4;
+  --raised: #ffffff;
+  --raised-h: #f6f3ee;
+  --field: #ffffff;
+  --line: #d6d1c9;
+  --line-strong: #857e75;
+  --text: #2a2622;
+  --muted: #524e48;
+  --off: #a39d94;
+  --icon: #5e5850;
+  --accent: #995615;
+  --accent-h: #874b10;
+  --on-accent: #ffffff;
+  --accent-ink: #844a12;
+  --accent-soft: rgba(153,86,21,.16);
+  --knob: #ffffff;
+  --ok: #3e7222;
+  --danger: #92342c;
+  --warning: #a84915;
+  --ch-r: #c8423a;
+  --ch-g: #3e7222;
+  --ch-b: #2f62b8;
+  --ch-l: #2a2622;
+  --series-2: #2f62b8;
+  --canvas: #141414;
+  --canvas-chrome: rgba(32,32,32,.82);
+  --canvas-line: #3a3836;
+  --on-canvas: #e8e3dc;
+  --on-canvas-muted: #b0aaa2;
+  --present-bg: #000000;
+  --scrim: rgba(0,0,0,.5);
+}
+
+[data-theme="redlight"] {
+  color-scheme: dark;
+  --bg: #0a0000;
+  --chrome: #110201;
+  --panel: #160302;
+  --raised: #220604;
+  --raised-h: #2e0906;
+  --field: #070000;
+  --line: #3f0c08;
+  --line-strong: #ba321d;
+  --text: #ff5a40;
+  --muted: #db523b;
+  --off: #7a2418;
+  --icon: #d94931;
+  --accent: #ff7a52;
+  --accent-h: #ff8f6c;
+  --on-accent: #1a0000;
+  --accent-ink: #ff7a52;
+  --accent-soft: rgba(255,122,82,.18);
+  --knob: #ff7a52;
+  --ok: #d94b33;
+  --danger: #ff8a66;
+  --warning: #ff8a66;
+  --ch-r: #ff5a40;
+  --ch-g: #ff5a40;
+  --ch-b: #ff5a40;
+  --ch-l: #ff5a40;
+  --series-2: #ff5a40;
+  --canvas: #070000;
+  --canvas-chrome: rgba(10,0,0,.6);
+  --canvas-line: #3f0c08;
+  --on-canvas: #ff5a40;
+  --on-canvas-muted: #d94931;
+  --present-bg: #000000;
+  --scrim: rgba(0,0,0,.7);
+}
+
+:root, [data-density="desktop"] {
+  --fs: 13px;
+  --fs-s: 12px;
+  --fs-xs: 11px;
+  --fs-l: 18px;
+  --fs-xl: 28px;
+  --fs-text: 16px;
+  --r: 5px;
+  --r-l: 7px;
+  --h-btn: 28px;
+  --h-field: 24px;
+  --h-row: 28px;
+  --icon-size: 14px;
+  --switch-w: 32px;
+  --switch-h: 18px;
+}
+
+[data-density="touch"] {
+  --fs: 17px;
+  --fs-s: 15px;
+  --fs-xs: 13px;
+  --fs-l: 20px;
+  --fs-xl: 28px;
+  --fs-text: 17px;
+  --r: 10px;
+  --r-l: 14px;
+  --h-btn: 44px;
+  --h-field: 44px;
+  --h-row: 44px;
+  --icon-size: 20px;
+  --switch-w: 51px;
+  --switch-h: 31px;
+}
+
+:root {
+  --font: "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",sans-serif;
+  --font-mono: ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+  --fw: 400;
+  --fw-strong: 600;
+  --lh: 1.35;
+  --lh-text: 1.55;
+  --s-2: 2px;
+  --s-4: 4px;
+  --s-6: 6px;
+  --s-8: 8px;
+  --s-12: 12px;
+  --s-16: 16px;
+  --s-24: 24px;
+  --s-32: 32px;
+  --r-pill: 999px;
+  --toolbar: 44px;
+  --status: 28px;
+  --side: 320px;
+  --measure: 816px;
+  --w-num: 64px;
+  --w-menu: 200px;
+  --w-dialog: 460px;
+  --icon-stroke: 1.5;
+  --hairline: 1px;
+  --focus-w: 2px;
+  --focus-offset: 1px;
+  --shadow: 0 10px 28px rgba(0,0,0,.45);
+  --blur: 6px;
+  --o-pressed: 0.7;
+  --o-disabled: 0.4;
+  --dur-fast: 120ms;
+  --dur: 200ms;
+  --ease: ease-out;
 }

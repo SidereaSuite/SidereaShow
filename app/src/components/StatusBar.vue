@@ -33,10 +33,10 @@ const image = computed(() => (slot.value === "b" && state.compare.b ? state.comp
 .status {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px;
+  gap: var(--s-8);
+  padding: 0 var(--s-12);
   background: var(--chrome);
-  border-top: 1px solid var(--line);
+  border-top: var(--hairline) solid var(--line);
   color: var(--muted);
   font-size: var(--fs-s);
   white-space: nowrap;
@@ -45,11 +45,11 @@ const image = computed(() => (slot.value === "b" && state.compare.b ? state.comp
 /* Values are separated by a middle dot, as in docs/design.md. */
 .item + .item::before {
   content: "·";
-  margin-right: 8px;
+  margin-right: var(--s-8);
 }
 .slot {
   color: var(--text);
-  font-weight: 600;
+  font-weight: var(--fw-strong);
 }
 .pos {
   min-width: 14ch;

@@ -5,9 +5,11 @@ import * as api from "../api";
 import { paneOrigin, panePoint, type Slot } from "../logic/compare";
 import { formatZoom, splitFileName } from "../logic/format";
 import { infoText } from "../logic/infoLine";
+import { imageAreaTheme } from "../logic/theme";
 import { liveTransform, renderRequest, tileCssSize, wheelFactor, type Size, type View } from "../logic/viewport";
 import { fit, hoverAt, markSecondDrawn, openDialog, panTo, presentation, renders, rendersB, runCommand, setDpr, setFullSize, showActualSize, state, zoomBy } from "../state";
 import ComparePlate from "./ComparePlate.vue";
+import Icon from "./Icon.vue";
 
 // The image area. The window never holds the image: it asks the backend for the visible part in device pixels. While the view
 // changes (wheel, pinch, drag) the last tile is moved and scaled with a CSS transform, so the image follows at once, and a sharp
@@ -280,6 +282,7 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
   <div
     ref="box"
     class="view"
+    :data-theme="imageAreaTheme(state.redLight)"
     :class="{ dropping: state.dropping, dragging, present: presenting, still: presenting && !presentation.view.bar, side: layout === 'side', blink: layout === 'blink' }"
     role="group"
     aria-label="Image area"
@@ -301,11 +304,7 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
       </div>
       <!-- B could not be read: the same error state as for A, in the place of B. -->
       <div v-if="state.compare.error" class="state second" :class="{ hidden: hidden('b') }" role="alert">
-        <svg class="state-icon danger" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 3 2.5 20h19L12 3Z" />
-          <path d="M12 10v4.5" />
-          <circle cx="12" cy="17.3" r=".6" fill="currentColor" />
-        </svg>
+        <Icon class="state-icon danger" name="warning" />
         <p class="sentence">{{ state.compare.error.message }}</p>
         <p class="file mono">{{ state.compare.error.file }}</p>
         <p class="hint">Choose another file in the filmstrip (Shift+Enter) to compare with it.</p>
@@ -322,11 +321,7 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
     <div v-if="state.loading || state.compare.loading" class="loading" role="progressbar" aria-label="Opening"></div>
 
     <div v-if="state.error" class="state" role="alert">
-      <svg class="state-icon danger" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M12 3 2.5 20h19L12 3Z" />
-        <path d="M12 10v4.5" />
-        <circle cx="12" cy="17.3" r=".6" fill="currentColor" />
-      </svg>
+      <Icon class="state-icon danger" name="warning" />
       <p class="sentence">{{ state.error.message }}</p>
       <p class="file mono">{{ state.error.file }}</p>
       <p v-if="(state.folder?.files.length ?? 0) > 1" class="hint">Press ← or → to go on with the other files.</p>
@@ -351,22 +346,24 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
       @pointerenter="presentation.hold(true)"
       @pointerleave="presentation.hold(false)"
     >
-      <button class="plate-btn" aria-label="Previous file" :disabled="position.n <= 1" @click="runCommand('previous')">‹</button>
+      <button class="plate-btn" aria-label="Previous file" :disabled="position.n <= 1" @click="runCommand('previous')"><Icon name="chevronLeft" /></button>
       <span class="mono position">{{ position.n }} / {{ position.m }}</span>
-      <button class="plate-btn" aria-label="Next file" :disabled="position.n >= position.m" @click="runCommand('next')">›</button>
+      <button class="plate-btn" aria-label="Next file" :disabled="position.n >= position.m" @click="runCommand('next')"><Icon name="chevronRight" /></button>
       <button class="btn" title="Leave the presentation" @click="presentation.leave()">Exit</button>
     </div>
 
     <div v-if="state.doc && !presenting" class="plate zoom">
-      <button class="plate-btn" aria-label="Zoom out" @click="zoomBy(1 / 1.25)">−</button>
+      <button class="plate-btn" aria-label="Zoom out" @click="zoomBy(1 / 1.25)"><Icon name="minus" /></button>
       <button class="plate-btn value" title="Show 100 %" @click="showActualSize()">{{ formatZoom(state.view.scale) }}</button>
-      <button class="plate-btn" aria-label="Zoom in" @click="zoomBy(1.25)">+</button>
+      <button class="plate-btn" aria-label="Zoom in" @click="zoomBy(1.25)"><Icon name="plus" /></button>
       <button class="plate-btn" title="Fit to window" @click="fit()">Fit</button>
     </div>
   </div>
 </template>
 
 <style scoped>
+/* The image area stays dark in every appearance (docs/design.md): the element carries the dark theme, so everything on it, the plates
+   and their controls included, takes the dark values of the tokens. */
 .view {
   position: relative;
   background: var(--canvas);
@@ -388,12 +385,12 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
 .view.present.still * {
   cursor: none;
 }
-/* The drop target: a 3 px accent frame on the inside of the image area. */
+/* The drop target: an accent frame on the inside of the image area. */
 .view.dropping::after {
   content: "";
   position: absolute;
   inset: 0;
-  border: 3px solid var(--accent);
+  border: var(--focus-w) solid var(--accent);
   pointer-events: none;
 }
 .picture {
@@ -402,20 +399,20 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
   overflow: hidden;
   pointer-events: none;
 }
-/* A comparison: side by side the two panes share the area around a 1 px divider; blinking puts them on each other. */
+/* A comparison: side by side the two panes share the area around a hairline divider; blinking puts them on each other. */
 .view.side .pa {
-  right: calc(50% + 0.5px);
+  right: calc(50% + var(--hairline) / 2);
 }
 .view.side .pb,
 .view.side .state.second {
-  left: calc(50% + 0.5px);
+  left: calc(50% + var(--hairline) / 2);
 }
 .divider {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: calc(50% - 0.5px);
-  width: 1px;
+  left: calc(50% - var(--hairline) / 2);
+  width: var(--hairline);
   background: var(--line);
   pointer-events: none;
 }
@@ -432,11 +429,11 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
   image-rendering: pixelated;
 }
 
-/* Loading: the previous image stays; a 2 px accent bar runs along the top edge, no spinner over the image. */
+/* Loading: the previous image stays; a thin accent bar runs along the top edge, no spinner over the image. */
 .loading {
   position: absolute;
   inset: 0 0 auto 0;
-  height: 2px;
+  height: var(--s-2);
   overflow: hidden;
   pointer-events: none;
 }
@@ -449,6 +446,7 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
 }
 @media (prefers-reduced-motion: no-preference) {
   .loading::before {
+    /* carbon-ok: the loop time of the loading bar; the tokens only have durations of state changes. */
     animation: run 1.1s ease-in-out infinite;
   }
 }
@@ -469,8 +467,8 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 24px;
+  gap: var(--s-8);
+  padding: var(--s-24);
   text-align: center;
   color: var(--on-canvas);
   background: var(--canvas);
@@ -480,25 +478,31 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
   z-index: 1;
 }
 .state .app-icon {
-  margin-bottom: 8px;
+  margin-bottom: var(--s-8);
 }
+/* The mark of a state is twice the size of a symbol and keeps its stroke width. */
 .state-icon {
-  margin-bottom: 4px;
+  width: calc(2 * var(--icon-size));
+  height: calc(2 * var(--icon-size));
+  margin-bottom: var(--s-4);
+}
+.state-icon :deep(path) {
+  vector-effect: non-scaling-stroke;
 }
 .state-icon.danger {
   color: var(--danger);
 }
 .sentence {
   margin: 0;
-  font-size: 1.15em;
-  max-width: 460px;
+  font-size: var(--fs-text);
+  max-width: var(--w-dialog);
 }
 .hint {
-  margin: 0 0 8px;
+  margin: 0 0 var(--s-8);
   color: var(--on-canvas-muted);
 }
 .file {
-  margin: 0 0 8px;
+  margin: 0 0 var(--s-8);
   color: var(--on-canvas-muted);
   font-size: var(--fs-s);
   overflow-wrap: anywhere;
@@ -506,22 +510,25 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
   -webkit-user-select: text;
 }
 
-/* Plates on top of the image: translucent chrome, readable on any image. */
+/* Plates on top of the image: translucent chrome, readable on any image, always in the mono font. */
 .plate {
   position: absolute;
+  font-family: var(--font-mono);
+  font-size: var(--fs-s);
   background: var(--canvas-chrome);
   color: var(--on-canvas);
-  border: 1px solid var(--canvas-line);
+  border: var(--hairline) solid var(--canvas-line);
   border-radius: var(--r-l);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(var(--blur));
+  -webkit-backdrop-filter: blur(var(--blur));
 }
 /* The info line: pinned header values, one line, cut with an ellipsis before it runs into the zoom plate. */
 .info {
-  left: 16px;
-  bottom: 16px;
-  max-width: calc(100% - 16px - 16px - 200px);
-  padding: 6px 10px;
+  left: var(--s-16);
+  bottom: var(--s-16);
+  /* 200px is the room the zoom plate needs at the other corner. */
+  max-width: calc(100% - 2 * var(--s-16) - 200px);
+  padding: var(--s-4) var(--s-8);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -530,34 +537,34 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
 .view.present .info {
   left: 50%;
   transform: translateX(-50%);
-  max-width: calc(100% - 32px);
-  font-size: var(--fs-present);
+  max-width: calc(100% - var(--s-32));
+  font-size: var(--fs-text);
 }
 /* The name of an image in its pane: letter and file name, cut in the middle; it takes no mouse events. */
 .name {
-  top: 16px;
-  left: 16px;
+  top: var(--s-16);
+  left: var(--s-16);
   display: flex;
   align-items: baseline;
-  gap: 6px;
-  max-width: calc(50% - 0.5px - 32px);
-  padding: 4px 8px;
+  gap: var(--s-6);
+  max-width: calc(50% - var(--hairline) / 2 - var(--s-32));
+  padding: var(--s-4) var(--s-8);
   pointer-events: none;
   white-space: nowrap;
 }
 .view.blink .name {
-  max-width: calc(100% - 32px);
+  max-width: calc(100% - var(--s-32));
 }
 .view.side .name.nb {
-  left: calc(50% + 0.5px + 16px);
+  left: calc(50% + var(--hairline) / 2 + var(--s-16));
 }
 .name .letter {
   flex: none;
-  font-weight: 600;
+  font-weight: var(--fw-strong);
 }
 .name .dot {
   flex: none;
-  margin: 0 -2px;
+  margin: 0 calc(-1 * var(--s-2));
   color: var(--on-canvas-muted);
 }
 .name .head {
@@ -565,47 +572,56 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Head and tail are one file name: the gap of the plate does not come between them. */
 .name .tail {
   flex: none;
+  margin-left: calc(-1 * var(--s-6));
 }
 .name .held {
   flex: none;
   color: var(--on-canvas-muted);
 }
+.plate .btn {
+  font-family: var(--font);
+  font-size: var(--fs);
+}
 .present-bar {
-  top: 16px;
+  top: var(--s-16);
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 2px 2px 2px 6px;
+  gap: var(--s-8);
+  padding: var(--s-2) var(--s-2) var(--s-2) var(--s-6);
   cursor: default;
 }
 .position {
-  min-width: 70px;
+  min-width: var(--w-num);
   text-align: center;
 }
 .zoom {
-  right: 16px;
-  bottom: 16px;
+  right: var(--s-16);
+  bottom: var(--s-16);
   display: flex;
   align-items: center;
-  padding: 2px;
+  padding: var(--s-2);
   color: var(--on-canvas-muted);
 }
 .plate-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: var(--h-field);
   height: var(--h-field);
-  padding: 0 6px;
+  padding: 0 var(--s-6);
   border: 0;
   border-radius: var(--r);
   background: transparent;
   color: inherit;
-  cursor: pointer;
+  cursor: default;
 }
 .plate-btn:disabled {
-  color: var(--off);
+  opacity: var(--o-disabled);
   cursor: default;
 }
 .plate-btn:hover:not(:disabled) {
@@ -613,7 +629,7 @@ const hidden = (slot: Slot): boolean => state.compare.layout === "blink" && stat
   color: var(--on-canvas);
 }
 .plate-btn.value {
-  min-width: 54px;
+  min-width: var(--w-num);
   font-family: var(--font-mono);
 }
 </style>

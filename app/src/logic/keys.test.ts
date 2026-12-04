@@ -229,3 +229,24 @@ describe("panel width", () => {
     expect(panelWidthFromSetting(Number.NaN)).toBeNull();
   });
 });
+
+describe("Red Light", () => {
+  it("is the key R, with or without Shift, on every platform", () => {
+    for (const mac of [false, true]) {
+      expect(commandForKey(key("r"), mac)).toBe("toggleRedLight");
+      expect(commandForKey(key("R", { shiftKey: true }), mac)).toBe("toggleRedLight");
+    }
+  });
+
+  it("leaves R with a modifier to the system (Cmd+R and Ctrl+R reload in a browser)", () => {
+    expect(commandForKey(key("r"), false)).toBe("toggleRedLight");
+    expect(commandForKey(key("r", { metaKey: true }), true)).toBeNull();
+    expect(commandForKey(key("r", { ctrlKey: true }), false)).toBeNull();
+    expect(commandForKey(key("r", { altKey: true }), false)).toBeNull();
+  });
+
+  it("is a menu command and does not repeat on a held key", () => {
+    expect(parseMenuId("toggleRedLight")).toBe("toggleRedLight");
+    expect(repeats("toggleRedLight")).toBe(false);
+  });
+});

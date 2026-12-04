@@ -23,8 +23,8 @@ pub struct Settings {
     /// Auto-stretch on or off; the choice carries from file to file and from one start to the next. Owned by the session (the
     /// window changes it with `set_auto_stretch`, not with `set_settings`).
     pub auto_stretch: bool,
-    /// `system`, `dark` or `light`. Kept in the file and handed to the window, but nothing reads it yet: the window follows the system
-    /// theme (`app/src/theme.ts`). A theme choice in the window would use this field; it is a product decision, not a leftover.
+    /// `system` or `redlight` (Red Light on). The window reads it (`app/src/logic/theme.ts`); any other text, such as the `dark` or
+    /// `light` of older files, behaves as `system`. The backend keeps the text as it is.
     pub theme: String,
 }
 

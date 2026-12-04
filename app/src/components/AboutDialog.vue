@@ -55,7 +55,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="scrim" @pointerdown.self="close">
-    <section ref="dialog" class="about" :class="{ wide: view === 'licenses' }" role="dialog" aria-modal="true" aria-labelledby="about-title" tabindex="-1">
+    <section ref="dialog" class="dialog about" :class="{ wide: view === 'licenses' }" role="dialog" aria-modal="true" aria-labelledby="about-title" tabindex="-1">
       <template v-if="view === 'about'">
         <h2 id="about-title">Siderea Show</h2>
         <p class="muted">{{ version }}</p>
@@ -79,17 +79,17 @@ onBeforeUnmount(() => {
           <p v-if="flow.checking" class="muted" role="status">Checking…</p>
           <p v-else-if="flow.note" class="answer" :class="{ failure: flow.note.failure }" role="status">{{ flow.note.text }}</p>
         </div>
-        <div class="acts">
+        <div class="actions">
           <button type="button" class="btn" @click="view = 'licenses'">Third-party licenses</button>
-          <button type="button" class="btn next" @click="close">Close</button>
+          <button type="button" class="btn" @click="close">Close</button>
         </div>
       </template>
       <template v-else>
         <h2 id="about-title" class="sr">Third-party licenses</h2>
         <iframe class="notice" title="Third-party licenses" sandbox="" :src="NOTICE_URL" />
-        <div class="acts">
+        <div class="actions">
           <button type="button" class="btn" @click="view = 'about'">Back</button>
-          <button type="button" class="btn next" @click="close">Close</button>
+          <button type="button" class="btn" @click="close">Close</button>
         </div>
       </template>
     </section>
@@ -97,32 +97,15 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: grid;
-  place-items: center;
-  background: var(--scrim);
-}
+/* The frame is the dialog of base.css; its text can be selected. */
 .about {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: min(460px, calc(100vw - 48px));
-  max-height: calc(100vh - 48px);
-  padding: 20px 22px 16px;
-  background: var(--panel);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-l);
-  box-shadow: var(--shadow);
   outline: none;
   user-select: text;
   -webkit-user-select: text;
 }
 .about.wide {
-  width: min(820px, calc(100vw - 48px));
-  height: calc(100vh - 48px);
+  width: min(820px, calc(100vw - 2 * var(--s-24)));
+  height: calc(100vh - 2 * var(--s-24));
 }
 .sr {
   position: absolute;
@@ -131,21 +114,11 @@ onBeforeUnmount(() => {
   overflow: hidden;
   clip-path: inset(50%);
 }
-h2 {
-  margin: 0;
-  font-size: var(--fs-l);
-}
-p {
-  margin: 0;
-}
-.muted {
-  color: var(--muted);
-}
 dl {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 4px 14px;
-  margin: 4px 0;
+  gap: var(--s-4) var(--s-12);
+  margin: var(--s-4) 0;
 }
 dt {
   color: var(--muted);
@@ -162,12 +135,12 @@ a {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 14px;
+  gap: var(--s-8) var(--s-12);
 }
 .auto {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s-6);
   color: var(--muted);
 }
 .answer {
@@ -180,14 +153,8 @@ a {
   flex: 1;
   min-height: 0;
   width: 100%;
-  border: 1px solid var(--line-strong);
+  border: var(--hairline) solid var(--line-strong);
   border-radius: var(--r);
   background: var(--panel);
-}
-.acts {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  margin-top: 6px;
 }
 </style>

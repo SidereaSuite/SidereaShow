@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import ExportMenu from "./ExportMenu.vue";
+import Icon from "./Icon.vue";
 import { formatZoom, splitFileName } from "../logic/format";
 import { chord, isMac } from "../logic/platform";
 import { fit, hasBayer, isColour, openDialog, runCommand, selectImage, setAuto, setDebayer, setLinked, showActualSize, state, togglePanel, zoomBy } from "../state";
@@ -35,9 +36,7 @@ function onPlane(event: Event): void {
 <template>
   <header class="toolbar" role="toolbar" aria-label="Toolbar">
     <button class="btn" :title="`Open a file (${chord('O', isMac)})`" @click="openDialog()">
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">
-        <path d="M1.5 4.5v8.2c0 .5.4.8.8.8h11.4c.4 0 .8-.3.8-.8V6.2c0-.5-.4-.8-.8-.8H8L6.6 3.5H2.3c-.5 0-.8.4-.8 1Z" />
-      </svg>
+      <Icon name="folder" />
       Open
     </button>
 
@@ -60,9 +59,9 @@ function onPlane(event: Event): void {
       <button :class="{ on: state.fitted }" :disabled="!doc" title="Fit to window (0)" @click="fit()">Fit</button>
       <button :class="{ on: showsActual }" :disabled="!doc" title="Actual pixels (1)" @click="showActualSize()">100 %</button>
     </div>
-    <button class="btn icon ghost" :disabled="!doc" aria-label="Zoom out" title="Zoom out (−)" @click="zoomBy(1 / 1.25)">−</button>
+    <button class="btn icon ghost" :disabled="!doc" aria-label="Zoom out" title="Zoom out (−)" @click="zoomBy(1 / 1.25)"><Icon name="minus" /></button>
     <button class="zoomv mono" :disabled="!doc" title="Show 100 %" @click="showActualSize()">{{ doc ? zoomText : "" }}</button>
-    <button class="btn icon ghost" :disabled="!doc" aria-label="Zoom in" title="Zoom in (+)" @click="zoomBy(1.25)">+</button>
+    <button class="btn icon ghost" :disabled="!doc" aria-label="Zoom in" title="Zoom in (+)" @click="zoomBy(1.25)"><Icon name="plus" /></button>
 
     <span class="grow"></span>
 
@@ -110,12 +109,11 @@ function onPlane(event: Event): void {
     </button>
     <ExportMenu />
     <button class="btn" :disabled="!doc" title="Show only the image in full screen (F)" @click="runCommand('present')">Present</button>
+    <button class="btn icon" :class="{ on: state.redLight }" title="Red light (R)" aria-label="Red light" :aria-pressed="state.redLight" @click="runCommand('toggleRedLight')">
+      <Icon name="moon" />
+    </button>
     <button class="btn icon" :class="{ on: state.panelOpen }" :title="`Panel (P)`" aria-label="Toggle panel" :aria-pressed="state.panelOpen" @click="togglePanel()">
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
-        <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
-        <path d="M10 2.5v11" />
-        <path d="M11.8 5h1M11.8 7h1M11.8 9h1" stroke-linecap="round" />
-      </svg>
+      <Icon name="panel" />
     </button>
     <!-- The Mac has Help in its menu bar; the other systems have no menu bar, so the help is a button here. -->
     <button v-if="!isMac" class="btn icon" title="Help (F1)" aria-label="Help" @click="runCommand('help')">?</button>
@@ -126,10 +124,10 @@ function onPlane(event: Event): void {
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 10px;
+  gap: var(--s-8);
+  padding: 0 var(--s-12);
   background: var(--chrome);
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--hairline) solid var(--line);
   min-width: 0;
 }
 .file {
@@ -148,22 +146,21 @@ function onPlane(event: Event): void {
 .plane {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-8);
   color: var(--muted);
   white-space: nowrap;
 }
 .plane input[type="range"] {
   width: 140px;
-  accent-color: var(--accent);
 }
 .zoomv {
-  min-width: 56px;
+  min-width: var(--w-num);
   height: var(--h-btn);
   border: 0;
   border-radius: var(--r);
   background: transparent;
   text-align: center;
-  cursor: pointer;
+  cursor: default;
 }
 .zoomv:hover:not(:disabled) {
   background: var(--raised);
