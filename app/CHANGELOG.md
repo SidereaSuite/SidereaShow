@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 1.1.0 — 2026-12-04
+
+### English
+
+- **Red Light** (key R, the moon button in the toolbar, View > Red Light on a Mac): turns the whole interface red on near-black for the night at the telescope, so the window does not spoil your dark adaptation. The image itself and exported pictures keep their colours. In Red Light the three colour curves of the histogram are told apart by their stroke (solid, dashed, dotted). The switch is remembered; with it off the window follows the system as before.
+- New look: Siderea Show now uses Carbon, the shared design of the Siderea apps. Buttons, switches, fields, menus and dialogs have one shape throughout, the symbols are line icons, header rows are a little taller and the help text is larger. The plates over the image use the monospaced font and stay dark in the light appearance.
+- Fixed: the file name in the name plates of a comparison no longer has a gap in the middle, and the controls over the image are no longer white in the light appearance.
+
+### Deutsch
+
+- **Red Light** (Taste R, der Mond-Knopf in der Toolbar, am Mac View > Red Light): färbt die ganze Oberfläche rot auf Fast-Schwarz, für die Nacht am Teleskop, damit das Fenster die Dunkeladaption nicht stört. Das Bild selbst und exportierte Bilder behalten ihre Farben. In Rotlicht unterscheiden sich die drei Farbkurven des Histogramms durch die Strichart (durchgezogen, gestrichelt, gepunktet). Der Schalter wird gemerkt; ist er aus, folgt das Fenster wie bisher dem System.
+- Neues Aussehen: Siderea Show nutzt jetzt Carbon, das gemeinsame Design der Siderea-Apps. Schaltflächen, Umschalter, Felder, Menüs und Dialoge haben durchgehend eine Form, die Symbole sind Strichsymbole, die Header-Zeilen sind etwas höher und der Hilfetext ist größer. Die Plaketten über dem Bild stehen in der Mono-Schrift und bleiben auch in der hellen Erscheinung dunkel.
+- Behoben: der Dateiname in den Namensplaketten eines Vergleichs hat keine Lücke mehr in der Mitte, und die Bedienelemente über dem Bild sind in der hellen Erscheinung nicht mehr weiß.
+
 ## 1.0.0 — 2026-11-30
 
 ### English
